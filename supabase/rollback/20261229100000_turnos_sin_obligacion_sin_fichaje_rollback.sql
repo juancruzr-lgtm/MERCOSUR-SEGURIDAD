@@ -1,4 +1,4 @@
--- Rollback de 20261221100000_turnos_sin_obligacion_sin_fichaje.sql
+-- Rollback de 20261229100000_turnos_sin_obligacion_sin_fichaje.sql
 -- Quita el trigger que rechaza fichajes en turnos sin obligación y devuelve
 -- cerrar_turnos_abiertos() a su versión anterior (sin filtro de estado).
 -- No toca datos: los registros creados o cerrados mientras estuvo vigente quedan como están.

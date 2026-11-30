@@ -1,4 +1,4 @@
--- Verificación post-migración 20261221100000_turnos_sin_obligacion_sin_fichaje
+-- Verificación post-migración 20261229100000_turnos_sin_obligacion_sin_fichaje
 -- Sólo lectura. Cada fila de control debe dar ok = true.
 
 -- 1. El trigger existe, es BEFORE y cubre INSERT y UPDATE OF turno_id.
