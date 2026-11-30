@@ -116,6 +116,38 @@ describe('fuente única: Reportes → Planilla objetivo', () => {
     expect(despues.fac - antes.fac).toBe(8 * 60)
     expect(fact(TURNOS, corregidos).minutosDescubiertos).toBe(60 + 480)
   })
+
+  it('turno anulado con fichaje (cambio de horario): queda como historial, 0 h en Reportes y Facturación', () => {
+    // El turno de las 23 se anula y se reemplaza por uno de las 00; el vigilador
+    // ficha igual en el anulado, el cierre automático guarda horas, y después
+    // ficha en el nuevo. Sólo cuenta el nuevo.
+    const turnos = [
+      t('viejo', '2026-10-20', '23:00:00', '08:00:00', { estado: 'anulado' }),
+      t('nuevo', '2026-10-21', '00:00:00', '09:00:00'),
+    ]
+    const registros = [
+      r('a', 'viejo', { hora_entrada_real: '23:49:00', hora_salida_real: '23:48:00', hora_salida_final: '08:00:00', horas_liquidables: 8.18, cierre_automatico: true, horas_trabajadas: 23.98 }),
+      r('b', 'nuevo', { hora_entrada_real: '01:12:00', hora_salida_real: '08:47:00', horas_trabajadas: 7.58 }),
+    ]
+    const filas = filasHorasObjetivo(OBJ, turnos as any, registros as any)
+    const anulada = filas.find(f => f.turno.id === 'viejo')!
+    expect(anulada.registro?.id).toBe('a')            // el registro se sigue viendo
+    expect(anulada.sinObligacion).toBe(true)
+    expect(anulada.linea?.horasLiquidables).toBe(0)    // la fila de Reportes muestra 0 h
+    const tot = totalesHorasObjetivo(filas)
+    expect(tot.horasLiquidables).toBe(9)
+    expect(tot.horasReales).toBeCloseTo(7.58)
+    const h = fact(turnos, registros)
+    expect(h.minutosCubiertos).toBe(9 * 60)
+    expect(h.minutosProgramados).toBe(9 * 60)
+    expect(h.minutosDescubiertos).toBe(0)
+    expect(h.detalle.map(d => d.turno_id)).toEqual(['nuevo'])
+    // Cancelado y reemplazado, igual.
+    for (const estado of ['cancelado', 'reemplazado']) {
+      const ts = [{ ...turnos[0], estado }, turnos[1]]
+      expect(totalesHorasObjetivo(filasHorasObjetivo(OBJ, ts as any, registros as any)).horasLiquidables).toBe(9)
+    }
+  })
 })
 
 // Cliente Supabase mínimo para proponerHoras: contrato, turnos, registros y una aprobación previa.

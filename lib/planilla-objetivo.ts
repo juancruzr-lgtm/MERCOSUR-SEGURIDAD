@@ -15,6 +15,12 @@
  *    período de transición (jun–jul 2026), donde el turno cubierto vale lo programado.
  *  - Capacitación (turnos.tipo_evento): se liquida al vigilador y se informa
  *    aparte; NO suma al total del objetivo.
+ *  - Turno reemplazado, anulado o cancelado: no genera obligación ni horas. Si
+ *    tiene un fichaje (p. ej. el vigilador fichó en el turno anulado y no en el
+ *    que lo reemplazó), la fila se conserva como historial pero vale 0 h
+ *    liquidables y no suma horas reales. Mismo criterio que la liquidación del
+ *    vigilador (turnosReconocidosHastaCorte / resumen-guardia). Si el turno se
+ *    anuló por error y se trabajó, se reactiva (reactivar_turno_anulado_trabajado).
  *
  * No cambia ninguna regla de liquidación: sólo arma y suma lo que ya resuelve.
  */
@@ -24,6 +30,7 @@ import {
   effectiveGuardia, esPeriodoTransicion, resolverLineaLiquidacion, selectRegistroPrincipal,
   type LineaLiquidacion, type RegistroLiquidacion, type TurnoLiquidacion,
 } from '@/lib/liquidacion'
+import { ESTADOS_SIN_OBLIGACION } from '@/lib/revision-operativa'
 
 function minutos(hora?: string | null): number | null {
   if (!hora) return null
@@ -53,6 +60,13 @@ export type FilaHorasObjetivo<T extends TurnoPlanilla = TurnoPlanilla, R extends
   capacitacion: boolean
   /** Turno sin registro reconocido como cubierto por el período de transición. */
   transicion: boolean
+  /** Turno reemplazado/anulado/cancelado: la fila es historial y vale 0 h. */
+  sinObligacion: boolean
+}
+
+/** El turno ya no genera obligación ni horas (reemplazado, anulado o cancelado). */
+export function turnoSinObligacion(turno: Pick<TurnoLiquidacion, 'estado'>): boolean {
+  return ESTADOS_SIN_OBLIGACION.has(String(turno.estado ?? ''))
 }
 
 /** Filas de la Planilla objetivo: primero las de registro (en el orden recibido), después los turnos sin registro. */
@@ -68,15 +82,18 @@ export function filasHorasObjetivo<T extends TurnoPlanilla, R extends RegistroPl
   for (const registro of registrosObjetivo) {
     const turno = turnoPorId.get(registro.turno_id)
     if (!turno) continue
-    const linea = resolverLineaLiquidacion(turno, registro)
-    filas.push({ turno, registro, linea, horasLiquidables: linea.horasLiquidables, horasReales: linea.horasReales,
-      capacitacion: esCapacitacion(turno.tipo_evento), transicion: false })
+    const sinObligacion = turnoSinObligacion(turno)
+    const resuelta = resolverLineaLiquidacion(turno, registro)
+    // Turno sin obligación: el registro queda a la vista, sin horas liquidables.
+    const linea = sinObligacion ? { ...resuelta, horasLiquidables: 0 } : resuelta
+    filas.push({ turno, registro, linea, horasLiquidables: linea.horasLiquidables, horasReales: sinObligacion ? 0 : linea.horasReales,
+      capacitacion: esCapacitacion(turno.tipo_evento), transicion: false, sinObligacion })
   }
   for (const turno of turnos) {
     if (turno.objetivo_id !== objetivoId || conRegistro.has(turno.id)) continue
     const transicion = turno.estado === 'cubierto' && esPeriodoTransicion(turno.fecha)
     filas.push({ turno, registro: null, linea: null, horasLiquidables: transicion ? duracionProgramadaPlanilla(turno) : 0, horasReales: 0,
-      capacitacion: esCapacitacion(turno.tipo_evento), transicion })
+      capacitacion: esCapacitacion(turno.tipo_evento), transicion, sinObligacion: turnoSinObligacion(turno) })
   }
   return filas
 }
@@ -86,7 +103,7 @@ export function totalesHorasObjetivo(filas: FilaHorasObjetivo[]) {
   // Horas reales: un registro principal por (turno, vigilador), como siempre mostró Reportes.
   const porTurnoGuardia = new Map<string, RegistroPlanilla[]>()
   for (const f of filas) {
-    if (!f.registro) continue
+    if (!f.registro || f.sinObligacion) continue
     const k = `${f.registro.turno_id}|${effectiveGuardia(f.registro) ?? '__'}`
     porTurnoGuardia.set(k, [...(porTurnoGuardia.get(k) ?? []), f.registro])
   }
