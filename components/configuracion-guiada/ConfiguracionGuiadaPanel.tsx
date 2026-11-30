@@ -19,7 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { supabase } from '@/lib/supabase'
-import { hacerVigente } from '@/lib/protocolos-datos'
+import ProtocolosPorAprobar from '@/components/protocolos/ProtocolosPorAprobar'
 import {
   armarProtocolo, ETIQUETA_ESTADO_RONDA_GUIADA, faltantesProtocolo, MOTIVOS_PROBLEMA, PREGUNTAS_PROTOCOLO,
   textoFrecuencia, type EstadoRondaGuiada, type MotivoProblema,
@@ -83,14 +83,8 @@ export default function ConfiguracionGuiadaPanel({ objetivos, puedeAprobar, nomb
   const activos = useMemo(() => objetivos.filter(o => o.estado === 'activo' && !o.es_prueba), [objetivos])
   const pendientes = useMemo(() => activos.filter(o => estadoProtocolo(o.id).tipo !== 'vigente' || !conRondas.has(o.id))
     .sort((a, b) => (a.nombre ?? '').localeCompare(b.nombre ?? '')), [activos, versiones, conRondas]) // eslint-disable-line react-hooks/exhaustive-deps
-  const porAprobar = (versiones ?? []).filter(v => v.estado === 'pendiente_aprobacion')
   const configuradas = guiadas.filter(g => g.estado === 'activa' || g.estado === 'requiere_revision')
 
-  const aprobar = async (v: Version) => {
-    const vigente = (versiones ?? []).find(x => x.objetivo_id === v.objetivo_id && x.puesto_id === v.puesto_id && x.estado === 'vigente')
-    const r = await hacerVigente(v.id, vigente?.id ?? null, true)
-    aviso(!r.error, r.error ?? `Protocolo de ${nombre(v.objetivo_id)} aprobado. Los vigiladores lo van a ver al entrar al turno y deberán confirmar que lo leyeron.`)
-  }
   const confirmarMotivo = async () => {
     if (!motivo || !motivo.texto.trim()) return
     const { error } = motivo.tipo === 'devolver'
@@ -131,23 +125,7 @@ export default function ConfiguracionGuiadaPanel({ objetivos, puedeAprobar, nomb
         {!migracion && <div style={{ marginTop: 8, fontSize: 13, color: C.ambar }}>⚠ Falta aplicar la migración 20261218120000: por ahora no se pueden enviar protocolos ni pedir rondas desde acá.</div>}
       </div>
 
-      {puedeAprobar && porAprobar.length > 0 && (
-        <div style={card}>
-          <h3 style={{ margin: '0 0 8px', fontSize: 16 }}>Protocolos por aprobar · {porAprobar.length}</h3>
-          <div style={{ display: 'grid', gap: 10 }}>
-            {porAprobar.map(v => (
-              <div key={v.id} style={{ ...item, alignItems: 'stretch', flexDirection: 'column' }}>
-                <div style={{ fontWeight: 600 }}>{nombre(v.objetivo_id)}</div>
-                <pre style={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13, background: C.fondo, borderRadius: 8, padding: 10, margin: 0, maxHeight: 220, overflow: 'auto' }}>{v.texto}</pre>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button style={btn} onClick={() => aprobar(v)}>Aprobar</button>
-                  <CajaMotivo id={v.id} tipo="devolver" titulo="¿Qué hay que corregir?" />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {puedeAprobar && <ProtocolosPorAprobar nombreObjetivo={nombre} onCambio={() => void cargar()} />}
 
       {configuradas.length > 0 && (
         <div style={card}>

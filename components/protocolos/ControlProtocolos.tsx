@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ProtocoloObjetivoPanel from '@/components/protocolos/ProtocoloObjetivoPanel'
+import ProtocolosPorAprobar from '@/components/protocolos/ProtocolosPorAprobar'
 import RondasSupervisionPanel from '@/components/rondas/RondasSupervisionPanel'
 import type { SeccionRondasPanel } from '@/components/rondas/RondasSupervisionPanel'
 import type { ResumenObjetivo } from '@/lib/protocolos'
@@ -62,7 +63,11 @@ export function textoRondas(r: ResumenRondasObjetivo | undefined): { t: string; 
   return { t: plural(inactivas, 'ronda inactiva', 'rondas inactivas'), c: COLOR_AMARILLO }
 }
 
-export default function ControlProtocolos({ puedeAdministrarRondas = false }: { puedeAdministrarRondas?: boolean }) {
+export default function ControlProtocolos({ puedeAdministrarRondas = false, puedeAprobarProtocolos = false }: {
+  puedeAdministrarRondas?: boolean
+  /** Jefe de supervisores, Dirección operativa, Gerencia o Administración: ve los protocolos por aprobar arriba de todo. */
+  puedeAprobarProtocolos?: boolean
+}) {
   const [filas, setFilas] = useState<ResumenObjetivo[]>([])
   const [rondas, setRondas] = useState<Record<string, ResumenRondasObjetivo>>({})
   const [error, setError] = useState<string | null>(null)
@@ -138,6 +143,13 @@ export default function ControlProtocolos({ puedeAdministrarRondas = false }: { 
           <button type="button" style={{ ...chip(false), marginLeft: 'auto' }} onClick={() => void cargar()}>Actualizar</button>
         </div>
       </div>
+
+      {puedeAprobarProtocolos && (
+        <ProtocolosPorAprobar
+          nombreObjetivo={id => filas.find(f => f.objetivo_id === id)?.objetivo_nombre ?? 'Objetivo'}
+          onCambio={() => void cargar()}
+        />
+      )}
 
       {error && <div style={{ ...card, color: '#f87171', fontSize: 13 }}>No se pudo cargar: {error}</div>}
       {errorRondas && <div style={{ ...card, color: '#fbbf24', fontSize: 13 }}>No se pudo cargar el estado de las rondas: {errorRondas}</div>}

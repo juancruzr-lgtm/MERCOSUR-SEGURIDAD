@@ -6,6 +6,7 @@ vi.mock('react/jsx-runtime', () => ({ jsx: vi.fn(), jsxs: vi.fn(), Fragment: 'fr
 vi.mock('react/jsx-dev-runtime', () => ({ jsxDEV: vi.fn(), Fragment: 'fragment' }))
 vi.mock('@/components/protocolos/ProtocoloObjetivoPanel', () => ({ default: () => null }))
 vi.mock('@/components/rondas/RondasSupervisionPanel', () => ({ default: () => null }))
+vi.mock('@/components/protocolos/ProtocolosPorAprobar', () => ({ default: () => null }))
 vi.mock('@/lib/protocolos-datos', () => ({ cargarResumenGeneral: vi.fn() }))
 vi.mock('@/lib/rondas', () => ({ obtenerResumenRondasPorObjetivo: vi.fn() }))
 
