@@ -8,11 +8,17 @@
  * Se usa en Supervisión → Protocolos y en Configurar objetivos (pedido de
  * Gerencia del 30/11/2026: «está muy escondido»). Sin pendientes no ocupa lugar.
  * Los permisos los valida el servidor (hacerVigente / protocolo_guiado_devolver).
+ *
+ * Al aprobar, la IA lee el protocolo y deja propuestos los puntos del
+ * checklist del supervisor (no agrega nada: eso es un clic por punto en la
+ * ficha del protocolo).
  */
 
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
 import { supabase } from '@/lib/supabase'
 import { hacerVigente } from '@/lib/protocolos-datos'
+import { proponerConIA } from '@/lib/protocolo-controles-datos'
+import { PEDIDOS_AUTOMATICOS } from '@/components/protocolos/ControlesProtocoloPanel'
 
 interface Version { id: string; objetivo_id: string; puesto_id: string | null; estado: string; texto: string }
 
@@ -53,7 +59,22 @@ export default function ProtocolosPorAprobar({ nombreObjetivo, onCambio }: {
     setOcupado(true)
     const vigente = versiones.find(x => x.objetivo_id === v.objetivo_id && x.puesto_id === v.puesto_id && x.estado === 'vigente')
     const r = await hacerVigente(v.id, vigente?.id ?? null, true)
-    terminar(!r.error, r.error ?? `Protocolo de ${nombreObjetivo(v.objetivo_id)} aprobado. Los vigiladores lo van a ver al entrar al turno y deberán confirmar que lo leyeron.`)
+    const nombre = nombreObjetivo(v.objetivo_id)
+    if (r.error) { terminar(false, r.error); return }
+    const aprobado = `Protocolo de ${nombre} aprobado. Los vigiladores lo van a ver al entrar al turno y deberán confirmar que lo leyeron.`
+    terminar(true, `${aprobado} La IA está proponiendo los puntos del checklist…`)
+    const idVigente = r.data?.id ?? v.id
+    PEDIDOS_AUTOMATICOS.add(idVigente)
+    const ia = await proponerConIA(idVigente)
+    const n = ia.data?.creadas ?? 0
+    setMensaje({
+      ok: !ia.error,
+      texto: ia.error
+        ? `${aprobado} No se pudieron proponer los puntos del checklist (${ia.error}): se pueden pedir desde el protocolo.`
+        : n
+          ? `${aprobado} La IA propuso ${n} punto${n === 1 ? '' : 's'} para el checklist: revisalos en el protocolo de ${nombre} y agregá los que correspondan.`
+          : `${aprobado} La IA no encontró puntos nuevos para el checklist.`,
+    })
   }
   const devolver = async () => {
     if (!motivo || !motivo.texto.trim()) return

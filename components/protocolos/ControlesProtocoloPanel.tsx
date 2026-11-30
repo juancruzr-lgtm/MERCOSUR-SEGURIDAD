@@ -16,9 +16,13 @@
  *
  * Quién: agrega quien puede editar el protocolo; un supervisor de la zona ve
  * los puntos sin botones. Sólo desde el protocolo que rige.
+ *
+ * Automático (pedido de Gerencia del 30/11/2026): si el protocolo que rige
+ * todavía no fue leído por la IA y quien mira puede prepararlo, la propuesta
+ * se pide sola al abrir. Agregar al checklist sigue siendo un clic por punto.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ControlPropuesto, InstruccionPanel, PanelControles, VersionControles } from '@/lib/protocolo-controles'
 import {
   agregarAlChecklist, cargarPanelControles, proponerConIA, rechazarControl, validarInstruccion,
@@ -59,6 +63,17 @@ export function separarPuntos(controles: ControlPropuesto[], versionId: string |
   }
 }
 
+/** Versiones a las que ya se les pidió la propuesta automática en esta sesión (también al aprobar). */
+export const PEDIDOS_AUTOMATICOS = new Set<string>()
+
+/** Versión a la que hay que pedirle la propuesta sola, o null: quien mira puede prepararla, rige y la IA nunca la leyó. */
+export function versionParaProponerSolo(panel: Pick<PanelControles, 'versiones' | 'permisos'> | null, yaPedidas: ReadonlySet<string>): string | null {
+  if (!panel || !panel.permisos.preparar) return null
+  const v = versionDeTrabajo(panel.versiones)
+  if (!v || v.instrucciones.length > 0 || yaPedidas.has(v.id)) return null
+  return v.id
+}
+
 export default function ControlesProtocoloPanel({ objetivoId }: { objetivoId: string; embebido?: boolean }) {
   const [panel, setPanel] = useState<PanelControles | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -75,6 +90,27 @@ export default function ControlesProtocoloPanel({ objetivoId }: { objetivoId: st
   }, [objetivoId])
 
   useEffect(() => { void cargar() }, [cargar])
+
+  // Una sola vez por versión en esta sesión: si la IA falla o no encuentra
+  // nada, no se vuelve a pedir sola cada vez que se abre.
+  const pedidoAuto = useRef(false)
+  const [auto, setAuto] = useState(false)
+  useEffect(() => {
+    if (pedidoAuto.current) return
+    const id = versionParaProponerSolo(panel, PEDIDOS_AUTOMATICOS)
+    if (!id) return
+    pedidoAuto.current = true
+    PEDIDOS_AUTOMATICOS.add(id)
+    setAuto(true)
+    void (async () => {
+      const r = await proponerConIA(id)
+      setAuto(false)
+      if (r.error) { setMensaje({ texto: `No se pudieron proponer los puntos solos (${r.error}). Probá con el botón.`, tipo: 'error' }); return }
+      const n = r.data?.creadas ?? 0
+      setMensaje({ texto: n ? `La IA ya propuso ${n} punto${n === 1 ? '' : 's'} para el checklist. Revisalos abajo y agregá los que correspondan.` : 'La IA leyó el protocolo y no encontró cosas para controlar en la visita.', tipo: 'ok' })
+      await cargar()
+    })()
+  }, [panel, cargar])
 
   const ejecutar: Ejecutar = useCallback(async (fn, ok) => {
     setOcupado(true)
@@ -135,8 +171,8 @@ export default function ControlesProtocoloPanel({ objetivoId }: { objetivoId: st
       ) : (
         <>
           {puede && (
-            <button type="button" style={{ ...boton('primario'), marginTop: 10 }} disabled={ocupado} onClick={() => void pedirIA()}>
-              {ocupado ? 'Trabajando… (puede tardar hasta un minuto)' : yaLeyo ? 'Buscar más puntos con IA' : 'Proponer puntos con IA'}
+            <button type="button" style={{ ...boton('primario'), marginTop: 10 }} disabled={ocupado || auto} onClick={() => void pedirIA()}>
+              {auto ? 'La IA está leyendo el protocolo… (puede tardar hasta un minuto)' : ocupado ? 'Trabajando… (puede tardar hasta un minuto)' : yaLeyo ? 'Buscar más puntos con IA' : 'Proponer puntos con IA'}
             </button>
           )}
 
