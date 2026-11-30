@@ -1,5 +1,9 @@
 -- Turnos reemplazados, anulados o cancelados: sin fichaje GPS ni cierre automático
 --
+-- APLICADA en producción el 30/11/2026 (schema_migrations versión 20261130144400).
+-- Verificada: controles 1–4 ok y prueba funcional (fichaje en turno anulado
+-- rechazado con TURNO_SIN_OBLIGACION, sin dejar registros).
+--
 -- CAUSA
 -- Un turno anulado por cambio de horario (se anula y se carga otro que lo
 -- reemplaza) seguía visible en la app del vigilador. El vigilador podía fichar
