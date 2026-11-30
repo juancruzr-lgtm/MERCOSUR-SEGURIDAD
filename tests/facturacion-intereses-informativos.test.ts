@@ -200,7 +200,7 @@ describe('sólo de vista: no registra intereses ni factura', () => {
     expect(fc).toMatch(/useIntereses\(filas, cond, hoy, recarga\)/)
     expect(fc).toMatch(/<CeldaInteres /)
     expect(fc).toMatch(/<DetalleInteres /)
-    expect(fc).toMatch(/Intereses por mora \(informativo\)/)
+    expect(fc).toMatch(/Interés por mora: informativo/)
     const cu = leer('components/facturacion/Cobranzas.tsx')
     expect(cu).toMatch(/useIntereses\(d\.saldos, d\.cond, hoy, recarga\)/)
     expect(cu).toMatch(/Copiar detalle para el cliente/)
