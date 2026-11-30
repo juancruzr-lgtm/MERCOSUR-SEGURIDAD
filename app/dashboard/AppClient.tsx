@@ -14799,7 +14799,7 @@ const esGuardia = esRolGuardia(user.rol)
               {page === 'novedades_personal' && tieneCapacidad(user, 'gestionar_personal') && <NovedadesPersonalPanel user={user} empleados={guardias} />}
               {page === 'afip_empleados' && gestionaDatosSensibles(user) && <LegajoDigital inicial="datos" user={user} />}
               {page === 'estatuto_interno' && tieneCapacidad(user, 'gestionar_personal') && <ControlEstatuto user={user} />}
-              {page === 'protocolos' && (tieneCapacidad(user, 'gestionar_personal') || tieneCapacidad(user, 'supervisar_todas_zonas')) && <ControlProtocolos />}
+              {page === 'protocolos' && (tieneCapacidad(user, 'gestionar_personal') || tieneCapacidad(user, 'supervisar_todas_zonas')) && <ControlProtocolos puedeAdministrarRondas={puedeAdministrarRondas(user)} puedeAprobarProtocolos={tieneCapacidad(user, 'gestionar_personal') || ['jefe_supervisores', 'direccion_operativa', 'gerencia'].includes((user as any)?.puesto_organizacional ?? '')} />}
               {page === 'configuracion_guiada' && configuracionGuiadaVisible() && (tieneCapacidad(user, 'gestionar_personal') || tieneCapacidad(user, 'supervisar_todas_zonas') || tieneCapacidad(user, 'supervisar_zona')) && (
                 <ConfiguracionGuiadaPanel
                   objetivos={objetivos}
