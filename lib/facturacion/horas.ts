@@ -143,6 +143,8 @@ export function horasDelObjetivo(input: {
     const t = f.turno as TurnoFacturable
     const programados = Math.round(duracionProgramadaPlanilla(t) * 60)
     const min = Math.round((f.horasLiquidables || 0) * 60)
+    // Turno reemplazado/anulado/cancelado: 0 h y fuera del detalle (no es un descubierto).
+    if (f.sinObligacion) continue
     if (f.capacitacion) {
       detalle.push({ turno_id: t.id, registro_id: f.registro?.id ?? null, puesto_id: t.puesto_id ?? null, fecha: t.fecha, programados, cubiertos: 0, estado: 'capacitacion' })
       continue

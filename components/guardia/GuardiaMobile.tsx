@@ -3,6 +3,7 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { mensajeErrorFoto, prepararFotoOperativa } from '@/lib/comprimir-imagen'
 import { useRouter } from 'next/navigation'
 import { calcAlertaEntrada, calcDistancia, supabase } from '@/lib/supabase'
+import { ESTADOS_SIN_OBLIGACION } from '@/lib/revision-operativa'
 import NuevaPassword from '@/components/auth/NuevaPassword'
 import { consultarCambioPassword } from '@/lib/acceso-password-dni'
 import { activarNotificacionesPush } from '@/lib/push-client'
@@ -800,8 +801,11 @@ export default function GuardiaMobile({ user }: { user: any }) {
         return
       }
 
-      // Sólo mostrar turnos de ayer si son nocturnos (cruzan medianoche)
+      // Sólo mostrar turnos de ayer si son nocturnos (cruzan medianoche).
+      // Un turno reemplazado, anulado o cancelado no se muestra: no hay que
+      // cubrirlo ni se puede fichar en él (la base también lo rechaza).
       const filtrados = (turnosRes.data || []).filter((turno: Turno) => {
+        if (ESTADOS_SIN_OBLIGACION.has(String(turno.estado ?? ''))) return false
         if (turno.fecha !== ayer) return true
         const [hI, mI] = turno.hora_inicio.split(':').map(Number)
         const [hF, mF] = turno.hora_fin.split(':').map(Number)
