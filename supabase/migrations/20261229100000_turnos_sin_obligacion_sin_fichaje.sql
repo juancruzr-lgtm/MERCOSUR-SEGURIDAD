@@ -26,8 +26,8 @@
 --   · No modifica datos: los registros ya existentes se conservan como historial.
 --   · Fechas en hora argentina: el cálculo del fin de turno no cambia.
 --
--- Reversible: supabase/rollback/20261221100000_turnos_sin_obligacion_sin_fichaje_rollback.sql
--- Verificación: supabase/verificacion/20261221100000_turnos_sin_obligacion_sin_fichaje.sql
+-- Reversible: supabase/rollback/20261229100000_turnos_sin_obligacion_sin_fichaje_rollback.sql
+-- Verificación: supabase/verificacion/20261229100000_turnos_sin_obligacion_sin_fichaje.sql
 
 begin;
 
