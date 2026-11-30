@@ -3343,3 +3343,24 @@ export async function listarCentroRondas(
 
   return { data: ordenarFilasCentroRondas(filas), error: null }
 }
+
+export interface ResumenRondasObjetivo { total: number; activas: number }
+
+/**
+ * Cantidad de rondas (total y activas) por objetivo, para el control general
+ * de Protocolos. RLS acota el alcance a lo que puede ver quien mira.
+ */
+export async function obtenerResumenRondasPorObjetivo(): Promise<ResultadoRondas<Record<string, ResumenRondasObjetivo>>> {
+  const { data, error } = await supabase.from('rondas_base').select('objetivo_id, activo')
+  if (error) {
+    return { data: null, error: mensajeError(error, 'No se pudo cargar el resumen de rondas.') }
+  }
+  const resumen: Record<string, ResumenRondasObjetivo> = {}
+  for (const fila of (data ?? []) as { objetivo_id: string | null; activo: boolean | null }[]) {
+    if (!fila.objetivo_id) continue
+    const r = resumen[fila.objetivo_id] ?? (resumen[fila.objetivo_id] = { total: 0, activas: 0 })
+    r.total += 1
+    if (fila.activo) r.activas += 1
+  }
+  return { data: resumen, error: null }
+}
