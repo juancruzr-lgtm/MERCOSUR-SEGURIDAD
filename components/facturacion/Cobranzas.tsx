@@ -156,7 +156,7 @@ function CuentaCliente({ clienteId, nombreCliente }: { clienteId: string; nombre
   // Cargo sin factura (remito): id generado en la pantalla para que el alta sea idempotente.
   const idCargo = useRef(crypto.randomUUID())
   const [cargo, setCargo] = useState({ fecha: '', periodo: '', descripcion: '', importe: '' })
-  // Remito calculado como una factura: horas del mes × hora por remito − lo facturado del mes (con IVA).
+  // Remito calculado como una factura: horas del mes × hora por remito − lo facturado del mes (sin IVA).
   const [calcRemito, setCalcRemito] = useState<null | { horas: number; precio: number; facturado: number; descuento: string; mes: string; contrato: string }>(null)
   async function calcularRemito(mes: string) {
     if (!/^\d{4}-\d{2}$/.test(mes)) throw new Error('Elegí el mes del servicio')
@@ -174,11 +174,11 @@ function CuentaCliente({ clienteId, nombreCliente }: { clienteId: string; nombre
         if (apr) minutos += Number(apr.minutos_facturar ?? apr.minutos_aprobados) || 0
         else minutos += Number((await api('horas', { accion: 'proponer', contrato_id: k.id, objetivo_id: v.objetivo_id, mes }))?.horas?.minutosCubiertos) || 0
       }
-      // Lo facturado del mes: la prefactura del período (total con IVA); si no hay, el abono con su IVA.
-      const pres = await leer('fact_prefacturas', q => q.eq('contrato_id', k.id).eq('periodo_desde', desde).neq('estado', 'descartada'), 'total_c')
+      // Lo facturado del mes, SIN IVA: el neto de la prefactura del período; si no hay, el abono sin IVA.
+      const pres = await leer('fact_prefacturas', q => q.eq('contrato_id', k.id).eq('periodo_desde', desde).neq('estado', 'descartada'), 'neto_c')
       const ab = tarifas.find((t: any) => t.concepto === 'abono')
-      const facturado = pres.length ? pres.reduce((a: number, p: any) => a + Number(p.total_c || 0), 0)
-        : ab ? Math.round(Number(ab.precio) * 100 * (ab.tratamiento_iva === 'adicional' ? 1 + Number(ab.alicuota_iva) / 100 : 1)) : 0
+      const facturado = pres.length ? pres.reduce((a: number, p: any) => a + Number(p.neto_c || 0), 0)
+        : ab ? Math.round(Number(ab.precio) * 100 / (ab.tratamiento_iva === 'incluido' ? 1 + Number(ab.alicuota_iva) / 100 : 1)) : 0
       setCalcRemito({ horas: minutos / 60, precio: Number(tr.precio), facturado, descuento: importeTexto(facturado), mes, contrato: k.nombre })
       return
     }
@@ -312,14 +312,14 @@ Motivo:`)
             const nombreMes = new Date(Number(a), Number(m) - 1, 1).toLocaleString('es-AR', { month: 'long' })
             return <div style={{ padding: 8, border: '1px solid #1e293b', borderRadius: 6, marginBottom: 6 }}>
               <div>{calcRemito.contrato} · {nombreMes} {a}: <b>{calcRemito.horas.toLocaleString('es-AR')} h</b> × {pesos(Math.round(calcRemito.precio * 100))} = <b>{pesos(bruto)}</b></div>
-              <div style={S.fila}>menos lo facturado del mes
+              <div style={S.fila}>menos lo facturado del mes (sin IVA)
                 <input style={{ ...S.input, width: 130 }} value={calcRemito.descuento} onChange={e => setCalcRemito({ ...calcRemito, descuento: e.target.value })} />
                 = remito <b>{pesos(neto)}</b></div>
-              <div style={S.sub}>Lo facturado sale de la factura del mes (total con IVA). Si no corresponde, cambialo antes de usarlo.</div>
+              <div style={S.sub}>Lo facturado sale de la factura del mes, sin IVA. Si no corresponde, cambialo antes de usarlo.</div>
               <div style={S.fila}>
                 <button style={S.btn2} disabled={neto <= 0} onClick={() => {
                   setCargo({ fecha: cargo.fecha || fechaArgentina(), periodo: calcRemito.mes, importe: importeTexto(neto),
-                    descripcion: `Remito ${nombreMes} ${a}: ${calcRemito.horas.toLocaleString('es-AR')} h × ${pesos(Math.round(calcRemito.precio * 100))} − facturado ${pesos(desc)}` })
+                    descripcion: `Remito ${nombreMes} ${a}: ${calcRemito.horas.toLocaleString('es-AR')} h × ${pesos(Math.round(calcRemito.precio * 100))} − facturado sin IVA ${pesos(desc)}` })
                   setCalcRemito(null)
                 }}>Usar este importe</button>
                 <button style={S.btn2} onClick={() => setCalcRemito(null)}>Cerrar</button>
