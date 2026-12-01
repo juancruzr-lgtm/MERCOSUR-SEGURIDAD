@@ -156,6 +156,34 @@ function CuentaCliente({ clienteId, nombreCliente }: { clienteId: string; nombre
   // Cargo sin factura (remito): id generado en la pantalla para que el alta sea idempotente.
   const idCargo = useRef(crypto.randomUUID())
   const [cargo, setCargo] = useState({ fecha: '', periodo: '', descripcion: '', importe: '' })
+  // Remito calculado como una factura: horas del mes × hora por remito − lo facturado del mes (con IVA).
+  const [calcRemito, setCalcRemito] = useState<null | { horas: number; precio: number; facturado: number; descuento: string; mes: string; contrato: string }>(null)
+  async function calcularRemito(mes: string) {
+    if (!/^\d{4}-\d{2}$/.test(mes)) throw new Error('Elegí el mes del servicio')
+    const desde = `${mes}-01`
+    const contratos = await leer('fact_contratos', q => q.eq('cliente_id', clienteId).eq('estado', 'vigente'), 'id, nombre')
+    for (const k of contratos) {
+      const tarifas = await leer('fact_tarifas', q => q.eq('contrato_id', k.id).in('concepto', ['hora_remito', 'abono']).lte('vigencia_desde', desde).or(`vigencia_hasta.is.null,vigencia_hasta.gte.${desde}`))
+      const tr = tarifas.find((t: any) => t.concepto === 'hora_remito')
+      if (!tr) continue
+      const vincs = await leer('fact_contrato_objetivos', q => q.eq('contrato_id', k.id).is('anulado_at', null), 'objetivo_id')
+      let minutos = 0
+      for (const v of vincs) {
+        // Horas aceptadas del mes; si todavía no se aceptaron, las que surgen de turnos y fichadas.
+        const [apr] = await leer('fact_horas_aprobaciones', q => q.eq('objetivo_id', v.objetivo_id).eq('periodo_desde', desde).eq('estado', 'aprobada'), 'minutos_aprobados, minutos_facturar')
+        if (apr) minutos += Number(apr.minutos_facturar ?? apr.minutos_aprobados) || 0
+        else minutos += Number((await api('horas', { accion: 'proponer', contrato_id: k.id, objetivo_id: v.objetivo_id, mes }))?.horas?.minutosCubiertos) || 0
+      }
+      // Lo facturado del mes: la prefactura del período (total con IVA); si no hay, el abono con su IVA.
+      const pres = await leer('fact_prefacturas', q => q.eq('contrato_id', k.id).eq('periodo_desde', desde).neq('estado', 'descartada'), 'total_c')
+      const ab = tarifas.find((t: any) => t.concepto === 'abono')
+      const facturado = pres.length ? pres.reduce((a: number, p: any) => a + Number(p.total_c || 0), 0)
+        : ab ? Math.round(Number(ab.precio) * 100 * (ab.tratamiento_iva === 'adicional' ? 1 + Number(ab.alicuota_iva) / 100 : 1)) : 0
+      setCalcRemito({ horas: minutos / 60, precio: Number(tr.precio), facturado, descuento: importeTexto(facturado), mes, contrato: k.nombre })
+      return
+    }
+    throw new Error('Este cliente no tiene tarifa «hora por remito» vigente en ese mes (se carga en Clientes y contratos → tarifas)')
+  }
   const { ocupado, correr, Mensaje } = useAccion()
 
   async function cargar() {
@@ -271,6 +299,33 @@ Motivo:`)
                   if (m) correr(async () => { await rpc('fact_cargo_anular', { p_id: g.id, p_motivo: m }); await cargar() }, 'Cargo anulado')
                 }}>Anular</button></div></td></tr>)}
           </tbody></table>
+          <div style={{ ...S.fila, marginBottom: 4 }}>
+            <button style={S.btn2} disabled={ocupado || !cargo.periodo} title="Horas del mes × precio de la hora por remito, menos lo facturado del mes"
+              onClick={() => correr(() => calcularRemito(cargo.periodo))}>Calcular remito del mes</button>
+            <span style={S.sub}>Elegí el mes del servicio al lado de la fecha.</span>
+          </div>
+          {calcRemito && (() => {
+            const bruto = Math.round(calcRemito.horas * calcRemito.precio * 100)
+            const desc = centavosDe(calcRemito.descuento) || 0
+            const neto = bruto - desc
+            const [a, m] = calcRemito.mes.split('-')
+            const nombreMes = new Date(Number(a), Number(m) - 1, 1).toLocaleString('es-AR', { month: 'long' })
+            return <div style={{ padding: 8, border: '1px solid #1e293b', borderRadius: 6, marginBottom: 6 }}>
+              <div>{calcRemito.contrato} · {nombreMes} {a}: <b>{calcRemito.horas.toLocaleString('es-AR')} h</b> × {pesos(Math.round(calcRemito.precio * 100))} = <b>{pesos(bruto)}</b></div>
+              <div style={S.fila}>menos lo facturado del mes
+                <input style={{ ...S.input, width: 130 }} value={calcRemito.descuento} onChange={e => setCalcRemito({ ...calcRemito, descuento: e.target.value })} />
+                = remito <b>{pesos(neto)}</b></div>
+              <div style={S.sub}>Lo facturado sale de la factura del mes (total con IVA). Si no corresponde, cambialo antes de usarlo.</div>
+              <div style={S.fila}>
+                <button style={S.btn2} disabled={neto <= 0} onClick={() => {
+                  setCargo({ fecha: cargo.fecha || fechaArgentina(), periodo: calcRemito.mes, importe: importeTexto(neto),
+                    descripcion: `Remito ${nombreMes} ${a}: ${calcRemito.horas.toLocaleString('es-AR')} h × ${pesos(Math.round(calcRemito.precio * 100))} − facturado ${pesos(desc)}` })
+                  setCalcRemito(null)
+                }}>Usar este importe</button>
+                <button style={S.btn2} onClick={() => setCalcRemito(null)}>Cerrar</button>
+              </div>
+            </div>
+          })()}
           <div style={S.fila}>
             <input style={S.input} type="date" value={cargo.fecha} onChange={e => setCargo({ ...cargo, fecha: e.target.value })} />
             <input style={{ ...S.input, width: 90 }} type="month" title="Mes del servicio" value={cargo.periodo} onChange={e => setCargo({ ...cargo, periodo: e.target.value })} />

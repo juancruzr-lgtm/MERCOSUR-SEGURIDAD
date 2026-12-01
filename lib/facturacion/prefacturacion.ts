@@ -57,7 +57,8 @@ export type Requisito = { tipo: TipoRequisito; detalle: string }
 
 export type TarifaVigente = {
   id: string
-  concepto: 'hora' | 'hora_diurna' | 'hora_nocturna' | 'abono'
+  // hora_feriado: hora en feriado nacional · hora_remito: no se factura (remito en Cobranzas) · extra_mensual: renglón fijo por mes.
+  concepto: 'hora' | 'hora_diurna' | 'hora_nocturna' | 'abono' | 'hora_feriado' | 'hora_remito' | 'extra_mensual'
   precio: string // decimal tal cual el contrato
   tratamientoIva: TratamientoIva
   alicuotaIva: string
@@ -68,6 +69,8 @@ export type HorasAprobadas = {
   minutosTotales: number
   minutosDiurnos?: number
   minutosNocturnos?: number
+  /** Minutos de turnos que empiezan en feriado nacional (de la foto por turno); undefined si no se puede saber. */
+  minutosFeriado?: number
   /** Programado y cubierto por puesto (horas FACTURABLES, no liquidables). */
   minutosProgramados: number
   minutosCubiertos: number
@@ -227,12 +230,23 @@ export function calcularPrefactura(e: EntradaPrefactura): ResultadoPrefactura {
             calculable = false
             if (!requisitos.some(r => r.tipo === 'franja_nocturna')) requisitos.push({ tipo: 'franja_nocturna', detalle: 'El contrato separa horas diurnas y nocturnas, pero no tiene franja nocturna definida.' })
           } else {
+            if (tarifa(it.tarifas, 'hora_feriado') && (hi.minutosFeriado ?? 0) > 0) avisos.push(`${horasDeMinutos(hi.minutosFeriado!)} h en feriado: el contrato separa diurnas y nocturnas y el precio de feriado no se aplica solo; ajustalo a mano.`)
             if (hi.minutosDiurnos > 0) agregarLinea(de('Horas diurnas', it, 'horas diurnas'), hi.minutosDiurnos, tarifa(it.tarifas, 'hora_diurna'))
             if (hi.minutosNocturnos > 0) agregarLinea(de('Horas nocturnas', it, 'horas nocturnas'), hi.minutosNocturnos, tarifa(it.tarifas, 'hora_nocturna'))
           }
         } else {
-          agregarLinea(de('Horas de vigilancia', it), hi.minutosTotales, tarifa(it.tarifas, 'hora'))
+          // Con tarifa de feriado, las horas de turnos que empiezan en feriado nacional van en su propio renglón.
+          const tf = tarifa(it.tarifas, 'hora_feriado')
+          const mf = tf && hi.minutosFeriado ? Math.min(hi.minutosFeriado, hi.minutosTotales) : 0
+          if (tf && hi.minutosFeriado === undefined) avisos.push('Hay tarifa de feriado pero no hay detalle por turno (horas según planilla): separá a mano las horas de feriado.')
+          if (hi.minutosTotales - mf > 0) agregarLinea(de('Horas de vigilancia', it), hi.minutosTotales - mf, tarifa(it.tarifas, 'hora'))
+          if (mf > 0) agregarLinea(de('Horas en feriado', it, 'horas en feriado'), mf, tf)
         }
+      }
+      // Servicio extra mensual (p. ej. monitoreo de alarmas): un renglón fijo que se suma a las horas.
+      for (const it of items) {
+        const tx = tarifa(it.tarifas, 'extra_mensual')
+        if (tx) agregarLinea(de('Servicio adicional mensual', it, 'servicio adicional'), null, tx)
       }
     }
   }
@@ -393,7 +407,7 @@ export type TarifaGuardada = { id: string; concepto: string; precio: string | nu
 
 /** Tarifa de cada concepto para un objetivo: la propia reemplaza a la general del contrato. */
 export function tarifasParaObjetivo(todas: TarifaGuardada[], objetivoId: string | null): TarifaVigente[] {
-  return (['hora', 'hora_diurna', 'hora_nocturna', 'abono'] as const).flatMap((concepto): TarifaVigente[] => {
+  return (['hora', 'hora_diurna', 'hora_nocturna', 'abono', 'hora_feriado', 'hora_remito', 'extra_mensual'] as const).flatMap((concepto): TarifaVigente[] => {
     const cands = todas.filter(t => t.concepto === concepto)
     const t = cands.find(x => objetivoId && x.objetivo_id === objetivoId) ?? cands.find(x => !x.objetivo_id)
     return t ? [{ id: t.id, concepto, precio: String(t.precio), tratamientoIva: t.tratamiento_iva, alicuotaIva: String(t.alicuota_iva) }] : []

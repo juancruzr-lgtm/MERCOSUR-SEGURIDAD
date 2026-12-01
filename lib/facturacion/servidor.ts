@@ -18,6 +18,7 @@ import {
 } from './prefacturacion'
 import { proponerAsociaciones, type ClienteIdentidad, type ComprobanteAbierto, type RetencionDisponible } from './conciliacion'
 import { numeroVisible } from './comprobantes'
+import { esFeriadoNacional } from '@/lib/feriados'
 import { periodoEfectivo, superpone } from './externas-arca'
 import { armarCambios, compararDetalle, type EntradaAuditoria, type RegistroInfo, type TurnoInfo } from './cambios-horas'
 
@@ -198,6 +199,11 @@ function fotoHoras(aps: any[]): HorasAprobadas {
     minutosTotales: aps.reduce((s: number, a: any) => s + minutosAFacturar(a), 0), minutosProgramados: sum('minutos_programados'), minutosCubiertos: sum('minutos_cubiertos'),
     minutosDescubiertosNoFacturados: aps.filter((a: any) => a.tratamiento_descubiertos !== 'facturar').reduce((s: number, a: any) => s + Number(a.minutos_descubiertos || 0), 0),
     minutosDiurnos: conClasif ? sum('minutos_diurnos') : undefined, minutosNocturnos: conClasif ? sum('minutos_nocturnos') : undefined,
+    // Horas en feriado: de la foto por turno (el turno entero pertenece al día en que empieza). Con horas según
+    // planilla o sin foto por turno no se puede saber: queda undefined y la prefactura avisa.
+    minutosFeriado: aps.every((a: any) => a.minutos_facturar == null && (Array.isArray(a.detalle) && a.detalle.length || !Number(a.minutos_aprobados)))
+      ? aps.reduce((s: number, a: any) => s + (a.detalle ?? []).filter((d: any) => esFeriadoNacional(d.fecha)).reduce((x: number, d: any) => x + (Number(d.cubiertos) || 0), 0), 0)
+      : undefined,
     fuentes: aps.map((a: any) => a.id),
   }
 }
