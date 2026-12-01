@@ -25,10 +25,11 @@ import type {
 } from '@/lib/rondas'
 import { capturarGpsNuevo, type CapturaGpsEnCurso } from '@/lib/gps-captura'
 import { supabase } from '@/lib/supabase'
-import type { ModoQr } from '@/lib/rondas-qr'
+import { asignarQrStockPunto, extraerTokenQr, mensajeContextoAsignarQrStock, type ModoQr } from '@/lib/rondas-qr'
 import type { PuntoRondaMapa } from './RondaPuntosMap'
 import ReferenciaPuntoIA from '@/components/ia/ReferenciaPuntoIA'
 import QrPuntoAdmin from './QrPuntoAdmin'
+import QrScanner from './QrScanner'
 import styles from './Rondas.module.css'
 
 const RondaPuntosMap = dynamic(() => import('./RondaPuntosMap'), {
@@ -195,6 +196,9 @@ export default function RondaPuntosEditor({
   const [esMovil, setEsMovil] = useState(false)
   const [interaccionMapa, setInteraccionMapa] = useState(false)
   const [error, setError] = useState('')
+  // Cartel QR genérico escaneado durante el alta: se asigna al guardar el punto.
+  const [cartelNuevo, setCartelNuevo] = useState<string | null>(null)
+  const [escaneandoCartel, setEscaneandoCartel] = useState(false)
   const [gpsEstado, setGpsEstado] = useState('')
   const [capturandoGps, setCapturandoGps] = useState(false)
   // Búsqueda: dirección, link de Google Maps o coordenadas.
@@ -316,6 +320,8 @@ export default function RondaPuntosEditor({
     setEditandoId(id)
     setAjusteMapa(false)
     setError('')
+    setCartelNuevo(null)
+    setEscaneandoCartel(false)
     setGpsEstado('')
     setBusqueda('')
     setResultadosBusqueda([])
@@ -341,6 +347,8 @@ export default function RondaPuntosEditor({
     setAjusteMapa(false)
     setGpsEstado('')
     setError('')
+    setCartelNuevo(null)
+    setEscaneandoCartel(false)
   }
 
   const cambiarCoordenada = (campo: 'latitud' | 'longitud', valor: string) => {
@@ -580,6 +588,32 @@ export default function RondaPuntosEditor({
 
     if (resultado.error) {
       setError(resultado.error)
+    } else if (editandoId === 'nuevo' && cartelNuevo && resultado.data) {
+      // Alta con cartel escaneado: asignar la credencial y dejar el QR
+      // obligatorio (el escaneo prueba que el vigilador pasó y está despierto).
+      const creado = resultado.data
+      const asignacion = await asignarQrStockPunto(creado.id, cartelNuevo)
+      const fallaAsignacion = asignacion.error
+        ?? (asignacion.data ? mensajeContextoAsignarQrStock(asignacion.data.contexto) : null)
+      await cargar()
+      onCambio()
+      if (fallaAsignacion) {
+        // El punto quedó creado: se abre en edición para escanear otro cartel.
+        iniciarFormulario(creado.id, formDesdePunto(creado))
+        setError(`Punto creado, pero el cartel no se asignó: ${fallaAsignacion} Escaneá otro cartel en "Validación QR".`)
+      } else {
+        const modo = await actualizarPunto(creado.id, { qr_modo: 'obligatorio' })
+        if (modo.error) {
+          iniciarFormulario(creado.id, formDesdePunto(creado))
+          setError(`Cartel asignado, pero no se pudo dejar el QR como obligatorio: ${modo.error}`)
+        } else {
+          setEditandoId(null)
+          setFormInicial(null)
+          setAjusteMapa(false)
+          setCartelNuevo(null)
+          await cargar()
+        }
+      }
     } else {
       setEditandoId(null)
       setFormInicial(null)
@@ -875,6 +909,50 @@ export default function RondaPuntosEditor({
                     <input type="checkbox" checked={form.activo} onChange={evento => setForm({ ...form, activo: evento.target.checked })} />
                     Punto activo
                   </label>
+                )}
+                {/* Alta: el supervisor pega un cartel QR genérico del lote y lo
+                    escanea; se asigna al guardar y el punto queda con QR
+                    obligatorio. Opcional: sin cartel el punto vale por GPS/foto. */}
+                {editandoId === 'nuevo' && (
+                  <div className={`${styles.field} ${styles.full}`}>
+                    <label>Cartel QR del punto</label>
+                    {escaneandoCartel ? (
+                      <QrScanner
+                        onLeido={payload => {
+                          setEscaneandoCartel(false)
+                          if (extraerTokenQr(payload)) {
+                            setCartelNuevo(payload)
+                            setError('')
+                          } else {
+                            setCartelNuevo(null)
+                            setError('Ese código no es un cartel QR de rondas de Mercosur.')
+                          }
+                        }}
+                        onCancelar={() => setEscaneandoCartel(false)}
+                      />
+                    ) : (
+                      <div className={styles.gpsControls}>
+                        <button
+                          className={`${styles.button} ${cartelNuevo ? '' : styles.buttonPrimary}`}
+                          type="button"
+                          onClick={() => setEscaneandoCartel(true)}
+                          disabled={guardando}
+                        >
+                          {cartelNuevo ? 'Escanear otro cartel' : 'Escanear cartel QR pegado'}
+                        </button>
+                        {cartelNuevo && (
+                          <button className={styles.button} type="button" onClick={() => setCartelNuevo(null)} disabled={guardando}>
+                            Quitar cartel
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    <small>
+                      {cartelNuevo
+                        ? 'Cartel leído ✓. Se asigna al guardar el punto y el QR queda obligatorio en cada ronda.'
+                        : 'Pegá un cartel QR del lote en el lugar y escanealo. Si no hay cartel, el punto vale por GPS o foto.'}
+                    </small>
+                  </div>
                 )}
                 {/* Validación QR: sólo sobre un punto ya existente — necesita su
                     id. El modo se guarda con el punto; generar/regenerar la

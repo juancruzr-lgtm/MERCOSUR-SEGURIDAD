@@ -22,3 +22,7 @@ public/sw-version.js
 
 # Pruebas sólo locales (no se suben).
 *.local.test.ts
+
+# QR genéricos de rondas: contienen tokens (credenciales). Nunca versionar.
+qr-genericos/
+generar-qr-genericos.js
