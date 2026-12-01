@@ -204,6 +204,7 @@ function DetalleFactura({ f, nombreCliente, aps, cobroPorId, cobrosLibres, recla
   const [notas, setNotas] = useState<any[]>([])
   const [hist, setHist] = useState<any[]>([])
   const [retsFactura, setRetsFactura] = useState<any[]>([])
+  const recargarRets = () => leer('fact_retenciones', q => q.eq('comprobante_citado_id', f.comprobante_id)).then(setRetsFactura).catch(() => setRetsFactura([]))
   // Id del cobro generado en la pantalla: si el alta se reintenta, el servidor devuelve el mismo cobro.
   const idPago = useRef(crypto.randomUUID())
   const [pago, setPago] = useState({ fecha: fechaArgentina(), importe: '', medio: 'transferencia', referencia: `Pago ${f.nv}`, cheque_numero: '', cheque_banco: '', cheque_fecha_pago: '' })
@@ -211,6 +212,12 @@ function DetalleFactura({ f, nombreCliente, aps, cobroPorId, cobrosLibres, recla
   const [modo, setModo] = useState<'nuevo' | 'existente' | 'retenciones'>(Number(f.aplicado_c) > 0 ? 'retenciones' : cobrosLibres.length ? 'existente' : 'nuevo')
   const [cobroUsado, setCobroUsado] = useState('')
   const [rets, setRets] = useState<Array<{ impuesto: string; certificado: string; importe: string }>>([])
+  // Orden de pago del cliente que detalla las retenciones: respalda las que no traen n° de certificado.
+  const [opRet, setOpRet] = useState('')
+  // Pago con cheques: el cliente puede mandar varios, a distintas fechas. Cada cheque se registra como un cobro.
+  const chequeVacio = () => ({ id: crypto.randomUUID(), numero: '', banco: '', fecha_pago: '', importe: '' })
+  const [cheques, setCheques] = useState([chequeVacio()])
+  const aplicados = useRef(new Set<string>())
   const { ocupado, correr, Mensaje } = useAccion()
 
   useEffect(() => {
@@ -221,7 +228,7 @@ function DetalleFactura({ f, nombreCliente, aps, cobroPorId, cobrosLibres, recla
         leer('fact_historial', q => q.eq('entidad', 'comprobante').eq('entidad_id', f.comprobante_id).order('at', { ascending: false }).limit(30)),
       ])
       setComp(c[0] ?? null); setNotas(n); setHist(h)
-      leer('fact_retenciones', q => q.eq('comprobante_citado_id', f.comprobante_id)).then(setRetsFactura).catch(() => setRetsFactura([]))
+      recargarRets()
     })
   }, [f.comprobante_id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -264,10 +271,12 @@ function DetalleFactura({ f, nombreCliente, aps, cobroPorId, cobrosLibres, recla
         </div>
         {saldo > 0 && f.cliente_id && (() => {
           const usado = cobrosLibres.find(c => c.id === cobroUsado)
-          const pedido = centavosDe(pago.importe) || 0
+          const conCheques = modo === 'nuevo' && ['cheque', 'echeq'].includes(pago.medio)
+          const totalCheques = cheques.reduce((a, c) => a + (centavosDe(c.importe) || 0), 0)
+          const pedido = conCheques ? totalCheques : centavosDe(pago.importe) || 0
           const neto = modo === 'retenciones' ? 0 : modo === 'existente' ? (usado ? Math.min(Number(usado.disponible_c), pedido || Number(usado.disponible_c)) : 0) : pedido
           const retTotal = rets.reduce((a, r) => a + (centavosDe(r.importe) || 0), 0)
-          const conCert = rets.filter(r => r.certificado.trim()).reduce((a, r) => a + (centavosDe(r.importe) || 0), 0)
+          const conCert = rets.reduce((a, r) => a + (centavosDe(r.importe) || 0), 0)
           const queda = saldo - neto - retTotal
           return <div>
             <h4 style={S.sub}>REGISTRAR PAGO DE ESTA FACTURA (saldo {pesos(saldo)})</h4>
@@ -289,18 +298,27 @@ function DetalleFactura({ f, nombreCliente, aps, cobroPorId, cobrosLibres, recla
             </div> : <>
               <div style={{ ...S.fila, marginTop: 6 }}>
                 <input style={S.input} type="date" value={pago.fecha} onChange={e => setPago({ ...pago, fecha: e.target.value })} />
-                <input style={{ ...S.input, width: 140 }} placeholder="Lo que entró al banco" value={pago.importe} onChange={e => setPago({ ...pago, importe: e.target.value })} />
+                {conCheques ? <span style={S.sub}>Total cheques <b>{pesos(totalCheques)}</b></span>
+                  : <input style={{ ...S.input, width: 140 }} placeholder="Lo que entró al banco" value={pago.importe} onChange={e => setPago({ ...pago, importe: e.target.value })} />}
                 <select style={S.input} value={pago.medio} onChange={e => setPago({ ...pago, medio: e.target.value })}>{['transferencia', 'deposito', 'cheque', 'echeq', 'efectivo', 'otro'].map(x => <option key={x}>{x}</option>)}</select>
               </div>
-              {['cheque', 'echeq'].includes(pago.medio) && <div style={{ ...S.fila, marginTop: 6 }}>
-                <input style={{ ...S.input, width: 110 }} placeholder="N° cheque" value={pago.cheque_numero} onChange={e => setPago({ ...pago, cheque_numero: e.target.value })} />
-                <input style={{ ...S.input, width: 110 }} placeholder="Banco" value={pago.cheque_banco} onChange={e => setPago({ ...pago, cheque_banco: e.target.value })} />
-                <input style={S.input} type="date" title="Fecha de pago del cheque" value={pago.cheque_fecha_pago} onChange={e => setPago({ ...pago, cheque_fecha_pago: e.target.value })} />
-              </div>}
+              {conCheques && <>
+                {cheques.map((c, k) => { const cambiar = (campo: string, v: string) => setCheques(cheques.map((x, n) => n === k ? { ...x, [campo]: v } : x))
+                  return <div key={c.id} style={{ ...S.fila, marginTop: 6 }}>
+                    <input style={{ ...S.input, width: 110 }} placeholder="N° cheque" value={c.numero} onChange={e => cambiar('numero', e.target.value)} />
+                    <input style={{ ...S.input, width: 110 }} placeholder="Banco" value={c.banco} onChange={e => cambiar('banco', e.target.value)} />
+                    <input style={S.input} type="date" title="Fecha de pago del cheque" value={c.fecha_pago} onChange={e => cambiar('fecha_pago', e.target.value)} />
+                    <input style={{ ...S.input, width: 120 }} placeholder="Importe" value={c.importe} onChange={e => cambiar('importe', e.target.value)} />
+                    {cheques.length > 1 && <button style={{ ...S.btnPeligro, padding: '2px 8px' }} onClick={() => setCheques(cheques.filter((_, n) => n !== k))}>×</button>}
+                  </div> })}
+                <button style={{ ...S.btn2, padding: '2px 10px', marginTop: 4 }} onClick={() => setCheques([...cheques, chequeVacio()])}>+ Cheque</button>
+                <div style={S.sub}>Fecha de arriba = el día que se recibieron; cada cheque lleva su fecha de pago.</div>
+              </>}
               <input style={{ ...S.input, width: '100%', marginTop: 6 }} placeholder="Referencia (n° de liquidación, orden de pago…)" value={pago.referencia} onChange={e => setPago({ ...pago, referencia: e.target.value })} />
             </>}
 
             <h4 style={{ ...S.sub, marginTop: 10 }}>RETENCIONES DE ESTE PAGO</h4>
+            <input style={{ ...S.input, width: '100%' }} placeholder="N° de orden de pago del cliente (respalda las retenciones que no traen n° de certificado)" value={opRet} onChange={e => setOpRet(e.target.value)} />
             {rets.map((r, k) => <div key={k} style={{ ...S.fila, marginTop: 4 }}>
               <select style={S.input} value={r.impuesto} onChange={e => setRets(rets.map((x, n) => n === k ? { ...x, impuesto: e.target.value } : x))}>
                 {[['iva', 'IVA'], ['ganancias', 'Ganancias'], ['iibb', 'Ingresos Brutos'], ['suss', 'SUSS / SIJP'], ['otro', 'DReI / otro / total sin detalle']].map(([v, t]) => <option key={v} value={v}>{t}</option>)}
@@ -320,26 +338,55 @@ function DetalleFactura({ f, nombreCliente, aps, cobroPorId, cobrosLibres, recla
               <div style={{ color: queda < 0 ? '#f87171' : queda === 0 ? '#4ade80' : '#fbbf24' }}>
                 {queda < 0 ? `Se pasa por ${pesos(-queda)}: revisá los importes` : queda === 0 ? 'La factura queda saldada' : `Queda pendiente ${pesos(queda)}`}
               </div>
-              {retTotal > conCert && <div style={S.sub}>Las retenciones sin número quedan como estimadas: la factura figura cobrada, faltan retenciones, y no cuenta como deuda.</div>}
+              {rets.some(r => !r.certificado.trim()) && <div style={S.sub}>Las retenciones sin n° de certificado igual cancelan la factura; quedan identificadas con la orden de pago (o con la factura) y el número se puede completar después.</div>}
             </div>
             <div style={{ ...S.fila, marginTop: 6 }}>
               <button style={S.btn} disabled={ocupado || queda < 0 || (neto <= 0 && retTotal <= 0)} onClick={() => correr(async () => {
+                const repetidas = rets.filter(r => retsFactura.some(x => x.estado !== 'anulada' && x.impuesto === r.impuesto && Number(x.importe_c) === centavosDe(r.importe)))
+                if (repetidas.length && !confirm(`Esta factura ya tiene cargada${repetidas.length > 1 ? 's' : ''} retención de ${repetidas.map(r => r.impuesto).join(', ')} por el mismo importe. ¿Cargarla igual (puede quedar duplicada)?`)) return
+                const aplicarCobro = async (cobroId: string, imp: number) => {
+                  if (aplicados.current.has(cobroId)) return
+                  await rpc('fact_aplicar', { p_origen_tipo: 'cobro', p_origen_id: cobroId, p_comprobante_id: f.comprobante_id, p_saldo_inicial_id: null, p_importe_c: imp, p_evidencia: { manual: true, desde: 'facturas y cobros' } })
+                  aplicados.current.add(cobroId)
+                }
                 if (neto > 0) {
                   if (modo === 'nuevo' && !pago.fecha) throw new Error('Completá la fecha')
-                  let cobroId = usado?.id
-                  if (modo === 'nuevo') cobroId = await rpc('fact_cobro_registrar', { p_datos: { ...pago, id: idPago.current, cliente_id: f.cliente_id, importe_c: neto } })
-                  await rpc('fact_aplicar', { p_origen_tipo: 'cobro', p_origen_id: cobroId, p_comprobante_id: f.comprobante_id, p_saldo_inicial_id: null, p_importe_c: neto, p_evidencia: { manual: true, desde: 'facturas y cobros' } })
+                  if (conCheques) {
+                    const validos = cheques.filter(c => (centavosDe(c.importe) || 0) > 0)
+                    if (validos.some(c => !c.numero.trim())) throw new Error('Completá el n° de cada cheque')
+                    for (const c of validos) {
+                      const imp = centavosDe(c.importe) || 0
+                      const cobroId = await rpc('fact_cobro_registrar', { p_datos: { ...pago, id: c.id, cliente_id: f.cliente_id, importe_c: imp, cheque_numero: c.numero.trim(), cheque_banco: c.banco.trim(), cheque_fecha_pago: c.fecha_pago } })
+                      await aplicarCobro(cobroId, imp)
+                    }
+                  } else {
+                    let cobroId = usado?.id
+                    if (modo === 'nuevo') cobroId = await rpc('fact_cobro_registrar', { p_datos: { ...pago, id: idPago.current, cliente_id: f.cliente_id, importe_c: neto } })
+                    await aplicarCobro(cobroId, neto)
+                  }
                 }
+                const usados = new Set<string>()
                 for (const r of rets) {
                   const imp = centavosDe(r.importe); if (!imp || imp <= 0) continue
-                  const cert = r.certificado.trim()
-                  const retId = await rpc('fact_retencion_registrar', { p_datos: {
-                    cliente_id: f.cliente_id, impuesto: r.impuesto, certificado: cert, fecha: modo === 'existente' && usado ? usado.fecha : (pago.fecha || fechaArgentina()), importe_c: imp,
-                    orden_pago: pago.referencia, comprobante_citado_id: f.comprobante_id, estado: cert ? 'certificado_recibido' : 'estimada',
-                    notas: cert ? null : 'Cargada sin número de certificado desde el detalle de la factura' } })
+                  let cert = r.certificado.trim() || (opRet.trim() ? `OP ${opRet.trim()} · ${f.nv} · ${r.impuesto}` : `s/n · ${f.nv} · ${r.impuesto}`)
+                  while (cert && usados.has(cert)) cert += '+'
+                  if (cert) usados.add(cert)
+                  const datosRet = (c: string) => ({ p_datos: {
+                    cliente_id: f.cliente_id, impuesto: r.impuesto, certificado: c, fecha: modo === 'existente' && usado ? usado.fecha : (pago.fecha || fechaArgentina()), importe_c: imp,
+                    orden_pago: opRet.trim() || pago.referencia, comprobante_citado_id: f.comprobante_id, estado: cert ? 'certificado_recibido' : 'estimada',
+                    notas: r.certificado.trim() ? null : opRet.trim() ? 'Respaldada por la orden de pago del cliente (sin n° de certificado)' : 'Cargada sin n° de certificado desde el detalle de la factura' } })
+                  // El mismo certificado puede cubrir varias facturas: si ya está cargado en otra, se registra con la factura al lado.
+                  let retId: string | undefined
+                  for (let intento = 0; !retId; intento++) {
+                    try { retId = await rpc('fact_retencion_registrar', datosRet(cert)) }
+                    catch (e: any) {
+                      if (intento > 3 || !/ya está cargado/.test(String(e?.message ?? e))) throw e
+                      cert = intento === 0 && !cert.includes(f.nv) ? `${cert} · ${f.nv}` : `${cert}+`
+                    }
+                  }
                   if (cert) await rpc('fact_aplicar', { p_origen_tipo: 'retencion', p_origen_id: retId, p_comprobante_id: f.comprobante_id, p_saldo_inicial_id: null, p_importe_c: imp, p_evidencia: { certificado: cert, desde: 'facturas y cobros' } })
                 }
-                idPago.current = crypto.randomUUID(); setPago(p => ({ ...p, importe: '', referencia: '' })); setRets([]); setCobroUsado('')
+                idPago.current = crypto.randomUUID(); setPago(p => ({ ...p, importe: '', referencia: '' })); setCheques([chequeVacio()]); aplicados.current = new Set(); setRets([]); setOpRet(''); setCobroUsado(''); recargarRets()
                 alCambiar()
               }, neto > 0 ? 'Pago y retenciones registrados' : 'Retenciones registradas')}>{neto > 0 ? 'Registrar' : 'Registrar sólo retenciones'}</button>
             </div>
