@@ -1,9 +1,13 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import QrScanner from './QrScanner'
 import {
   MODOS_QR,
+  MENSAJE_CONFIRMAR_CAMBIAR_CARTEL,
   MENSAJE_CONFIRMAR_REGENERAR,
+  asignarQrStockPunto,
+  mensajeContextoAsignarQrStock,
   ayudaModoQr,
   etiquetaModoQr,
   formatearPayloadQr,
@@ -127,6 +131,40 @@ export default function QrPuntoAdmin({ rondaPuntoId, modo, onModoChange, disable
     setOperando(false)
   }
 
+  // Cartel genérico pre-impreso: el supervisor lo pega y lo escanea acá.
+  // `reemplazar` = cambio de cartel (el QR activo queda revocado al instante).
+  const [escaneando, setEscaneando] = useState<null | { reemplazar: boolean }>(null)
+
+  const abrirEscaner = (reemplazar: boolean) => {
+    if (operando) return
+    if (reemplazar && !window.confirm(MENSAJE_CONFIRMAR_CAMBIAR_CARTEL)) return
+    setMensaje(null)
+    setEscaneando({ reemplazar })
+  }
+
+  const asignarEscaneado = async (payload: string) => {
+    const reemplazar = escaneando?.reemplazar ?? false
+    setEscaneando(null)
+    setOperando(true)
+    const { data, error } = await asignarQrStockPunto(rondaPuntoId, payload, reemplazar)
+    if (error) {
+      setMensaje(error)
+    } else if (data) {
+      const contexto = mensajeContextoAsignarQrStock(data.contexto)
+      if (contexto) {
+        setMensaje(contexto)
+      } else if (modo === 'desactivado') {
+        // La credencial ya quedó activa; el modo viaja con el formulario.
+        onModoChange('obligatorio')
+        setMensaje(`Cartel ${data.qr?.codigo_corto ?? ''} asignado. Guardá el punto para dejar el QR como obligatorio.`)
+      } else {
+        setMensaje(`Cartel ${data.qr?.codigo_corto ?? ''} asignado al punto.`)
+      }
+      await cargar()
+    }
+    setOperando(false)
+  }
+
   const imprimir = async () => {
     if (!estado || operando) return
     setOperando(true)
@@ -160,24 +198,48 @@ export default function QrPuntoAdmin({ rondaPuntoId, modo, onModoChange, disable
           <div className={styles.help}>
             {tieneQr
               ? `QR activo · código ${estado?.qr?.codigo_corto}. El QR anterior a una regeneración deja de ser válido.`
-              : 'QR no generado.'}
+              : 'QR no asignado.'}
             {!tieneQr && modo !== 'desactivado' && (
-              ' Generá e imprimí el QR: hasta que exista una credencial activa, la exigencia no aplica en las rondas.'
+              ' Pegá un cartel QR del lote y escanealo (o generá e imprimí uno): hasta que exista una credencial activa, la exigencia no aplica en las rondas.'
             )}
           </div>
+          {escaneando && (
+            <QrScanner
+              onLeido={payload => void asignarEscaneado(payload)}
+              onCancelar={() => setEscaneando(null)}
+            />
+          )}
           <div className={styles.gpsControls}>
             {!tieneQr && (
-              <button
-                className={`${styles.button} ${styles.buttonPrimary}`}
-                type="button"
-                onClick={() => void generar(false)}
-                disabled={ocupado}
-              >
-                Generar QR
-              </button>
+              <>
+                <button
+                  className={`${styles.button} ${styles.buttonPrimary}`}
+                  type="button"
+                  onClick={() => abrirEscaner(false)}
+                  disabled={ocupado || escaneando !== null}
+                >
+                  Escanear cartel pegado
+                </button>
+                <button
+                  className={styles.button}
+                  type="button"
+                  onClick={() => void generar(false)}
+                  disabled={ocupado}
+                >
+                  Generar QR para imprimir
+                </button>
+              </>
             )}
             {tieneQr && (
               <>
+                <button
+                  className={styles.button}
+                  type="button"
+                  onClick={() => abrirEscaner(true)}
+                  disabled={ocupado || escaneando !== null}
+                >
+                  Cambiar cartel (escanear)
+                </button>
                 <button
                   className={styles.button}
                   type="button"

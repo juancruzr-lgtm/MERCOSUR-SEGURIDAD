@@ -289,6 +289,92 @@ export function mensajeContextoGenerarQr(contexto: ContextoGenerarQr): string | 
   }
 }
 
+// ── RPC: asignar un cartel genérico pre-impreso (stock) ──────────────────────
+//
+// Los supervisores llevan carteles impresos sin asignar (tabla
+// ronda_qr_stock). Al crear o mover un punto, pegan uno y lo escanean: el
+// servidor copia esa credencial al punto. Desde ahí el vigilador lo valida
+// exactamente igual que un QR generado. El cartel sólo sirve si salió del
+// stock (no se puede inventar un QR propio) y se usa una sola vez.
+
+export type ContextoAsignarQrStock =
+  | 'asignado'
+  | 'reasignado'
+  | 'qr_ya_activo'
+  | 'codigo_invalido'
+  | 'codigo_inexistente'
+  | 'codigo_ya_usado'
+  | 'sin_usuario'
+  | 'sin_permiso'
+  | 'punto_no_encontrado'
+
+export interface RespuestaAsignarQrStock {
+  contexto: ContextoAsignarQrStock
+  qr: { id?: string; codigo_corto?: string; lote?: string; numero?: number } | null
+}
+
+export const MENSAJE_CONFIRMAR_CAMBIAR_CARTEL =
+  'El cartel QR actual de este punto dejará de ser válido y quedará el nuevo. ¿Continuar?'
+
+/**
+ * Asigna al punto el cartel escaneado. `payload` es el contenido crudo leído
+ * ("MSQR1.<token>"); se valida el formato antes de viajar. Con
+ * `reemplazar = true` revoca el QR activo del punto (cambio de puesto).
+ */
+export async function asignarQrStockPunto(
+  rondaPuntoId: string,
+  payload: string,
+  reemplazar = false,
+): Promise<ResultadoRondas<RespuestaAsignarQrStock>> {
+  const token = extraerTokenQr(payload)
+  if (!token) {
+    return { data: { contexto: 'codigo_invalido', qr: null }, error: null }
+  }
+
+  const { data, error } = await supabase.rpc('asignar_qr_stock_ronda_punto', {
+    p_ronda_punto_id: rondaPuntoId,
+    p_codigo_corto: formatearPayloadQr(token),
+    p_regenerar: reemplazar,
+  })
+
+  if (error) {
+    console.error('[rondas-qr] asignar_qr_stock_ronda_punto', error)
+    if (esFallaDeRed(error)) return { data: null, error: MENSAJE_QR_NECESITA_CONEXION }
+    return { data: null, error: 'No se pudo asignar el cartel QR al punto.' }
+  }
+
+  const bruto = data as any
+  return {
+    data: {
+      contexto: (bruto?.contexto ?? 'sin_permiso') as ContextoAsignarQrStock,
+      qr: bruto?.qr ?? null,
+    },
+    error: null,
+  }
+}
+
+export function mensajeContextoAsignarQrStock(contexto: ContextoAsignarQrStock): string | null {
+  switch (contexto) {
+    case 'asignado':
+    case 'reasignado':
+      return null
+    case 'qr_ya_activo':
+      return 'El punto ya tiene un QR activo. Usá "Cambiar cartel" para reemplazarlo.'
+    case 'codigo_invalido':
+      return 'Ese código no es un cartel QR de rondas de Mercosur.'
+    case 'codigo_inexistente':
+      return 'Ese cartel no está registrado. Usá un cartel del lote entregado.'
+    case 'codigo_ya_usado':
+      return 'Ese cartel ya fue asignado a otro punto. Usá uno nuevo.'
+    case 'sin_usuario':
+      return 'Tu sesión venció. Volvé a ingresar.'
+    case 'sin_permiso':
+      return 'No tenés permiso para asignar el QR de este punto.'
+    case 'punto_no_encontrado':
+      return 'No se encontró el punto.'
+  }
+}
+
 export type ContextoObtenerQr = 'ok' | 'sin_usuario' | 'sin_permiso' | 'punto_no_encontrado'
 
 export interface EstadoQrPunto {
