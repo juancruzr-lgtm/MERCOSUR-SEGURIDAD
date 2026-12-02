@@ -64,6 +64,8 @@ export interface ItemDocumental {
   noSolicitado?: boolean
   /** Vence en ≤ 30 días o ya venció. */
   alerta: 'vencido' | 'por_vencer' | 'falta' | null
+  /** Incumplimiento por gracia vencida que todavía no tiene efectos definitivos (§9). */
+  aVerificar?: boolean
 }
 
 export interface TramiteHabilitacion {
@@ -85,6 +87,8 @@ export interface EntradaDocumental {
   situaciones: SituacionMarcada[]
   hoy: string
   graciaDias: number
+  /** §9: false (por defecto) → lo vencido por gracia queda «a verificar» y no resta. */
+  efectosDefinitivos?: boolean
   tramite?: TramiteHabilitacion | null
   credenciales?: CredencialRegistrada[]
 }
@@ -99,6 +103,8 @@ export interface ResultadoDocumental {
   demorasAdministracion: number
   /** Esperando a un organismo externo (trámite presentado). */
   demorasExternas: number
+  /** Incumplimientos por gracia vencida pendientes de verificación (no restan). */
+  aVerificar: number
   /** Credencial registrada vigente HOY (requisito legal, aparte de la nota). */
   credencialVigente: boolean
   /** Vence de la credencial vigente, si hay. */
@@ -195,6 +201,9 @@ function itemDe(t: TipoDocumento, e: EntradaDocumental): ItemDocumental {
 /** Evaluación documental de UN vigilador. Pura. */
 export function evaluarDocumental(e: EntradaDocumental): ResultadoDocumental {
   const items = e.tipos.filter(t => t.requisito === 'obligatorio' && t.activo !== false).map(t => itemDe(t, e))
+    .map(i => (i.efecto === 'incumple' && !e.efectosDefinitivos
+      ? { ...i, efecto: 'neutral' as const, aVerificar: true, motivo: `${i.motivo} A verificar: la regla de gracia todavía no tiene efectos definitivos.` }
+      : i))
   const cumple = items.filter(i => i.efecto === 'cumple').length
   const incumple = items.filter(i => i.efecto === 'incumple').length
   const neutrales = items.filter(i => i.efecto === 'neutral').length
@@ -214,6 +223,7 @@ export function evaluarDocumental(e: EntradaDocumental): ResultadoDocumental {
     nota, items, cumple, incumple, neutrales,
     demorasAdministracion: items.filter(i => i.efecto === 'neutral' && i.responsable === 'administracion' && (i.dias ?? 0) > e.graciaDias).length,
     demorasExternas: items.filter(i => i.responsable === 'organismo').length,
+    aVerificar: items.filter(i => i.aVerificar).length,
     credencialVigente: !!cred,
     credencialVence: cred?.vence_el ?? null,
     alertas,

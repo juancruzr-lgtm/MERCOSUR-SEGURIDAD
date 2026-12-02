@@ -24,7 +24,7 @@ import {
 } from '@/lib/evaluacion-integral/config'
 import { compararCompetencias } from '@/lib/evaluacion-integral/compatibilidad'
 import { necesidadesSugeridas } from '@/lib/evaluacion-integral/objetivos'
-import { puedeConfigurar, type RolEvaluacion } from '@/lib/evaluacion-integral/acceso'
+import { avisosDeEtapas, etapaEvaluacionIntegral, puedeConfigurar, simulacionVisible, type RolEvaluacion } from '@/lib/evaluacion-integral/acceso'
 import { atribuirNovedades, cargarConfigVigente, cargarEvalObjetivos, guardarConfig, guardarObjetivo, mensajeError, simulacion as cargarSimulacion } from '@/lib/evaluacion-integral/cliente'
 import type { ResultadoSimulacion } from '@/lib/evaluacion-integral/simulacion'
 import { supabase } from '@/lib/supabase'
@@ -51,7 +51,8 @@ export default function EvaluacionIntegralPanel({ rol, usuarioId }: { rol: RolEv
 
   const ir = (p: Pestana, f: typeof filtroCat = 'todas') => { setFichaId(null); setFiltroCat(f); setPestana(p) }
 
-  const pestanas: Array<[Pestana, string]> = [['resumen', 'Resumen'], ['vigiladores', 'Vigiladores'], ['objetivos', 'Objetivos'], ['compatibilidad', 'Compatibilidad'], ['configuracion', 'Configuración']]
+  const pestanas: Array<[Pestana, string]> = [['resumen', 'Resumen'], ['vigiladores', 'Vigiladores'], ['objetivos', 'Objetivos'],
+    ...(simulacionVisible() ? [['compatibilidad', 'Compatibilidad'] as [Pestana, string]] : []), ['configuracion', 'Configuración']]
 
   const fila = fichaId && sim ? sim.filas.find(f => f.id === fichaId) : null
 
@@ -373,6 +374,7 @@ function Configuracion({ rol, onGuardado }: { rol: RolEvaluacion | null; onGuard
   const [motivo, setMotivo] = useState('')
   const [periodo, setPeriodo] = useState(() => new Date().toISOString().slice(0, 7))
   const editable = puedeConfigurar(rol)
+  const etapa = etapaEvaluacionIntegral()
 
   useEffect(() => {
     void cargarConfigVigente().then(r => {
@@ -423,6 +425,8 @@ function Configuracion({ rol, onGuardado }: { rol: RolEvaluacion | null; onGuard
     <>
       <div style={caja}>
         <div style={{ fontSize: 13 }}>Versión vigente: <b>v{cfg.version}</b> · reglas {cfg.reglasActivas ? <Chip color={C.verde}>ACTIVAS</Chip> : <Chip color={C.ambar}>EN SIMULACIÓN</Chip>} · avisos {cfg.notificacionesActivas ? 'activos' : 'apagados'}</div>
+        <div style={{ ...sub, marginTop: 6 }}>Etapa de la interfaz: <b>{etapa}</b> de 3 (NEXT_PUBLIC_EVAL_INTEGRAL). 1 evaluaciones · 2 simulación y advertencias · 3 controles obligatorios. Las reglas del servidor dependen sólo de esta configuración.</div>
+        {avisosDeEtapas(etapa, cfg).map(a => <div key={a} style={{ color: C.ambar, fontSize: 12.5, marginTop: 4 }}>{a}</div>)}
         <div style={{ ...sub, marginTop: 6 }}>Cada cambio crea una versión nueva; nada se pisa y cada cálculo informa con qué versión se hizo. {editable ? '' : 'Sólo Gerencia puede guardar cambios.'}</div>
       </div>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -434,6 +438,7 @@ function Configuracion({ rol, onGuardado }: { rol: RolEvaluacion | null; onGuard
         <div style={{ display: 'grid', gap: 8, fontSize: 13 }}>
           <label>Umbral A <input disabled={!editable} value={cfg.umbrales.A} onChange={e => setCfg(c => ({ ...c, umbrales: { ...c.umbrales, A: Number(e.target.value) || 0 } }))} style={{ ...input, width: 60 }} /> · umbral B <input disabled={!editable} value={cfg.umbrales.B} onChange={e => setCfg(c => ({ ...c, umbrales: { ...c.umbrales, B: Number(e.target.value) || 0 } }))} style={{ ...input, width: 60 }} /></label>
           <label>Días de gracia documental <input disabled={!editable} value={cfg.graciaDocumentalDias} onChange={e => setCfg(c => ({ ...c, graciaDocumentalDias: Number(e.target.value) || 0 }))} style={{ ...input, width: 60 }} /></label>
+          <label><input type="checkbox" disabled={!editable} checked={cfg.documentalEfectosDefinitivos} onChange={e => setCfg(c => ({ ...c, documentalEfectosDefinitivos: e.target.checked }))} /> La gracia documental vencida resta en la nota (dejar apagado hasta verificar que el vigilador fue informado y puede aceptar)</label>
           <label><input type="checkbox" disabled={!editable} checked={cfg.reglasActivas} onChange={e => setCfg(c => ({ ...c, reglasActivas: e.target.checked }))} /> Reglas activas (excepciones obligatorias, bloqueos por requisito y controles obligatorios)</label>
           <label><input type="checkbox" disabled={!editable} checked={cfg.notificacionesActivas} onChange={e => setCfg(c => ({ ...c, notificacionesActivas: e.target.checked }))} /> Avisos de controles vencidos (además requiere EVAL_INTEGRAL_AVISOS=1 en el servidor)</label>
           {editable && <input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Motivo del cambio" style={input} />}

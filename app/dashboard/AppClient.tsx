@@ -122,7 +122,7 @@ import ControlPreventivoPanel from '@/components/control-preventivo/ControlPreve
 import { controlPreventivoVisible } from '@/lib/control-preventivo'
 import EvaluacionIntegralPanel from '@/components/evaluacion-integral/EvaluacionIntegralPanel'
 import ControlesPreventivos from '@/components/evaluacion-integral/ControlesPreventivos'
-import { evaluacionIntegralVisible, rolEvaluacionIntegral, veTodo as veTodoEvaluacion } from '@/lib/evaluacion-integral/acceso'
+import { controlesVisibles, evaluacionIntegralVisible, rolEvaluacionIntegral, veTodo as veTodoEvaluacion } from '@/lib/evaluacion-integral/acceso'
 import SalidasAnticipadasPanel from '@/components/supervisiones/SalidasAnticipadasPanel'
 import EvaluacionSupervisoresPanel from '@/components/supervisiones/EvaluacionSupervisoresPanel'
 import EvaluacionVigiladoresAvance from '@/components/desempeno/EvaluacionVigiladoresAvance'
@@ -13490,7 +13490,7 @@ function RevisionOperativa({ guardias, objetivos, turnos, registros, setTurnos, 
 
       {/* Evaluación integral (§16-§17): controles preventivos obligatorios,
           excepciones y asignaciones futuras con riesgo. Detrás de NEXT_PUBLIC_EVAL_INTEGRAL. */}
-      {evaluacionIntegralVisible() && veTodoEvaluacion(rolEvaluacionIntegral(user)) && (
+      {controlesVisibles() && veTodoEvaluacion(rolEvaluacionIntegral(user)) && (
         <ControlesPreventivos modo="revision" rol={rolEvaluacionIntegral(user)} usuarioId={user?.id ?? null} />
       )}
 

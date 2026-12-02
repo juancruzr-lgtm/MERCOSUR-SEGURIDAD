@@ -215,6 +215,12 @@ export interface ResultadoRiesgo {
   nivelControl: NivelControl
   advertenciasDisponibilidad: string[]
   advertenciasDocumentales: string[]
+  /**
+   * §11: falta información para afirmar que la asignación es segura (vigilador
+   * sin evaluar en objetivo A, o compatibilidad no definitiva en objetivo A).
+   * No sube el nivel ni bloquea: obliga a mostrar la advertencia.
+   */
+  informacionInsuficiente: string | null
 }
 
 function subir(n: NivelRiesgo, pasos = 1): NivelRiesgo {
@@ -336,12 +342,17 @@ export function riesgoAsignacion(e: EntradaAsignacion, cfg: ConfigEvaluacionInte
     nivelControl: nivelControlDe(nivel),
     advertenciasDisponibilidad,
     advertenciasDocumentales: e.alertasDocumentales || [],
+    informacionInsuficiente: co === 'A' && cv === 'sin_evaluar'
+      ? 'Información insuficiente: vigilador sin evaluar en un objetivo A. No se puede afirmar que la asignación sea segura.'
+      : co === 'A' && !compatibilidad.definitivo
+        ? 'Información insuficiente: la compatibilidad con este objetivo A es provisional (faltan evaluaciones).'
+        : null,
   }
 }
 
 /** ¿Hay que mostrar una advertencia antes de confirmar? */
 export function requiereAdvertencia(r: ResultadoRiesgo): boolean {
-  return r.bloqueada || r.nivel !== 'normal' || r.advertenciasDisponibilidad.length > 0 || r.advertenciasDocumentales.length > 0
+  return r.bloqueada || r.nivel !== 'normal' || r.advertenciasDisponibilidad.length > 0 || r.advertenciasDocumentales.length > 0 || !!r.informacionInsuficiente
 }
 
 // ── Excepciones ─────────────────────────────────────────────────────────────

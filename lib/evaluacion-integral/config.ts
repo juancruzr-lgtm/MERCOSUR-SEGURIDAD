@@ -155,6 +155,12 @@ export interface ConfigEvaluacionIntegral {
   controlesPorSemana: Record<NivelControl, number>
   /** Días que tiene el vigilador para responder un pedido documental antes de que cuente en su contra. */
   graciaDocumentalDias: number
+  /**
+   * §9: mientras sea false, vencer la gracia documental NO resta en la nota:
+   * el ítem queda «a verificar» (¿el vigilador fue informado, puede acceder,
+   * la aceptación funciona, la obligación es suya?). Lo habilita Gerencia.
+   */
+  documentalEfectosDefinitivos: boolean
   /** Horas de gracia después del plazo antes de marcar vencido. */
   graciaVencimientoHoras: number
   /** Simulación: mientras sea false no se generan obligaciones ni avisos. */
@@ -198,6 +204,7 @@ export const CONFIG_INICIAL: ConfigEvaluacionIntegral = {
   controlesPorSemana: { normal: 0, reforzado: 1, intensivo: 2, critico: 4 },
   graciaVencimientoHoras: 2,
   graciaDocumentalDias: 15,
+  documentalEfectosDefinitivos: false,
   reglasActivas: false,
   notificacionesActivas: false,
 }
@@ -216,6 +223,7 @@ export function validarConfig(c: ConfigEvaluacionIntegral): string[] {
   if (!(c.umbrales.A > c.umbrales.B && c.umbrales.B > 0 && c.umbrales.A <= 100)) errores.push('Umbrales inválidos: debe cumplirse 0 < B < A ≤ 100.')
   if (c.coberturaMinimaVigilador < 0 || c.coberturaMinimaVigilador > 1) errores.push('La cobertura mínima del vigilador va de 0 a 100 %.')
   if (c.coberturaMinimaObjetivo < 0 || c.coberturaMinimaObjetivo > 1) errores.push('La cobertura mínima del objetivo va de 0 a 100 %.')
+  if (!(c.graciaDocumentalDias >= 0 && c.graciaDocumentalDias <= 120)) errores.push('La gracia documental va de 0 a 120 días.')
   return errores
 }
 

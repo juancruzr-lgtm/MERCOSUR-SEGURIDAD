@@ -100,6 +100,7 @@ export default function AdvertenciaAsignacion({ turnoId, guardiaId, onEstado, on
       {rr.motivosBloqueo.length > 0 && <ul style={{ margin: '6px 0 0 16px', color: C.rojo }}>{rr.motivosBloqueo.map((m: string) => <li key={m}>{m} {simulacion ? '' : 'Ninguna excepción lo autoriza.'}</li>)}</ul>}
       {rr.motivos.length > 0 && <ul style={{ margin: '6px 0 0 16px' }}>{rr.motivos.map((m: string) => <li key={m}>{m}</li>)}</ul>}
       {rr.advertenciasDisponibilidad.length > 0 && <div style={{ marginTop: 4 }}>{rr.advertenciasDisponibilidad.join(' ')}</div>}
+      {rr.informacionInsuficiente && <div style={{ marginTop: 4, color: C.ambar, fontWeight: 600 }}>{rr.informacionInsuficiente}</div>}
       {rr.advertenciasDocumentales?.length > 0 && <div style={{ marginTop: 4, color: C.ambar }}>Documentación: {rr.advertenciasDocumentales.join(' ')}</div>}
       {r.medidas?.length > 0 && !rr.bloqueada && <div style={{ marginTop: 4 }}>Controles que se generarían: {r.medidas.map((m: any) => m.etiqueta).join(', ')}.</div>}
       {r.alternativas?.length > 0 && (

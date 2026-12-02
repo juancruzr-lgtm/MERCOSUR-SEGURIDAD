@@ -98,6 +98,7 @@ import {
   filtroConfigurarCobertura,
 } from '@/lib/puestos'
 import type { PosicionOperativa, DependenciasPosicion, DependenciasEliminacion } from '@/lib/puestos'
+import { simulacionVisible } from '@/lib/evaluacion-integral/acceso'
 import AdvertenciaAsignacion, { ESTADO_LIBRE, registrarExcepcionAsignacion, type EstadoAdvertencia } from '@/components/evaluacion-integral/AdvertenciaAsignacion'
 
 const S = { btn, btnPrimary, btnSecondary }
@@ -2701,7 +2702,7 @@ function CentroOperativoObjetivo({ objetivoId, onVolver, onNavigate, esAdmin, ro
               </>
             )}
 
-            {modoCelda === 'vigilador' && celdaEditando && guardiaCelda && guardiaCelda !== celdaEditando.guardia_id && (
+            {simulacionVisible() && modoCelda === 'vigilador' && celdaEditando && guardiaCelda && guardiaCelda !== celdaEditando.guardia_id && (
               <AdvertenciaAsignacion turnoId={celdaEditando.id} guardiaId={guardiaCelda} onEstado={setEstadoEval} onElegirAlternativa={setGuardiaCelda} />
             )}
 

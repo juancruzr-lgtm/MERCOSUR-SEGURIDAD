@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CONFIG_INICIAL, validarConfig, normalizarConfig } from '@/lib/evaluacion-integral/config'
 import { evaluarVigilador, notaDeFuente, topePorAntecedentes, type Antecedente } from '@/lib/evaluacion-integral/puntaje'
 import { perfilObjetivo, franjaDeTurno, necesidadesSugeridas } from '@/lib/evaluacion-integral/objetivos'
-import { compararCompetencias, riesgoAsignacion, validarExcepcion, ordenarAlternativas, type EntradaAsignacion } from '@/lib/evaluacion-integral/compatibilidad'
+import { compararCompetencias, riesgoAsignacion, requiereAdvertencia, validarExcepcion, ordenarAlternativas, type EntradaAsignacion } from '@/lib/evaluacion-integral/compatibilidad'
 import { generarObligaciones, estadoObligacion, etapaAlerta, medidasPara, claveObligacion, avisosControlesHabilitados, type TurnoRiesgoso } from '@/lib/evaluacion-integral/controles'
 import { competenciasDesdeCriterios, CRITERIOS_ADMINISTRACION, competenciasSupervisionMensual, fuenteSupervision, fuenteAplicacion, validarValoracionRapida } from '@/lib/evaluacion-integral/fuentes'
 import { atribuirNovedad, esInfraestructura, esSinNovedad, sugiereAntecedente } from '@/lib/evaluacion-integral/novedades'
@@ -135,6 +135,16 @@ describe('compatibilidad', () => {
     expect(c.insuficientes).toEqual(['presencia'])
     expect(c.sinInformacion).toEqual(['aptitud_seguridad'])
     expect(c.definitivo).toBe(false)
+  })
+  it('§11: vigilador sin evaluar en objetivo A → advertencia de información insuficiente (nunca «segura»)', () => {
+    const r = riesgoAsignacion(entrada({ categoriaVigilador: 'sin_evaluar' }))
+    expect(r.nivel).toBe('normal')
+    expect(r.bloqueada).toBe(false)
+    expect(r.informacionInsuficiente).toMatch(/Información insuficiente/)
+    expect(requiereAdvertencia(r)).toBe(true)
+    expect(riesgoAsignacion(entrada({ categoriaVigilador: 'A' })).informacionInsuficiente).toBeNull()
+    const sinPerfil = riesgoAsignacion(entrada({ categoriaVigilador: 'A', perfilVigilador: { ...todas(7), aptitud_seguridad: null } as never }))
+    expect(sinPerfil.informacionInsuficiente).toMatch(/provisional/)
   })
   it('matriz: B en objetivo A → reforzado; A siempre normal', () => {
     expect(objA.categoria).toBe('A')

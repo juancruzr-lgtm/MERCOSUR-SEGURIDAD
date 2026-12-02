@@ -58,10 +58,46 @@ export function puedeIntervenirControl(rol: RolEvaluacion | null): boolean {
 }
 
 /**
- * Interruptor de la INTERFAZ (patrón de control-preventivo): hasta que
- * Gerencia autorice la migración y la activación, las pantallas nuevas no se
- * muestran. `NEXT_PUBLIC_EVAL_INTEGRAL=1` las habilita.
+ * Activación por etapas (§19). Cuatro interruptores independientes:
+ *
+ *   1. Evaluaciones       NEXT_PUBLIC_EVAL_INTEGRAL ≥ 1: formularios, objetivos,
+ *                         consulta documental, informes, valoración rápida.
+ *   2. Simulación         NEXT_PUBLIC_EVAL_INTEGRAL ≥ 2: compatibilidad y
+ *                         advertencia INFORMATIVA en la programación.
+ *   3. Reglas activas     NEXT_PUBLIC_EVAL_INTEGRAL = 3 (pantallas de controles)
+ *                         + config vigente reglasActivas = true (lo guarda
+ *                         Gerencia; es lo que el SERVIDOR exige: bloqueos,
+ *                         excepciones, obligaciones) + migración del cron.
+ *   4. Notificaciones     config notificacionesActivas = true + EVAL_INTEGRAL_AVISOS=1
+ *                         (y reglasActivas): ver avisosControlesHabilitados.
+ *
+ * Cualquier otro valor (o ausente) = 0: nada visible.
  */
+export type EtapaInterfaz = 0 | 1 | 2 | 3
+
+export function etapaEvaluacionIntegral(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL): EtapaInterfaz {
+  return valor === '1' ? 1 : valor === '2' ? 2 : valor === '3' ? 3 : 0
+}
+
+/** Etapa 1: el acceso «Evaluación integral» y los formularios. */
 export function evaluacionIntegralVisible(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL): boolean {
-  return valor === '1'
+  return etapaEvaluacionIntegral(valor) >= 1
+}
+
+/** Etapa 2: compatibilidad y advertencia (informativa) al programar. */
+export function simulacionVisible(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL): boolean {
+  return etapaEvaluacionIntegral(valor) >= 2
+}
+
+/** Etapa 3: controles obligatorios en Revisión Operativa y en la app del supervisor. */
+export function controlesVisibles(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL): boolean {
+  return etapaEvaluacionIntegral(valor) >= 3
+}
+
+/** Incoherencias entre los interruptores que Configuración debe mostrar. */
+export function avisosDeEtapas(etapa: EtapaInterfaz, cfg: { reglasActivas: boolean; notificacionesActivas: boolean }): string[] {
+  const a: string[] = []
+  if (cfg.reglasActivas && etapa < 3) a.push('Las reglas están activas en el servidor pero la interfaz no muestra los controles (NEXT_PUBLIC_EVAL_INTEGRAL < 3): los supervisores no ven sus obligaciones.')
+  if (cfg.notificacionesActivas && !cfg.reglasActivas) a.push('Los avisos están marcados como activos pero las reglas no: no se envía nada hasta activar las reglas.')
+  return a
 }

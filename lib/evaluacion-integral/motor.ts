@@ -205,7 +205,7 @@ export function documentalPorVigilador(d: DatosMotor, hoy: string): Record<strin
   for (const id of Array.from(ids)) {
     r[id] = evaluarDocumental({
       tipos: d.docTipos, documentos: docs[id] || [], situaciones: sits[id] || [], hoy,
-      graciaDias: d.config.graciaDocumentalDias, tramite: tram[id] || null, credenciales: creds[id] || [],
+      graciaDias: d.config.graciaDocumentalDias, efectosDefinitivos: d.config.documentalEfectosDefinitivos, tramite: tram[id] || null, credenciales: creds[id] || [],
     })
   }
   return r

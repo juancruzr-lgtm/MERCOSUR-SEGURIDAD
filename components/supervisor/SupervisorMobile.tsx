@@ -50,7 +50,7 @@ import AvisoEstatuto from '@/components/estatuto/AvisoEstatuto'
 import EvaluacionVigiladoresSupervisor from '@/components/supervisor/EvaluacionVigiladoresSupervisor'
 import ValoracionRapida from '@/components/evaluacion-integral/ValoracionRapida'
 import ControlesPreventivos from '@/components/evaluacion-integral/ControlesPreventivos'
-import { evaluacionIntegralVisible } from '@/lib/evaluacion-integral/acceso'
+import { controlesVisibles, evaluacionIntegralVisible } from '@/lib/evaluacion-integral/acceso'
 import ExcepcionAsistenciaPaso from '@/components/asistencia/ExcepcionAsistenciaPaso'
 import { esConfirmacionSinEvidencia } from '@/lib/excepcion-asistencia'
 import { COLUMNAS_USUARIO, cargarDatosPersonales, conDatosPersonales } from '@/lib/usuarios-columnas'
@@ -3433,7 +3433,7 @@ export default function SupervisorMobile({ user }: any) {
         {!loading && user?.id && valoracionPendiente && (
           <ValoracionRapida supervisionId={valoracionPendiente.supervisionId} objetivoId={valoracionPendiente.objetivoId} objetivoNombre={valoracionPendiente.nombre} onCerrar={() => setValoracionPendiente(null)} />
         )}
-        {!loading && user?.id && evaluacionIntegralVisible() && <ControlesPreventivos modo="supervisor" rol="supervisor" usuarioId={user.id} />}
+        {!loading && user?.id && controlesVisibles() && <ControlesPreventivos modo="supervisor" rol="supervisor" usuarioId={user.id} />}
 
         {loading ? (
           <div style={empty}>Cargando operación...</div>

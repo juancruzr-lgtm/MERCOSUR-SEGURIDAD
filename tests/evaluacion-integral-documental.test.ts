@@ -21,7 +21,7 @@ function doc(t: string, estado: DocumentoLegajo['estado'], extra: Partial<Docume
   n++
   return { id: `d${n}`, tipo: t, detalle: null, fecha_emision: null, vence_el: null, origen: 'vigilador', estado, creado_at: '2026-11-01T12:00:00Z', confirmado_at: '2026-11-01T12:00:00Z', ...extra }
 }
-const base = (x: Partial<EntradaDocumental>): EntradaDocumental => ({ tipos: [], documentos: [], situaciones: [], hoy: HOY, graciaDias: 15, ...x })
+const base = (x: Partial<EntradaDocumental>): EntradaDocumental => ({ tipos: [], documentos: [], situaciones: [], hoy: HOY, graciaDias: 15, efectosDefinitivos: true, ...x })
 
 describe('pesos con la octava dimensión', () => {
   it('suman 100 % y documental pesa 10 %', () => {
@@ -118,6 +118,19 @@ describe('cumplimiento documental: estado efectivo ≠ responsabilidad', () => {
     expect(viejo.items[0]).toMatchObject({ efecto: 'incumple', responsable: 'vigilador' })
   })
 
+  it('§9: sin efectos definitivos (por defecto), la gracia vencida queda «a verificar» y no resta', () => {
+    const t = [tipo('dni', { sube_vigilador: false })]
+    // Caso de los 17 DNI cargados por Administración el 18/11, gracia de 15 días → 04/12.
+    const dni = [doc('dni', 'pendiente_aceptacion', { origen: 'administracion', creado_at: '2026-11-18T12:00:00Z' })]
+    const r = evaluarDocumental({ ...base({ tipos: t, documentos: dni, hoy: '2026-12-05' }), efectosDefinitivos: undefined })
+    expect(r.items[0]).toMatchObject({ efecto: 'neutral', aVerificar: true, responsable: 'vigilador' })
+    expect(r.nota).toBeNull()
+    expect(r.aVerificar).toBe(1)
+    expect(CONFIG_INICIAL.documentalEfectosDefinitivos).toBe(false)
+    const definitivo = evaluarDocumental(base({ tipos: t, documentos: dni, hoy: '2026-12-05' }))
+    expect(definitivo.items[0].efecto).toBe('incumple')
+  })
+
   it('no corresponde no cuenta; sin tipos → nota null', () => {
     const r = evaluarDocumental(base({ tipos: [tipo('codem')], situaciones: [{ tipo: 'codem', situacion: 'no_corresponde', motivo: 'x' }] }))
     expect(r.items[0].efecto).toBe('no_cuenta')
@@ -146,7 +159,7 @@ describe('cumplimiento documental: estado efectivo ≠ responsabilidad', () => {
 describe('integración con el puntaje y la asignación', () => {
   it('la nota documental entra en Administración y Aplicación, con su 10 %, sin duplicar el peso', () => {
     const datos: DatosMotor = {
-      config: CONFIG_INICIAL, migracionPendiente: false,
+      config: { ...CONFIG_INICIAL, documentalEfectosDefinitivos: true }, migracionPendiente: false,
       fuentesAO: [{ id: 'f1', fuente: 'administracion', periodo: '2026-11', vigilador_id: 'v', evaluador_id: 'adm', competencias: { responsabilidad: 8 }, criterios: {}, observaciones: null, estado: 'completa', updated_at: '2026-11-30' }],
       supervisionMensual: [], rapidas: [], desempeno: [], antecedentes: [], restricciones: [], disponibilidad: {},
       credencialVigente: new Set(), evalObjetivos: [],

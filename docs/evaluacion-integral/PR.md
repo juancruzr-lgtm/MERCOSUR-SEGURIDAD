@@ -13,8 +13,14 @@ Implementa la orden de Gerencia «Evaluación integral, compatibilidad y prevenc
 - Cumplimiento documental: reutiliza Documentación y Habilitaciones (`situacionDeTipo`, trámites, credenciales). Separa el estado del documento de la responsabilidad: no resta por demoras de Administración ni de organismos externos. Incluye indicadores del personal y de la gestión administrativa.
 - Configuración versionada. Las reglas y los avisos nacen apagados (simulación).
 
+## Auditoría de finalización (orden de Gerencia 02/12/2026)
+- **§10 Bloqueos en el servidor.** Nueva migración `20270105110000_evaluacion_integral_bloqueos_controles.sql` (+ rollback): trigger BEFORE en `turnos`. Con `reglasActivas=true`, la restricción expresa vigente y la habilitación legal exigida (credencial vigente registrada) rechazan la asignación por cualquier camino: `asignar_vigilador_turnos`, `/api/turnos/editar` (service role, ahora responde 409 `EVAL_BLOQUEO_ASIGNACION`), programación mensual, reemplazos y coberturas. Nunca bloquea por ABC; no toca turnos terminados ni cambios que no reasignan.
+- **§12 Evidencia.** Un control presencial ya no se cumple con texto: exige una supervisión real (objetivo, dentro del turno, no incompleta, dentro del radio si el objetivo tiene coordenadas, con valoración del vigilador). Los controles remotos (rondas, ingresos) aceptan una constancia escrita. La vía excepcional la solicita el responsable con motivo y la autoriza OTRA persona de Operaciones o Gerencia; queda en evidencia y eventos.
+- **§13 Automatización.** Triggers: reemplazo, anulación o reasignación del turno, y valoración cargada, re-verifican al instante. Cron `eval_integral_sincronizar` en una migración aparte (`20270105120000`, etapa 3). Sincronizar elimina el riesgo de asignaciones que ya no existen.
+- Detalle: `docs/evaluacion-integral/HALLAZGOS.md`, `PRUEBAS.md`, `ACTIVACION.md`, `ROLLBACK.md`, `DECISIONES-GERENCIA.md`.
+
 ## Seguridad y activación
-- Migración `20270105100000_evaluacion_integral_compatibilidad.sql` con rollback. **NO aplicada.** Tiene RLS en las 13 tablas y RPC security definer que toman la identidad de `auth.uid()`. El vigilador no ve nada.
+- Migraciones `20270105100000`, `20270105110000` y `20270105120000` (cron), cada una con rollback. **NO aplicadas.** Tiene RLS en las 13 tablas y RPC security definer que toman la identidad de `auth.uid()`. El vigilador no ve nada.
 - La interfaz está detrás de `NEXT_PUBLIC_EVAL_INTEGRAL=1`: con el interruptor apagado no cambia nada en producción.
 - `POST /api/evaluacion-integral/sincronizar` corre en dry-run por defecto.
 - Procedimiento de activación (requiere autorización de Gerencia):
