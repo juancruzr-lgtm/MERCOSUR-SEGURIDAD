@@ -97,10 +97,15 @@ export async function POST(req: NextRequest) {
     if (!aplicar || ctx.datos.migracionPendiente) return NextResponse.json({ ...resumen, escrito: false })
 
     // Riesgo: reemplaza el cálculo del horizonte (la tabla es derivada, no historial).
+    const corrida = new Date(Date.now() - 1000).toISOString()
     for (let k = 0; k < filasRiesgo.length; k += 500) {
       const { error } = await admin.from('eval_asignacion_riesgo').upsert(filasRiesgo.slice(k, k + 500), { onConflict: 'turno_id,vigilador_id' })
       if (error) throw new Error(error.message)
     }
+    // Asignaciones que ya no existen (reasignadas, anuladas): fuera, para no mostrar riesgo de un vigilador que ya no está.
+    const limpieza = await admin.from('eval_asignacion_riesgo').delete()
+      .gte('fecha', hoy).lte('fecha', sumarDias(hoy, HORIZONTE_DIAS - 1)).lt('calculado_at', corrida)
+    if (limpieza.error) throw new Error(limpieza.error.message)
     const sinc = await admin.rpc('control_preventivo_sincronizar', { p_obligaciones: propuestas })
     if (sinc.error) throw new Error(sinc.error.message)
     const ver = await admin.rpc('control_preventivo_verificar')

@@ -228,10 +228,16 @@ export interface HechosObligacion {
   vigilador_sigue_asignado: boolean
   /** Hay registro de asistencia del vigilador en ese turno (null = sin dato). */
   asistio: boolean | null
-  /** Supervisiones del objetivo dentro del plazo con valoración de ese vigilador. */
+  /**
+   * Supervisiones REALES que acreditan el control: del objetivo, no incompletas,
+   * de otra persona que el vigilador, con valoración de ese vigilador y dentro
+   * del radio del objetivo (lo filtra la base: control_preventivo_supervisiones_validas).
+   */
   supervisionesValidas: Array<{ id: string; created_at: string }>
-  /** Evidencia manual cargada por el supervisor (control práctico, rondas, ingresos). */
-  evidenciaManual: boolean
+  /** Constancia escrita de un control REMOTO (rondas, ingresos). No vale para presenciales. */
+  evidenciaRemota: boolean
+  /** Vía excepcional: solicitada con motivo por el responsable y autorizada por otra persona de Operaciones/Gerencia. */
+  excepcionAutorizada: boolean
 }
 
 const TURNO_SIN_OBLIGACION = ['reemplazado', 'anulado', 'cancelado']
@@ -240,7 +246,8 @@ const TURNO_SIN_OBLIGACION = ['reemplazado', 'anulado', 'cancelado']
  * Estado verificado de una obligación (no lo decide nadie a mano salvo la
  * evidencia). Orden de reglas:
  *   1. turno sin obligación o vigilador ya no asignado → no_aplica
- *   2. evidencia válida dentro del plazo              → cumplido
+ *   2. supervisión real en plazo / constancia remota (sólo controles remotos) /
+ *      excepción autorizada                          → cumplido
  *   3. todavía dentro del plazo (+ gracia)            → pendiente
  *   4. vencido el plazo, el vigilador NO asistió      → no_aplica
  *   5. vencido el plazo, sin dato de asistencia       → a_verificar
@@ -257,9 +264,10 @@ export function estadoObligacion(h: HechosObligacion, ahoraMs: number, cfg: Conf
     const t = new Date(s.created_at).getTime()
     return t >= desde && t <= hasta
   })
-  if (h.requiere_visita && valida) return { estado: 'cumplido', evidencia: valida.id, motivo: 'Supervisión registrada dentro del turno.' }
-  if (!h.requiere_visita && (h.evidenciaManual || valida)) return { estado: 'cumplido', evidencia: valida?.id ?? null, motivo: 'Evidencia registrada.' }
-  if (h.requiere_visita && h.evidenciaManual) return { estado: 'cumplido', evidencia: null, motivo: 'Evidencia manual registrada.' }
+  if (valida) return { estado: 'cumplido', evidencia: valida.id, motivo: 'Supervisión real registrada dentro del turno.' }
+  // §12: un control presencial NUNCA se cumple con texto; sólo con supervisión real o excepción autorizada.
+  if (!h.requiere_visita && h.evidenciaRemota) return { estado: 'cumplido', evidencia: null, motivo: 'Constancia de control remoto registrada.' }
+  if (h.excepcionAutorizada) return { estado: 'cumplido', evidencia: null, motivo: 'Cumplido por excepción autorizada (sin supervisión presencial).' }
   if (ahoraMs <= hasta + cfg.graciaVencimientoHoras * 3_600_000) return { estado: 'pendiente', evidencia: null, motivo: 'Dentro del plazo.' }
   if (h.asistio === false) return { estado: 'no_aplica', evidencia: null, motivo: 'El vigilador no prestó ese turno.' }
   if (h.asistio === null) return { estado: 'a_verificar', evidencia: null, motivo: 'Sin dato de asistencia: no se puede afirmar que el control se omitió.' }

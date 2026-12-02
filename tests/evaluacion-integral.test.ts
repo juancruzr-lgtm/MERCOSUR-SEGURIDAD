@@ -216,13 +216,18 @@ describe('controles obligatorios', () => {
     expect(vistos.size).toBeGreaterThan(1)
   })
 
-  const hechos = { plazo_desde: '2026-12-07T19:00:00-03:00', plazo_hasta: '2026-12-07T23:59:00-03:00', requiere_visita: true, estado_turno: 'programado', vigilador_sigue_asignado: true, asistio: true, supervisionesValidas: [] as Array<{ id: string; created_at: string }>, evidenciaManual: false }
+  const hechos = { plazo_desde: '2026-12-07T19:00:00-03:00', plazo_hasta: '2026-12-07T23:59:00-03:00', requiere_visita: true, estado_turno: 'programado', vigilador_sigue_asignado: true, asistio: true, supervisionesValidas: [] as Array<{ id: string; created_at: string }>, evidenciaRemota: false, excepcionAutorizada: false }
   const despues = new Date('2026-12-08T06:00:00-03:00').getTime()
 
   it('estados: cumplido con supervisión en plazo, vencido sin ella', () => {
     expect(estadoObligacion({ ...hechos, supervisionesValidas: [{ id: 's1', created_at: '2026-12-07T21:00:00-03:00' }] }, despues)).toMatchObject({ estado: 'cumplido', evidencia: 's1' })
     expect(estadoObligacion(hechos, despues).estado).toBe('vencido')
     expect(estadoObligacion(hechos, new Date('2026-12-07T22:00:00-03:00').getTime()).estado).toBe('pendiente')
+  })
+  it('§12: un texto no cumple un control presencial; sí uno remoto; la excepción autorizada sí', () => {
+    expect(estadoObligacion({ ...hechos, evidenciaRemota: true }, despues).estado).toBe('vencido')
+    expect(estadoObligacion({ ...hechos, requiere_visita: false, evidenciaRemota: true }, despues).estado).toBe('cumplido')
+    expect(estadoObligacion({ ...hechos, excepcionAutorizada: true }, despues)).toMatchObject({ estado: 'cumplido', evidencia: null })
   })
   it('no da por incumplido sin verificar condiciones', () => {
     expect(estadoObligacion({ ...hechos, asistio: null }, despues).estado).toBe('a_verificar')
@@ -286,5 +291,15 @@ describe('vinculación de novedades', () => {
     expect(esSinNovedad('Sin novedad')).toBe(true)
     expect(esSinNovedad('Vigilador sin uniforme')).toBe(false)
     expect(sugiereAntecedente('Se lo encontró durmiendo')).toBe('dormir')
+  })
+})
+
+describe('§10 errores de bloqueo del servidor', () => {
+  it('se reconocen y se traducen sin perder el motivo', async () => {
+    const { esErrorBloqueoEvaluacion, mensajeBloqueoEvaluacion } = await import('@/lib/evaluacion-integral/bloqueos')
+    const err = { code: '42501', message: 'EVAL_BLOQUEO_ASIGNACION: el puesto exige credencial vigente registrada y el vigilador no la tiene.' }
+    expect(esErrorBloqueoEvaluacion(err)).toBe(true)
+    expect(esErrorBloqueoEvaluacion({ code: '23P01', message: 'TURNO_SUPERPUESTO' })).toBe(false)
+    expect(mensajeBloqueoEvaluacion(err)).toMatch(/^No se puede asignar: el puesto exige credencial/)
   })
 })

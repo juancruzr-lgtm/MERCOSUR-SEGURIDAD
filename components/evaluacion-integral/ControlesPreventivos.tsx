@@ -15,9 +15,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { ETIQUETA_CONTROL, ETIQUETA_ESTADO_OBLIGACION, ETIQUETA_ETAPA, etapaAlerta, type TipoControl, type EstadoObligacion } from '@/lib/evaluacion-integral/controles'
+import { ETIQUETA_CONTROL, REQUIERE_VISITA, ETIQUETA_ESTADO_OBLIGACION, ETIQUETA_ETAPA, etapaAlerta, type TipoControl, type EstadoObligacion } from '@/lib/evaluacion-integral/controles'
 import { puedeIntervenirControl, type RolEvaluacion } from '@/lib/evaluacion-integral/acceso'
-import { accionControl, cargarControles, cargarExcepciones, cargarRiesgoFuturo, MSJ_MIGRACION, mensajeError, sincronizar } from '@/lib/evaluacion-integral/cliente'
+import { accionControl, type AccionControl, cargarControles, cargarExcepciones, cargarRiesgoFuturo, MSJ_MIGRACION, mensajeError, sincronizar } from '@/lib/evaluacion-integral/cliente'
 import { ETIQUETA_MOTIVO_EXCEPCION, type MotivoExcepcion } from '@/lib/evaluacion-integral/compatibilidad'
 import { C, Chip, ChipRiesgo, Indicador, btn, btnPrim, caja, h3, nombrePersona, sub } from './comun'
 import type { NivelRiesgo } from '@/lib/evaluacion-integral/config'
@@ -65,13 +65,17 @@ export default function ControlesPreventivos({ modo, rol, usuarioId }: { modo: '
     return controles
   }, [controles, filtro])
 
-  const accion = async (id: string, a: 'reconocer' | 'intervenir' | 'evidencia' | 'resolver_riesgo', pedir?: string) => {
+  const accion = async (id: string, a: AccionControl, pedir?: string, presencial = true) => {
     let comentario: string | undefined
     let supervisionId: string | null = null
-    if (a === 'evidencia') {
-      const s = window.prompt('ID de la supervisión que cumple el control:')
+    if (a === 'evidencia' && presencial) {
+      const s = window.prompt('ID de la supervisión realizada en el objetivo (con la valoración del vigilador):')
       if (!s) return
       supervisionId = s.trim()
+    } else if (a === 'evidencia') {
+      const t = window.prompt('Describí el control remoto realizado (rondas o ingresos):')
+      if (t === null) return
+      comentario = t
     } else if (pedir) {
       const t = window.prompt(pedir)
       if (t === null) return
@@ -147,7 +151,9 @@ export default function ControlesPreventivos({ modo, rol, usuarioId }: { modo: '
                 c.supervisor ? nombrePersona(c.supervisor) : <span key="s" style={{ color: C.rojo }}>Sin responsable</span>,
                 <span key="a" style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                   {!c.reconocida_at && (modo === 'supervisor' || puedeIntervenirControl(rol)) && <button type="button" style={btn} onClick={() => void accion(c.id, 'reconocer')}>Reconocer</button>}
-                  {modo === 'supervisor' && (c.estado === 'pendiente' || c.estado === 'a_verificar') && <button type="button" style={btnPrim} onClick={() => void accion(c.id, 'evidencia')}>Adjuntar supervisión</button>}
+                  {modo === 'supervisor' && (c.estado === 'pendiente' || c.estado === 'a_verificar') && <button type="button" style={btnPrim} onClick={() => void accion(c.id, 'evidencia', undefined, REQUIERE_VISITA[c.tipo_control as TipoControl] !== false)}>{REQUIERE_VISITA[c.tipo_control as TipoControl] !== false ? 'Adjuntar supervisión' : 'Registrar control remoto'}</button>}
+                  {c.estado !== 'cumplido' && c.estado !== 'no_aplica' && !c.evidencia?.excepcion_solicitada && (modo === 'supervisor' || puedeIntervenirControl(rol)) && <button type="button" style={btn} onClick={() => void accion(c.id, 'solicitar_excepcion', 'Vía excepcional: por qué no hubo supervisión presencial (mín. 30 caracteres). La autoriza otra persona de Operaciones o Gerencia:')}>Pedir excepción</button>}
+                  {modo === 'revision' && puedeIntervenirControl(rol) && c.estado !== 'cumplido' && c.evidencia?.excepcion_solicitada && !c.evidencia?.excepcional && <button type="button" style={btn} title={c.evidencia.excepcion_solicitada.motivo} onClick={() => void accion(c.id, 'autorizar_excepcion', `Motivo pedido: «${c.evidencia.excepcion_solicitada.motivo}». Fundamento de la autorización (mín. 20 caracteres):`)}>Autorizar excepción</button>}
                   {modo === 'revision' && puedeIntervenirControl(rol) && c.estado === 'vencido' && !c.intervenida_at && <button type="button" style={btn} onClick={() => void accion(c.id, 'intervenir', 'Qué se hizo (intervenir no es resolver):')}>Intervenir</button>}
                   {modo === 'revision' && puedeIntervenirControl(rol) && (c.estado === 'vencido' || c.estado === 'a_verificar') && !c.riesgo_resuelto_at && <button type="button" style={btn} onClick={() => void accion(c.id, 'resolver_riesgo', 'Por qué el riesgo quedó resuelto:')}>Riesgo resuelto</button>}
                 </span>,
