@@ -8300,7 +8300,9 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
   const exportarPlanillaObjetivoXLSX = async () => {
     if (!objetivoSeleccionado || planillaObjetivo.length === 0) return
 
-    const columnas = ['Fecha', 'Guardia', 'Horario programado', 'Entrada efectiva', 'Salida efectiva', 'Horas reales', 'Horas liquidables', 'Estado', 'Origen', 'Feriado', 'GPS ingreso', 'Distancia ingreso', 'Estado GPS ingreso']
+    // Sólo horas liquidables: este Excel se usa para cobrar y pagar, y las
+    // horas reales (fichaje crudo) confundían esa lectura.
+    const columnas = ['Fecha', 'Guardia', 'Horario programado', 'Entrada efectiva', 'Salida efectiva', 'Horas liquidables', 'Estado', 'Origen', 'Feriado', 'GPS ingreso', 'Distancia ingreso', 'Estado GPS ingreso']
     const filas = [
       ['Planilla mensual por objetivo'],
       [`Mes/Año: ${mesLabel}`],
@@ -8313,7 +8315,6 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
         row['Horario programado'],
         row['Entrada efectiva'],
         row['Salida efectiva'],
-        Number(row._horasReales.toFixed(2)),
         Number(row._horasLiquidables.toFixed(2)),
         row.Estado,
         row.Origen,
@@ -8327,7 +8328,6 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       ['Turnos totales', totalesObjetivo.total],
       ['Turnos cubiertos', totalesObjetivo.cubiertos],
       ['Turnos descubiertos', totalesObjetivo.descubiertos],
-      ['Horas reales totales', Number(totalesObjetivo.horasReales.toFixed(2))],
       ['Horas liquidables totales', Number(totalesObjetivo.horasLiquidables.toFixed(2))],
       // Este Excel es el que puede terminar frente al cliente: si la columna
       // "Horas liquidables" suma más que el total, tiene que decir por qué.
@@ -8343,7 +8343,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
     ]
     const nombre = `objetivo_${archivoParte(objetivoSeleccionado.nombre)}_${mesArchivo()}.xlsx`
 
-    await descargarXLSX(nombre, filas, 4, planillaObjetivo.length, [5, 6, 1, 8])
+    await descargarXLSX(nombre, filas, 4, planillaObjetivo.length, [5, 1])
   }
 
   // Turnos que tienen algún registro de asistencia (de cualquier guardia)
@@ -8638,7 +8638,6 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       row.Objetivo || '—',
       row.Cliente || '—',
       Number(row['Turnos con Asistencia']) || 0,
-      Number(row['Horas Reales Cubiertas']) || 0,
       Number(row['Horas Liquidables']) || 0,
       Number(row['Turnos en Curso']) || 0,
       Number(row['Turnos sin Fichar']) || 0,
@@ -8647,31 +8646,30 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
     const totales = {
       objetivos: filasObjetivos.length,
       conAsistencia: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[2], 0),
-      horasReales: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[3], 0),
-      horasLiquidables: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[4], 0),
-      enCurso: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[5], 0),
-      sinFichar: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[6], 0),
-      descubiertos: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[7], 0),
+      horasLiquidables: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[3], 0),
+      enCurso: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[4], 0),
+      sinFichar: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[5], 0),
+      descubiertos: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[6], 0),
     }
     const filas = [
       ['Resumen objetivos'],
       [`Generado: ${formatFechaHora(new Date())}`],
       [filtrosReporte()],
       [],
-      ['Objetivo', 'Cliente', 'Turnos con asistencia', 'Horas reales', 'Horas liquidables', 'Turnos en curso', 'Turnos sin fichar', 'Turnos descubiertos'],
+      // Sólo horas liquidables: es lo que se cobra y se paga.
+      ['Objetivo', 'Cliente', 'Turnos con asistencia', 'Horas liquidables', 'Turnos en curso', 'Turnos sin fichar', 'Turnos descubiertos'],
       ...filasObjetivos,
       [],
       ['Totales'],
       ['Objetivos', totales.objetivos],
       ['Turnos con asistencia', totales.conAsistencia],
-      ['Horas reales totales', Number(totales.horasReales.toFixed(2))],
       ['Horas liquidables totales', Number(totales.horasLiquidables.toFixed(2))],
       ['Turnos en curso', totales.enCurso],
       ['Turnos sin fichar', totales.sinFichar],
       ['Turnos descubiertos', totales.descubiertos],
     ]
 
-    await descargarXLSX(`resumen_objetivos_${mesArchivo()}.xlsx`, filas, 4, filasObjetivos.length, [3, 4, 1])
+    await descargarXLSX(`resumen_objetivos_${mesArchivo()}.xlsx`, filas, 4, filasObjetivos.length, [3, 1])
   }
 
   const tabs = [
