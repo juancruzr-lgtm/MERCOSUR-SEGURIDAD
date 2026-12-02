@@ -6997,6 +6997,10 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
   const [turnoParaCargaManual, setTurnoParaCargaManual] = useState<Turno | null>(null)
   const [agregarRegistroContexto, setAgregarRegistroContexto] = useState<{ empleadoId?: string; objetivoId?: string } | null>(null)
   const empleados = guardias.filter((g: Usuario) => g.rol !== 'admin')
+  // Selector de la Planilla empleado: sin supervisores ni jefe de supervisores
+  // (por puesto, como el Resumen guardia). `empleados` sigue completo para
+  // los nombres de novedades y los saltos desde Diferencias.
+  const empleadosPlanilla = empleados.filter((g: Usuario) => grupoDeResumen(g as any) !== 'supervisores')
   const [tab, setTab] = useState('planilla_empleado')
   const [mes, setMes] = useState(mesActualArgentina())
   const [verTodos, setVerTodos] = useState(false)
@@ -7309,8 +7313,8 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
   }, [mes])
 
   useEffect(() => {
-    if (!empleadoId && empleados.length > 0) setEmpleadoId(empleados[0].id)
-  }, [empleadoId, empleados])
+    if (!empleadoId && empleadosPlanilla.length > 0) setEmpleadoId(empleadosPlanilla[0].id)
+  }, [empleadoId, empleadosPlanilla])
 
   useEffect(() => {
     if (!objetivoId && objetivos.length > 0) setObjetivoId(objetivos[0].id)
@@ -8505,7 +8509,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
             <div style={{ minWidth:260 }}>
               <label style={S.label}>Empleado</label>
               <select style={S.select} value={empleadoId} onChange={e => setEmpleadoId(e.target.value)}>
-                {empleados.map((g: Usuario) => <option key={g.id} value={g.id}>{g.apellido}, {g.nombre} · {g.legajo || 'sin legajo'}</option>)}
+                {empleadosPlanilla.map((g: Usuario) => <option key={g.id} value={g.id}>{g.apellido}, {g.nombre} · {g.legajo || 'sin legajo'}</option>)}
               </select>
             </div>
             <div style={{ display:'flex', gap:8, marginLeft:'auto' }}>
