@@ -431,3 +431,30 @@ describe('20 · supervisiones fuera de horario (desde el fin de su turno previo)
     expect(textoHojaRuta(armarHojaRuta(await cargarDatosHojaRuta(db3, actual)))).not.toContain('fuera de horario')
   })
 })
+
+describe('asistencias confirmadas sin respaldo en la hoja de ruta', () => {
+  const conSinRespaldo = (): DatosHojaRuta => ({
+    ...base(),
+    sinRespaldo: [{
+      id: 'x', autorizado_at: Z('21:15'), vigilador: 'Vigilador Uno', objetivo: 'CIRSE',
+      turno_fecha: '2026-10-28', turno_hora_inicio: '19:00:00', turno_hora_fin: '07:00:00',
+      motivo: 'Hablé con el cliente, confirma que cubrió el turno',
+    }],
+  })
+
+  it('el texto de la app las lista al final con hora, vigilador, objetivo, turno y motivo', () => {
+    const t = textoHojaRuta(armarHojaRuta(conSinRespaldo()))
+    expect(t).toContain('ASISTENCIAS CONFIRMADAS SIN RESPALDO DE LA APP')
+    expect(t).toContain('18:15 Vigilador Uno — CIRSE, turno 28/10 19:00–07:00. Motivo: Hablé con el cliente, confirma que cubrió el turno')
+  })
+
+  it('el mensaje de WhatsApp las incluye en la misma variable y sigue siendo válida', () => {
+    const m = mensajeWhatsApp(armarHojaRuta(conSinRespaldo()))
+    expect(m.variables[0]).toContain('ASISTENCIAS CONFIRMADAS SIN RESPALDO DE LA APP: 18:15 Vigilador Uno')
+    expect(variableValida(m.variables[0])).toBe(true)
+  })
+
+  it('sin confirmaciones no aparece la sección', () => {
+    expect(textoHojaRuta(armarHojaRuta(base()))).not.toContain('SIN RESPALDO')
+  })
+})

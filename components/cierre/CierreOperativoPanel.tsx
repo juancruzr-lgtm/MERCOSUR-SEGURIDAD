@@ -236,6 +236,9 @@ export default function CierreOperativoPanel({ esAdmin, usuarioId, nombreUsuario
     setAviso(AVISO_DECISION_FOTO[decision])
   }
 
+  // Se llama como función y no como <Lista />: definida acá adentro, React la
+  // vería como un componente nuevo en cada render y desmontaría los campos de
+  // texto a cada tecla.
   const Lista = ({ titulo, resumen, esHoy }: {
     titulo: string; resumen: ReturnType<typeof construirCierreOperativo>['hoy']; esHoy: boolean
   }) => {
@@ -422,8 +425,8 @@ export default function CierreOperativoPanel({ esAdmin, usuarioId, nombreUsuario
         ? <div style={{ ...S.caja, marginTop:14, ...S.tenue }}>Cargando el cierre…</div>
         : (
           <>
-            <Lista titulo="Hoy" resumen={cierre.hoy} esHoy />
-            <Lista titulo="De días anteriores" resumen={cierre.anteriores} esHoy={false} />
+            {Lista({ titulo: 'Hoy', resumen: cierre.hoy, esHoy: true })}
+            {Lista({ titulo: 'De días anteriores', resumen: cierre.anteriores, esHoy: false })}
           </>
         )}
     </div>

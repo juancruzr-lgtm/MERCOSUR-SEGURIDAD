@@ -64,8 +64,27 @@ export interface PuntoHR {
   objetivo_distancia_m: number | null
 }
 
+/**
+ * Una asistencia que el supervisor confirmó sin respaldo en la app (sin
+ * fichaje, fotos, rondas ni supervisión): autorizó la excepción él mismo.
+ * Gerencia la ve en la hoja de ruta (decisión de Gerencia, 02/12/2026).
+ */
+export interface SinRespaldoHR {
+  id: string
+  /** Cuándo la confirmó (ISO). */
+  autorizado_at: string
+  vigilador: string | null
+  objetivo: string | null
+  turno_fecha: string | null
+  turno_hora_inicio: string | null
+  turno_hora_fin: string | null
+  motivo: string
+}
+
 export interface DatosHojaRuta {
   guardia: GuardiaHR
+  /** Asistencias confirmadas sin respaldo; opcional para las hojas viejas. */
+  sinRespaldo?: SinRespaldoHR[]
   supervisiones: SupervisionHR[]
   novedades: NovedadHR[]
   puntos: PuntoHR[]
@@ -91,7 +110,10 @@ export interface EntradaHR extends VisitaHR {
 export interface ContenidoHojaRuta {
   guardia: GuardiaHR
   recorrido: EntradaHR[]
+  sinRespaldo?: SinRespaldoHR[]
 }
+
+export const TITULO_SIN_RESPALDO = 'ASISTENCIAS CONFIRMADAS SIN RESPALDO DE LA APP'
 
 export const SIN_NOVEDADES = 'Sin novedades'
 export const SIN_OBJETIVOS = 'Sin servicios visitados durante el turno'
@@ -201,7 +223,17 @@ export function asignarNovedades(visitas: readonly VisitaHR[], novedades: readon
 }
 
 export function armarHojaRuta(d: DatosHojaRuta): ContenidoHojaRuta {
-  return { guardia: d.guardia, recorrido: asignarNovedades(armarVisitas(d), d.novedades) }
+  const sinRespaldo = [...(d.sinRespaldo ?? [])].sort((a, b) => a.autorizado_at.localeCompare(b.autorizado_at))
+  return { guardia: d.guardia, recorrido: asignarNovedades(armarVisitas(d), d.novedades), sinRespaldo }
+}
+
+/** "22:15 Pérez Juan — OBJETIVO, turno 30/11 19:00–07:00. Motivo: …" */
+export function lineaSinRespaldo(a: SinRespaldoHR): string {
+  const turnoTxt = a.turno_fecha
+    ? `turno ${ddmm(a.turno_fecha)} ${String(a.turno_hora_inicio ?? '').slice(0, 5)}–${String(a.turno_hora_fin ?? '').slice(0, 5)}`
+    : null
+  const cabeza = [a.vigilador ?? 'Vigilador', [a.objetivo, turnoTxt].filter(Boolean).join(', ')].filter(Boolean).join(' — ')
+  return `${hhmm(a.autorizado_at)} ${cabeza}. Motivo: ${a.motivo}`
 }
 
 // ── Texto ────────────────────────────────────────────────────────────────────
@@ -225,6 +257,10 @@ export function textoHojaRuta(c: ContenidoHojaRuta): string {
   for (const e of c.recorrido) {
     l.push(encabezadoVisita(e, c.guardia))
     for (const n of e.novedades) l.push(`   Novedad: ${n.texto}`)
+  }
+  if (c.sinRespaldo?.length) {
+    l.push('', TITULO_SIN_RESPALDO)
+    for (const a of c.sinRespaldo) l.push(lineaSinRespaldo(a))
   }
   return l.join('\n')
 }
@@ -268,6 +304,9 @@ export function variablesMensaje(c: ContenidoHojaRuta): string[] {
   if (c.recorrido.length === 0) partes.push(SIN_OBJETIVOS)
   for (const e of c.recorrido) {
     partes.push([encabezadoVisita(e, g), ...e.novedades.map(n => `Novedad: ${n.texto}`)].map(enUnaLinea).join(' — '))
+  }
+  if (c.sinRespaldo?.length) {
+    partes.push(`${TITULO_SIN_RESPALDO}: ${c.sinRespaldo.map(lineaSinRespaldo).map(enUnaLinea).join(' — ')}`)
   }
   return [partes.map(enUnaLinea).join(SEPARADOR_VISITAS)]
 }

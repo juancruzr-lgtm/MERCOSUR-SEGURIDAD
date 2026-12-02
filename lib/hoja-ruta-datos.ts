@@ -9,7 +9,7 @@
 // los comentarios de intervenciones sobre alertas son parte de las alertas,
 // que no van en la hoja de ruta.
 
-import type { DatosHojaRuta, NovedadHR, PuntoHR, SupervisionHR } from './hoja-ruta'
+import type { DatosHojaRuta, NovedadHR, PuntoHR, SinRespaldoHR, SupervisionHR } from './hoja-ruta'
 
 export interface GuardiaSupervisorFila {
   id: string
@@ -68,14 +68,25 @@ export async function cargarDatosHojaRuta(db: any, g: GuardiaSupervisorFila): Pr
   const desde = await finTurnoPrevio(db, g, inicio)
 
   const personas = [g.supervisor_id, g.supervisor_original_id].filter(Boolean) as string[]
-  const [usrRes, supsRes, puntosRes] = await Promise.all([
+  const desdeExclusivo = desde ? new Date(new Date(desde).getTime() + 1).toISOString() : inicio
+  const [usrRes, supsRes, puntosRes, excRes] = await Promise.all([
     db.from('usuarios').select('id, apellido, nombre').in('id', personas),
     // El fin previo es exclusivo (+1 ms): lo cargado justo en ese instante ya salió en aquella hoja.
     db.from('supervisiones').select('id, created_at, objetivo_id, observaciones')
       .eq('supervisor_id', g.supervisor_id).gte('created_at', desde ? new Date(new Date(desde).getTime() + 1).toISOString() : inicio).lte('created_at', fin).order('created_at'),
     db.rpc('hoja_ruta_puntos_guardia', { p_guardia_id: g.id }),
+    // Asistencias que confirmó sin respaldo (autorizó la excepción él mismo),
+    // con la misma ventana que las supervisiones.
+    db.from('asistencia_excepciones_autorizadas')
+      .select('id, turno_id, guardia_id, motivo, autorizado_at, turno:turnos!inner(fecha, hora_inicio, hora_fin, objetivo_id)')
+      .eq('autorizado_por', g.supervisor_id).gte('autorizado_at', desdeExclusivo).lte('autorizado_at', fin).order('autorizado_at'),
   ])
-  chk(usrRes, 'usuarios'); chk(supsRes, 'supervisiones'); chk(puntosRes, 'gps')
+  chk(usrRes, 'usuarios'); chk(supsRes, 'supervisiones'); chk(puntosRes, 'gps'); chk(excRes, 'excepciones de asistencia')
+  const turnoExc = (e: any) => (Array.isArray(e.turno) ? e.turno[0] : e.turno) ?? {}
+  const vigiladorIds = Array.from(new Set((excRes.data ?? []).map((e: any) => e.guardia_id).filter(Boolean))) as string[]
+  const vigRes = vigiladorIds.length ? await db.from('usuarios').select('id, apellido, nombre').in('id', vigiladorIds) : vacio
+  chk(vigRes, 'vigiladores')
+  const nombreVigilador = new Map<string, string>((vigRes.data ?? []).map((u: any) => [u.id, [u.apellido, u.nombre].filter(Boolean).join(' ')]))
   const nombrePersona = (id?: string | null) => {
     const u = (usrRes.data ?? []).find((x: any) => x.id === id)
     return u ? [u.nombre, u.apellido].filter(Boolean).join(' ') : null
@@ -93,6 +104,7 @@ export async function cargarDatosHojaRuta(db: any, g: GuardiaSupervisorFila): Pr
   const objetivoIds = Array.from(new Set([
     ...(supsRes.data ?? []).map((s: any) => s.objetivo_id),
     ...puntosFiltrados.map((p: any) => p.objetivo_cercano_id),
+    ...(excRes.data ?? []).map((e: any) => turnoExc(e).objetivo_id),
   ].filter(Boolean))) as string[]
 
   const [itemsRes, objRes] = await Promise.all([
@@ -126,6 +138,16 @@ export async function cargarDatosHojaRuta(db: any, g: GuardiaSupervisorFila): Pr
     }
   }
 
+  const sinRespaldo: SinRespaldoHR[] = (excRes.data ?? []).map((e: any) => {
+    const t = turnoExc(e)
+    return {
+      id: e.id, autorizado_at: e.autorizado_at, motivo: e.motivo,
+      vigilador: nombreVigilador.get(e.guardia_id) ?? null,
+      objetivo: t.objetivo_id ? nombre.get(t.objetivo_id) ?? null : null,
+      turno_fecha: t.fecha ?? null, turno_hora_inicio: t.hora_inicio ?? null, turno_hora_fin: t.hora_fin ?? null,
+    }
+  })
+
   const puntos: PuntoHR[] = puntosFiltrados.map((p: any) => ({
     ts: p.ts, precision_m: p.precision_m, objetivo_cercano_id: p.objetivo_cercano_id, objetivo_distancia_m: p.objetivo_distancia_m,
   }))
@@ -134,6 +156,6 @@ export async function cargarDatosHojaRuta(db: any, g: GuardiaSupervisorFila): Pr
   return {
     guardia: { id: g.id, supervisor_id: g.supervisor_id, supervisor: nombrePersona(g.supervisor_id) ?? 'Supervisor', fecha: g.fecha,
       inicio, fin, zona: g.zona, reemplaza_a: reemplaza },
-    supervisiones, novedades, puntos, objetivos,
+    supervisiones, novedades, puntos, objetivos, sinRespaldo,
   }
 }
