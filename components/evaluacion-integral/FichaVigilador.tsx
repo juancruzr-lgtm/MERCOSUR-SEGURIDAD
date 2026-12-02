@@ -15,7 +15,7 @@ import { ETIQUETA_ATRIBUCION } from '@/lib/evaluacion-integral/novedades'
 import { ETIQUETA_PROBLEMA, type Problema } from '@/lib/evaluacion-integral/compatibilidad'
 import { evaluaComo, veTodo, type RolEvaluacion } from '@/lib/evaluacion-integral/acceso'
 import {
-  anularRestriccion, cargarFichaVigilador, cargarObjetivosActivos, cargarPuestosObjetivo, guardarDisponibilidad, guardarFuente, guardarRestriccion, registrarAntecedente, revisarAntecedente,
+  anularCategoria, anularRestriccion, asignarCategoria, cargarFichaVigilador, cargarObjetivosActivos, cargarPuestosObjetivo, guardarDisponibilidad, guardarFuente, guardarRestriccion, registrarAntecedente, revisarAntecedente,
 } from '@/lib/evaluacion-integral/cliente'
 import type { ResultadoDocumental } from '@/lib/evaluacion-integral/documental'
 import { C, Chip, ChipCategoria, Escala, Leyenda, Radar, btn, btnPrim, caja, h3, input, numero, sub } from './comun'
@@ -171,11 +171,15 @@ export default function FichaVigilador({ vigilador, integral, documental, rol, u
           onGuardado={async () => { setFormulario(null); await refrescar('Evaluación guardada.') }}
           listaRestricciones={ficha.restricciones}
           onRestriccion={t => refrescar(t)}
+          categoria={formulario === 'administracion'
+            ? ref => <CategoriaAsignadaBloque vigiladorId={vigilador.id} lista={ficha.categorias || []} integral={integral} editable={rol === 'administracion' || rol === 'gerencia'} onCambio={t => refrescar(t)} enFormulario pendienteRef={ref} />
+            : null}
         />
       )}
 
       {veTodo(rol) && <Documental r={documental ?? null} />}
       {veTodo(rol) && ficha && <Disponibilidad vigiladorId={vigilador.id} actual={ficha.disponibilidad} onGuardado={() => refrescar('Disponibilidad guardada.')} />}
+      {veTodo(rol) && ficha && formulario !== 'administracion' && <CategoriaAsignadaBloque vigiladorId={vigilador.id} lista={ficha.categorias || []} integral={integral} editable={rol === 'administracion' || rol === 'gerencia'} onCambio={t => refrescar(t)} />}
       {veTodo(rol) && ficha && !formulario && <Restricciones vigiladorId={vigilador.id} lista={ficha.restricciones} onCambio={t => refrescar(t)} />}
       {ficha && <Antecedentes vigiladorId={vigilador.id} lista={ficha.antecedentes} rol={rol} onCambio={t => refrescar(t)} />}
       {ficha && <NovedadesVinculadas lista={ficha.novedades} />}
@@ -183,12 +187,14 @@ export default function FichaVigilador({ vigilador, integral, documental, rol, u
   )
 }
 
-function FormularioFuente({ fuente, vigiladorId, anterior, onCerrar, onGuardado, listaRestricciones, onRestriccion }: {
+function FormularioFuente({ fuente, vigiladorId, anterior, onCerrar, onGuardado, listaRestricciones, onRestriccion, categoria }: {
   fuente: 'administracion' | 'operaciones'; vigiladorId: string; anterior: any | null; onCerrar: () => void; onGuardado: () => void
   listaRestricciones: any[]; onRestriccion: (t: string) => void
+  categoria?: null | ((pendienteRef: { current: null | (() => Promise<boolean>) }) => React.ReactNode)
 }) {
   // Restricción completada pero sin «Agregar»: se guarda junto con la evaluación (no se pierde).
   const restriccionPendiente = useRef<null | (() => Promise<boolean>)>(null)
+  const categoriaPendiente = useRef<null | (() => Promise<boolean>)>(null)
   const criterios = fuente === 'administracion' ? CRITERIOS_ADMINISTRACION : CRITERIOS_OPERACIONES
   const [valores, setValores] = useState<Record<string, number | null>>(() => ({ ...Object.fromEntries(criterios.map(c => [c.clave, null])), ...(anterior?.criterios || {}) }))
   const [obs, setObs] = useState<string>(anterior?.observaciones || '')
@@ -199,6 +205,7 @@ function FormularioFuente({ fuente, vigiladorId, anterior, onCerrar, onGuardado,
   const guardar = async (estado: 'borrador' | 'completa', ratificar = false) => {
     setGuardando(true); setError(null)
     try {
+      if (categoriaPendiente.current && !(await categoriaPendiente.current())) return
       if (restriccionPendiente.current && !(await restriccionPendiente.current())) return
       await guardarFuente({ fuente, vigiladorId, criterios: valores, observaciones: obs, necesidadesCapacitacion: fuente === 'operaciones' ? capac : undefined, estado, ratificaId: ratificar ? anterior?.id : null })
       onGuardado()
@@ -224,6 +231,7 @@ function FormularioFuente({ fuente, vigiladorId, anterior, onCerrar, onGuardado,
       {fuente === 'operaciones' && (
         <textarea placeholder="Necesidades de capacitación y seguimiento" value={capac} onChange={e => setCapac(e.target.value)} rows={2} style={{ ...input, width: '100%', marginTop: 8 }} />
       )}
+      {categoria ? categoria(categoriaPendiente) : null}
       <Restricciones vigiladorId={vigiladorId} lista={listaRestricciones} onCambio={onRestriccion} enFormulario pendienteRef={restriccionPendiente} />
       {error && <div style={{ color: C.rojo, fontSize: 12.5, marginTop: 6 }}>{error}</div>}
       <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
@@ -265,18 +273,19 @@ function Restricciones({ vigiladorId, lista, onCambio, enFormulario = false, pen
   vigiladorId: string; lista: any[]; onCambio: (t: string) => void; enFormulario?: boolean
   pendienteRef?: { current: null | (() => Promise<boolean>) }
 }) {
-  const [nueva, setNueva] = useState({ objetivoId: '', puestoId: '', franja: '', motivo: '', desde: '', hasta: '', expresa: false })
+  const [nueva, setNueva] = useState({ objetivoId: '', puestoId: '', categoria: '', franja: '', motivo: '', desde: '', hasta: '', expresa: false })
   const [error, setError] = useState<string | null>(null)
   const [objetivos, setObjetivos] = useState<Array<{ id: string; nombre: string; cliente: string | null }>>([])
   const [puestos, setPuestos] = useState<Array<{ id: string; nombre: string }>>([])
   useEffect(() => { void cargarObjetivosActivos().then(setObjetivos) }, [])
-  const completada = Boolean(nueva.objetivoId || nueva.motivo.trim() || nueva.expresa)
+  const completada = Boolean(nueva.objetivoId || nueva.categoria || nueva.motivo.trim() || nueva.expresa)
   const agregar = async (): Promise<boolean> => {
     setError(null)
     if (nueva.motivo.trim().length < 5) { setError('Escribí el motivo de la restricción (por ejemplo: «el cliente pidió que no vuelva»).'); return false }
+    if (!nueva.objetivoId && !nueva.categoria && !nueva.franja) { setError('Elegí un objetivo, un tipo de objetivo (A, B o C) o una franja.'); return false }
     try {
-      await guardarRestriccion({ vigiladorId, objetivoId: nueva.objetivoId || null, puestoId: nueva.puestoId || null, franja: nueva.franja || null, motivo: nueva.motivo, desde: nueva.desde || null, hasta: nueva.hasta || null, expresa: nueva.expresa })
-      setNueva({ objetivoId: '', puestoId: '', franja: '', motivo: '', desde: '', hasta: '', expresa: false })
+      await guardarRestriccion({ vigiladorId, objetivoId: nueva.objetivoId || null, puestoId: nueva.puestoId || null, franja: nueva.franja || null, motivo: nueva.motivo, desde: nueva.desde || null, hasta: nueva.hasta || null, expresa: nueva.expresa, categoriaObjetivo: (nueva.categoria || null) as 'A' | 'B' | 'C' | null })
+      setNueva({ objetivoId: '', puestoId: '', categoria: '', franja: '', motivo: '', desde: '', hasta: '', expresa: false })
       onCambio('Restricción registrada.')
       return true
     } catch (e: any) { setError(e.message); return false }
@@ -293,7 +302,7 @@ function Restricciones({ vigiladorId, lista, onCambio, enFormulario = false, pen
       {lista.length === 0 && <div style={sub}>Sin restricciones.</div>}
       {lista.map(r => (
         <div key={r.id} style={{ borderTop: `1px solid ${C.borde}`, padding: '6px 0', fontSize: 12.5, opacity: r.anulada_at ? 0.5 : 1 }}>
-          {r.expresa ? <Chip color={C.rojo}>Expresa</Chip> : <Chip color={C.ambar}>Advierte</Chip>} {r.objetivos?.nombre || 'Cualquier objetivo'}{r.franja ? ` · ${r.franja}` : ''}
+          {r.expresa ? <Chip color={C.rojo}>Expresa</Chip> : <Chip color={C.ambar}>Advierte</Chip>} {r.objetivos?.nombre || (r.categoria_objetivo ? `Objetivos ${r.categoria_objetivo}` : 'Cualquier objetivo')}{r.franja ? ` · ${r.franja}` : ''}
           {' · '}{r.motivo}{r.desde || r.hasta ? ` · ${r.desde || '…'} a ${r.hasta || '…'}` : ''}{r.anulada_at ? ` · anulada (${r.motivo_anulacion})` : ''}
           {!r.anulada_at && (
             <button type="button" style={{ ...btn, marginLeft: 8, padding: '2px 8px', fontSize: 11.5 }} onClick={async () => {
@@ -305,8 +314,12 @@ function Restricciones({ vigiladorId, lista, onCambio, enFormulario = false, pen
         </div>
       ))}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-        <select style={{ ...input, minWidth: 220 }} value={nueva.objetivoId} onChange={e => setNueva({ ...nueva, objetivoId: e.target.value, puestoId: '' })}>
-          <option value="">Cualquier objetivo</option>
+        <select style={input} value={nueva.categoria} disabled={!!nueva.objetivoId} title="Restringir un tipo de objetivo según su evaluación" onChange={e => setNueva({ ...nueva, categoria: e.target.value })}>
+          <option value="">Cualquier tipo de objetivo</option>
+          <option value="A">Objetivos A</option><option value="B">Objetivos B</option><option value="C">Objetivos C</option>
+        </select>
+        <select style={{ ...input, minWidth: 220 }} value={nueva.objetivoId} disabled={!!nueva.categoria} onChange={e => setNueva({ ...nueva, objetivoId: e.target.value, puestoId: '' })}>
+          <option value="">{nueva.categoria ? 'Todos los de ese tipo' : 'O un objetivo puntual…'}</option>
           {objetivos.map(o => <option key={o.id} value={o.id}>{o.nombre}{o.cliente ? ` · ${o.cliente}` : ''}</option>)}
         </select>
         {puestos.length > 0 && (
@@ -318,7 +331,7 @@ function Restricciones({ vigiladorId, lista, onCambio, enFormulario = false, pen
         <select style={input} value={nueva.franja} onChange={e => setNueva({ ...nueva, franja: e.target.value })}>
           <option value="">Cualquier franja</option><option value="diurno">Diurno</option><option value="nocturno">Nocturno</option>
         </select>
-        <input placeholder="Motivo" value={nueva.motivo} onChange={e => setNueva({ ...nueva, motivo: e.target.value })} style={{ ...input, flex: '1 1 200px' }} />
+        <input placeholder="Motivo de la restricción" value={nueva.motivo} onChange={e => setNueva({ ...nueva, motivo: e.target.value })} style={{ ...input, flex: '1 1 200px' }} />
         <label style={{ fontSize: 12.5 }}>Desde <input type="date" value={nueva.desde} onChange={e => setNueva({ ...nueva, desde: e.target.value })} style={input} /></label>
         <label style={{ fontSize: 12.5 }}>Hasta <input type="date" value={nueva.hasta} onChange={e => setNueva({ ...nueva, hasta: e.target.value })} style={input} /></label>
         <label style={{ fontSize: 12.5 }} title="Expresa: no debe ir (alerta crítica). Sin marcar: conviene evitarlo (alerta).">
@@ -448,6 +461,57 @@ function Documental({ r }: { r: ResultadoDocumental | null }) {
           <div style={{ ...sub, marginTop: 6 }}>Lo que espera a Administración o a un organismo no le resta al vigilador. El detalle y las acciones están en Documentación del legajo.</div>
         </>
       )}
+    </div>
+  )
+}
+
+function CategoriaAsignadaBloque({ vigiladorId, lista, integral, editable, onCambio, enFormulario = false, pendienteRef }: {
+  vigiladorId: string; lista: any[]; integral: ResultadoIntegral | null; editable: boolean; onCambio: (t: string) => void; enFormulario?: boolean
+  pendienteRef?: { current: null | (() => Promise<boolean>) }
+}) {
+  const vigente = lista.find(x => !x.anulada_at) || null
+  const [cat, setCat] = useState<'' | 'A' | 'B' | 'C'>('')
+  const [motivo, setMotivo] = useState('')
+  const [hasta, setHasta] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const asignar = async (): Promise<boolean> => {
+    setError(null)
+    if (!cat) { setError('Elegí la categoría.'); return false }
+    if (motivo.trim().length < 10) { setError('Explicá el motivo de la categoría (mínimo 10 caracteres).'); return false }
+    try { await asignarCategoria(vigiladorId, cat, motivo.trim(), hasta || null); setCat(''); setMotivo(''); setHasta(''); onCambio('Categoría asignada.'); return true } catch (e: any) { setError(e.message); return false }
+  }
+  if (pendienteRef) pendienteRef.current = cat || motivo.trim() ? asignar : null
+  return (
+    <div style={enFormulario ? { marginTop: 12, paddingTop: 10, borderTop: `1px solid ${C.borde}` } : caja}>
+      <div style={h3}>Categoría asignada por Administración</div>
+      <div style={{ ...sub, marginBottom: 6 }}>
+        Aunque las evaluaciones den otra cosa, Administración puede fijar la categoría (por ejemplo, C aunque la calculada sea B). Prevalece la peor: sirve para limitar, nunca para subir.
+      </div>
+      <div style={{ fontSize: 13, marginBottom: 6 }}>
+        Calculada: <ChipCategoria c={integral?.categoriaCalculada ?? 'sin_evaluar'} /> · vigente: <ChipCategoria c={integral?.categoria ?? 'sin_evaluar'} />
+        {vigente && <> · asignada <b>{vigente.categoria}</b>{vigente.hasta ? ` hasta ${vigente.hasta}` : ''} — «{vigente.motivo}»</>}
+      </div>
+      {vigente && editable && (
+        <button type="button" style={{ ...btn, padding: '2px 8px', fontSize: 11.5, marginBottom: 6 }} onClick={async () => {
+          const m = window.prompt('Motivo para quitar la categoría asignada')
+          if (!m) return
+          try { await anularCategoria(vigente.id, m); onCambio('Categoría asignada quitada.') } catch (e: any) { setError(e.message) }
+        }}>Quitar asignación</button>
+      )}
+      {editable && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <select style={input} value={cat} onChange={e => setCat(e.target.value as '' | 'A' | 'B' | 'C')}>
+            <option value="">Asignar categoría…</option><option value="A">A</option><option value="B">B</option><option value="C">C</option>
+          </select>
+          <input placeholder="Por qué se asigna esta categoría (obligatorio)" value={motivo} onChange={e => setMotivo(e.target.value)} style={{ ...input, flex: '1 1 240px' }} />
+          <label style={{ fontSize: 12.5 }}>Hasta (opcional) <input type="date" value={hasta} onChange={e => setHasta(e.target.value)} style={input} /></label>
+          <button type="button" style={btn} onClick={() => void asignar()}>Asignar categoría</button>
+        </div>
+      )}
+      {lista.filter(x => x.anulada_at).length > 0 && (
+        <div style={{ ...sub, marginTop: 6 }}>Historial: {lista.filter(x => x.anulada_at).map(x => `${x.categoria} (${String(x.asignado_at).slice(0, 10)}, ${x.motivo})`).join(' · ')}</div>
+      )}
+      {error && <div style={{ color: C.rojo, fontSize: 12.5 }}>{error}</div>}
     </div>
   )
 }

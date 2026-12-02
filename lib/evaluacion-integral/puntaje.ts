@@ -82,6 +82,12 @@ export interface Antecedente {
   bajo_seguimiento?: boolean
 }
 
+export interface CategoriaAsignada {
+  categoria: 'A' | 'B' | 'C'
+  motivo: string
+  hasta?: string | null
+}
+
 export interface ResultadoIntegral {
   puntaje: number | null
   cobertura: number
@@ -207,6 +213,8 @@ export function evaluarVigilador(p: {
   antecedentes?: Antecedente[]
   fechaIso: string
   cfg?: ConfigEvaluacionIntegral
+  /** Categoría fijada por Administración/Gerencia. Prevalece la PEOR: limita, nunca sube. */
+  categoriaAsignada?: CategoriaAsignada | null
 }): ResultadoIntegral {
   const cfg = p.cfg ?? CONFIG_INICIAL
   // Una fuente puede venir repetida (dos evaluadores): se promedian por competencia
@@ -240,6 +248,18 @@ export function evaluarVigilador(p: {
     } else if (categoriaCalculada === 'sin_evaluar') {
       // Sin evaluar no se inventa una categoría, pero el antecedente se informa.
       motivosAjuste.push(`${t.motivo}: se aplicará tope ${t.tope} cuando haya evaluación suficiente.`)
+    }
+  }
+  const asig = p.categoriaAsignada
+  if (asig && (!asig.hasta || asig.hasta >= p.fechaIso)) {
+    if (categoria === 'sin_evaluar') {
+      categoria = asig.categoria
+      motivosAjuste.push(`Categoría asignada por Administración: ${asig.categoria} (${asig.motivo}).`)
+    } else if (ORDEN_CAT[asig.categoria] > ORDEN_CAT[categoria]) {
+      categoria = asig.categoria
+      motivosAjuste.push(`Categoría asignada por Administración: ${asig.categoria}, aunque la calculada es ${categoriaCalculada} (${asig.motivo}).`)
+    } else if (ORDEN_CAT[asig.categoria] < ORDEN_CAT[categoria]) {
+      motivosAjuste.push(`Administración asignó ${asig.categoria}, pero la asignación sólo limita: se mantiene ${categoria}.`)
     }
   }
 
