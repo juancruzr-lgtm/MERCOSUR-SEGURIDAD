@@ -32,14 +32,16 @@ Implementa la orden de Gerencia «Evaluación integral, compatibilidad y prevenc
   6. Gerencia guarda una versión con `reglasActivas=true`.
   7. Programar el cron de sincronización.
 
-## Pruebas
-- 76 pruebas nuevas: lógica, documental y base con PGlite (permisos, rollback).
-- `migraciones:guard` OK.
-- `tsc:baseline` sin errores nuevos.
+## Pruebas (entorno limpio, Node 22, `npm ci`)
+- `tsc:baseline`: 0 errores nuevos. `migraciones:guard`: OK. `next build`: OK.
+- Vitest completo: 4685 pruebas pasan y 2 fallan; las 2 son preexistentes de main (rollback faltante de `20261224120000`, texto de Facturas y cobros). Las ~14 suites que fallaban en Node 20 pasan en Node 22.
+- 96 pruebas de evaluación integral: lógica, documental y rendimiento, más PGlite (RLS, bloqueos §10, evidencia §12, eventos §13, caso Laromet §18 de punta a punta y rollbacks).
+- Rendimiento con datos sintéticos (300 vigiladores, 3720 turnos): 95 ms para la programación mensual completa, 7,6 ms de alternativas por turno.
 
-## Simulación con datos reales (02/12/2026)
-- 56 vigiladores con datos, todos provisionales (cobertura promedio 0,37).
-- Ningún objetivo evaluado: la matriz todavía no se aplica.
-- 16 de los 40 vigiladores con turnos en los próximos 14 días no tienen una credencial vigente registrada.
+## Datos reales (sólo lectura, 02/12/2026)
+- Mi Desempeño de noviembre: 63 evaluaciones publicadas el 02/12 (verificado, sin tocar).
+- 16 de los 40 programados en los próximos 14 días no tienen credencial vigente registrada: 7 con trámite abierto, 10 con credencial vencida, 6 que nunca la registraron.
+- Los DNI pendientes de aceptación no tienen ninguna aceptación registrada, por eso la gracia documental queda sin efectos definitivos.
+- Detalle en `docs/evaluacion-integral/SIMULACION.md`. Decisiones en `DECISIONES-GERENCIA.md`.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
