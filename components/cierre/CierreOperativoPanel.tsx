@@ -35,6 +35,7 @@ const COLOR_CATEGORIA: Record<CategoriaCierre, string> = {
   planillas: '#38bdf8',
   rondas:    '#a78bfa',
   operacion: '#f59e0b',
+  salidas:   '#fb7185',
   fotos_ia:  '#34d399',
 }
 
@@ -266,6 +267,12 @@ export default function CierreOperativoPanel({ esAdmin, usuarioId, nombreUsuario
                 <span style={{ ...S.dim, flex:'1 1 260px' }}>{item.etiqueta}</span>
                 {!item.zonaId && (
                   <span style={{ ...S.tenue, color:'#f59e0b' }}>{TEXTO_ORIGEN.sin_zona}</span>
+                )}
+                {/* La decisión (autorizada, injustificada, descartada) se toma
+                    en Salidas anticipadas, con motivo y evidencia: acá no se
+                    resuelve distinto que allá. */}
+                {g.categoria === 'salidas' && (
+                  <span style={S.tenue}>Resolver en Salidas anticipadas</span>
                 )}
                 {g.categoria === 'fotos_ia' && (
                   <span style={{ display:'flex', gap:6, alignItems:'center', flexWrap:'wrap' }}>
