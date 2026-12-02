@@ -7,7 +7,7 @@ import { generarObligaciones, estadoObligacion, etapaAlerta, medidasPara, claveO
 import { competenciasDesdeCriterios, CRITERIOS_ADMINISTRACION, competenciasSupervisionMensual, fuenteSupervision, fuenteAplicacion, validarValoracionRapida } from '@/lib/evaluacion-integral/fuentes'
 import { atribuirNovedad, esInfraestructura, esSinNovedad, sugiereAntecedente } from '@/lib/evaluacion-integral/novedades'
 
-const todas = (v: number) => ({ responsabilidad: v, aptitud_seguridad: v, predisposicion: v, comunicacion: v, presencia: v, iniciativa: v, preparacion_tecnica: v })
+const todas = (v: number) => ({ responsabilidad: v, aptitud_seguridad: v, predisposicion: v, comunicacion: v, presencia: v, iniciativa: v, preparacion_tecnica: v, cumplimiento_documental: v })
 
 describe('configuración', () => {
   it('la inicial es válida y nace en simulación', () => {
@@ -51,8 +51,8 @@ describe('puntaje integral', () => {
   })
   it('el peso de competencia se aplica una vez dentro de la fuente', () => {
     const f = notaDeFuente({ fuente: 'administracion', competencias: { responsabilidad: 10, preparacion_tecnica: 4 } })
-    // (0.25·10 + 0.05·4) / 0.30 = 9
-    expect(f.nota).toBe(9)
+    // (0.20·10 + 0.05·4) / 0.25 = 8,8 (pesos con la octava dimensión documental)
+    expect(f.nota).toBe(8.8)
   })
   it('dos evaluaciones de la misma fuente se promedian antes de pesar', () => {
     const r = evaluarVigilador({

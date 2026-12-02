@@ -169,6 +169,11 @@ const PROBLEMA_POR_COMPETENCIA: Partial<Record<Competencia, Problema>> = {
   aptitud_seguridad: 'consignas',
 }
 
+/** Habilitaciones que un objetivo puede exigir. Sólo se usan las que el sistema puede verificar. */
+export const ETIQUETA_HABILITACION: Record<string, string> = {
+  credencial_vigente: 'credencial de vigilador vigente registrada',
+}
+
 // ── Riesgo de una asignación ────────────────────────────────────────────────
 
 export interface EntradaAsignacion {
@@ -188,6 +193,13 @@ export interface EntradaAsignacion {
   companeros?: Categoria[]
   /** Es una cobertura urgente (reemplazo del día). */
   urgente?: boolean
+  /**
+   * Alertas documentales del vigilador (vencidos, faltantes, por vencer).
+   * Se MUESTRAN en la asignación pero no suben el nivel: la documentación no
+   * describe cómo trabaja. Lo legal que el objetivo exige va por
+   * habilitaciones y ahí sí bloquea.
+   */
+  alertasDocumentales?: string[]
 }
 
 export interface ResultadoRiesgo {
@@ -202,6 +214,7 @@ export interface ResultadoRiesgo {
   requiereExcepcion: boolean
   nivelControl: NivelControl
   advertenciasDisponibilidad: string[]
+  advertenciasDocumentales: string[]
 }
 
 function subir(n: NivelRiesgo, pasos = 1): NivelRiesgo {
@@ -287,7 +300,8 @@ export function riesgoAsignacion(e: EntradaAsignacion, cfg: ConfigEvaluacionInte
 
   // 5) Habilitaciones obligatorias.
   const faltan = e.objetivo.habilitaciones.filter(h => !e.habilitacionesVigilador.includes(h))
-  if (faltan.length) motivosBloqueo.push(`Falta habilitación obligatoria: ${faltan.join(', ')}.`)
+  // Requisito legal independiente del puntaje y del ABC: ninguna excepción por categoría lo levanta.
+  if (faltan.length) motivosBloqueo.push(`Falta habilitación obligatoria: ${faltan.map(h => ETIQUETA_HABILITACION[h] || h).join(', ')}.`)
 
   // 6) Disponibilidad declarada (no penaliza la evaluación: sólo advierte en la asignación).
   const d = e.disponibilidad
@@ -321,12 +335,13 @@ export function riesgoAsignacion(e: EntradaAsignacion, cfg: ConfigEvaluacionInte
     requiereExcepcion: !bloqueada && ORDEN_RIESGO.indexOf(nivel) >= ORDEN_RIESGO.indexOf('excepcional'),
     nivelControl: nivelControlDe(nivel),
     advertenciasDisponibilidad,
+    advertenciasDocumentales: e.alertasDocumentales || [],
   }
 }
 
 /** ¿Hay que mostrar una advertencia antes de confirmar? */
 export function requiereAdvertencia(r: ResultadoRiesgo): boolean {
-  return r.bloqueada || r.nivel !== 'normal' || r.advertenciasDisponibilidad.length > 0
+  return r.bloqueada || r.nivel !== 'normal' || r.advertenciasDisponibilidad.length > 0 || r.advertenciasDocumentales.length > 0
 }
 
 // ── Excepciones ─────────────────────────────────────────────────────────────

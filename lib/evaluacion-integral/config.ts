@@ -27,6 +27,7 @@ export type Competencia =
   | 'presencia'
   | 'iniciativa'
   | 'preparacion_tecnica'
+  | 'cumplimiento_documental'
 
 export interface DefCompetencia {
   clave: Competencia
@@ -34,7 +35,7 @@ export interface DefCompetencia {
   aspectos: string
 }
 
-/** Las siete dimensiones comunes al perfil del vigilador y a las necesidades del objetivo. */
+/** Las ocho dimensiones comunes al perfil del vigilador y a las necesidades del objetivo. */
 export const COMPETENCIAS: DefCompetencia[] = [
   { clave: 'responsabilidad', etiqueta: 'Responsabilidad y disciplina', aspectos: 'Asistencia, puntualidad, cumplimiento, confiabilidad y conducta' },
   { clave: 'aptitud_seguridad', etiqueta: 'Aptitud para la seguridad', aspectos: 'Atención, observación, firmeza, criterio, reacción y autocontrol' },
@@ -43,6 +44,10 @@ export const COMPETENCIAS: DefCompetencia[] = [
   { clave: 'presencia', etiqueta: 'Presencia profesional', aspectos: 'Uniforme, higiene, presentación y postura' },
   { clave: 'iniciativa', etiqueta: 'Iniciativa y autonomía', aspectos: 'Proactividad, anticipación y resolución de problemas' },
   { clave: 'preparacion_tecnica', etiqueta: 'Preparación técnica', aspectos: 'Procedimientos, tecnología, registros, cámaras, alarmas y accesos' },
+  {
+    clave: 'cumplimiento_documental', etiqueta: 'Cumplimiento documental',
+    aspectos: 'Presentación y renovación en término de la documentación a su cargo (se calcula sola desde Documentación; las demoras de Administración u organismos no le restan)',
+  },
 ]
 
 export const CLAVES_COMPETENCIA: Competencia[] = COMPETENCIAS.map(c => c.clave)
@@ -148,6 +153,8 @@ export interface ConfigEvaluacionIntegral {
   brechaQueEleva: number
   /** Controles por semana según nivel; el mínimo de los protocolos manda si es mayor. */
   controlesPorSemana: Record<NivelControl, number>
+  /** Días que tiene el vigilador para responder un pedido documental antes de que cuente en su contra. */
+  graciaDocumentalDias: number
   /** Horas de gracia después del plazo antes de marcar vencido. */
   graciaVencimientoHoras: number
   /** Simulación: mientras sea false no se generan obligaciones ni avisos. */
@@ -157,15 +164,16 @@ export interface ConfigEvaluacionIntegral {
 }
 
 export const CONFIG_INICIAL: ConfigEvaluacionIntegral = {
-  version: 1,
+  version: 1, // pesos de competencias según la ampliación documental (12/2026)
   pesosCompetencias: {
-    responsabilidad: 0.25,
+    responsabilidad: 0.20,
     aptitud_seguridad: 0.25,
     predisposicion: 0.15,
     comunicacion: 0.10,
     presencia: 0.10,
-    iniciativa: 0.10,
+    iniciativa: 0.05,
     preparacion_tecnica: 0.05,
+    cumplimiento_documental: 0.10,
   },
   pesosFuentes: { administracion: 0.40, supervision: 0.30, operaciones: 0.20, aplicacion: 0.10 },
   pesosObjetivo: {
@@ -189,6 +197,7 @@ export const CONFIG_INICIAL: ConfigEvaluacionIntegral = {
   brechaQueEleva: 3,
   controlesPorSemana: { normal: 0, reforzado: 1, intensivo: 2, critico: 4 },
   graciaVencimientoHoras: 2,
+  graciaDocumentalDias: 15,
   reglasActivas: false,
   notificacionesActivas: false,
 }

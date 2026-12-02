@@ -177,5 +177,7 @@ export function necesidadesSugeridas(f: Partial<Record<FactorObjetivo, number | 
     presencia: req(v('exigencia_atencion_presencia')),
     iniciativa: req(v('necesidad_autonomia')),
     preparacion_tecnica: req(v('complejidad_operativa')),
+    // La documentación es requisito legal aparte (habilitaciones), no una «necesidad» graduable.
+    cumplimiento_documental: null,
   }
 }
