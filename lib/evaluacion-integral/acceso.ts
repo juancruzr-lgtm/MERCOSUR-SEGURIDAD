@@ -60,14 +60,19 @@ export function puedeIntervenirControl(rol: RolEvaluacion | null): boolean {
 /**
  * Activación por etapas (§19). Cuatro interruptores independientes:
  *
- *   1. Evaluaciones       NEXT_PUBLIC_EVAL_INTEGRAL ≥ 1: formularios, objetivos,
- *                         consulta documental, informes, valoración rápida.
- *   2. Simulación         NEXT_PUBLIC_EVAL_INTEGRAL ≥ 2: compatibilidad y
- *                         advertencia INFORMATIVA en la programación.
+ *   1. Evaluaciones       NEXT_PUBLIC_EVAL_INTEGRAL ≥ 1: formularios de
+ *                         Administración y Operaciones, objetivos, evaluaciones
+ *                         existentes, antecedentes, documentación, perfiles,
+ *                         compatibilidad y clasificación PROVISIONAL, pendientes.
+ *   2. Simulación         NEXT_PUBLIC_EVAL_INTEGRAL ≥ 2: advertencia en la
+ *                         programación y simulación de controles y carga.
+ *
+ * La evaluación integral NUNCA bloquea asignaciones (decisión de Gerencia):
+ * en ninguna etapa; sólo advierte y genera controles.
  *   3. Reglas activas     NEXT_PUBLIC_EVAL_INTEGRAL = 3 (pantallas de controles)
  *                         + config vigente reglasActivas = true (lo guarda
- *                         Gerencia; es lo que el SERVIDOR exige: bloqueos,
- *                         excepciones, obligaciones) + migración del cron.
+ *                         Gerencia: el servidor genera controles obligatorios
+ *                         y vencimientos) + migración del cron.
  *   4. Notificaciones     config notificacionesActivas = true + EVAL_INTEGRAL_AVISOS=1
  *                         (y reglasActivas): ver avisosControlesHabilitados.
  *
@@ -84,7 +89,7 @@ export function evaluacionIntegralVisible(valor: string | undefined = process.en
   return etapaEvaluacionIntegral(valor) >= 1
 }
 
-/** Etapa 2: compatibilidad y advertencia (informativa) al programar. */
+/** Etapa 2: advertencia al programar y simulación de controles. */
 export function simulacionVisible(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL): boolean {
   return etapaEvaluacionIntegral(valor) >= 2
 }

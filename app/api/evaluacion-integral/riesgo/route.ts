@@ -75,7 +75,7 @@ export async function POST(req: NextRequest) {
         vigilador: { categoria: integral.categoria, categoriaCalculada: integral.categoriaCalculada, puntaje: integral.puntaje, cobertura: integral.cobertura, provisional: integral.provisional, motivosAjuste: integral.motivosAjuste },
         objetivo: { categoria: objetivo.categoria, puntaje: objetivo.puntaje, provisional: objetivo.provisional },
         alternativas: conAlternativas && requiereAdvertencia(riesgo)
-          ? alternativas(ctx.datos, i, t, ctx.vigiladores.filter(v => !ocupados[t.fecha]?.has(v.id))).map(c => ({ vigilador_id: c.vigilador_id, nombre: c.nombre, nivel: c.riesgo.nivel, bloqueada: c.riesgo.bloqueada, compatibilidad: c.riesgo.compatibilidad.porcentaje, definitivo: c.riesgo.compatibilidad.definitivo }))
+          ? alternativas(ctx.datos, i, t, ctx.vigiladores.filter(v => !ocupados[t.fecha]?.has(v.id))).map(c => ({ vigilador_id: c.vigilador_id, nombre: c.nombre, nivel: c.riesgo.nivel, advertenciasGraves: c.riesgo.advertenciasGraves, compatibilidad: c.riesgo.compatibilidad.porcentaje, definitivo: c.riesgo.compatibilidad.definitivo }))
           : [],
       }
     })

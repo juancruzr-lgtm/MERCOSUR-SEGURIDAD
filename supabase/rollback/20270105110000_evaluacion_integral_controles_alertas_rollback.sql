@@ -1,25 +1,87 @@
--- Rollback de 20270105110000_evaluacion_integral_bloqueos_controles.sql.
--- Quita el bloqueo por trigger de turnos (§10), los eventos (§13) y las
--- funciones auxiliares, y restaura control_preventivo_verificar y
+-- Rollback de 20270105110000_evaluacion_integral_controles_alertas.sql.
+-- Quita los triggers de eventos y las funciones auxiliares, y restaura
+-- eval_excepcion_registrar, control_preventivo_verificar y
 -- control_preventivo_accion EXACTAMENTE como las dejó 20270105100000.
 -- No borra datos: obligaciones, eventos y evidencias quedan.
--- Idempotente.
+-- Idempotente. Aplicar ANTES del rollback de 20270105100000.
 
 begin;
 
-drop trigger if exists turnos_eval_integral_bloqueo on public.turnos;
 drop trigger if exists turnos_control_preventivo_evento on public.turnos;
 drop trigger if exists supervision_valoraciones_control_preventivo on public.supervision_valoraciones;
-
-drop function if exists public.turnos_eval_integral_bloqueo();
 drop function if exists public.control_preventivo_evento_turno();
 drop function if exists public.control_preventivo_evento_valoracion();
-drop function if exists public.eval_bloqueo_asignacion(uuid, uuid, uuid, date, time);
+drop function if exists public.control_preventivo_retirar(jsonb, timestamptz);
 
 drop index if exists public.control_preventivo_obligaciones_turno_idx;
 drop index if exists public.control_preventivo_obligaciones_vig_idx;
 
 -- Versiones previas (copiadas de 20270105100000).
+create or replace function public.eval_excepcion_registrar(
+  p_turno_id uuid, p_vigilador_id uuid, p_motivo text, p_justificacion text,
+  p_nivel_riesgo text, p_motivos_riesgo jsonb, p_medidas jsonb
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $fn$
+declare
+  v_uid    uuid := public.evaluacion_evaluador_actual();
+  v_turno  public.turnos%rowtype;
+  v_franja text;
+  v_id     uuid;
+begin
+  if coalesce(public.eval_integral_rol_actual(), '') not in ('gerencia', 'operaciones', 'administracion') then
+    raise exception 'Solo Administracion, Operaciones o Gerencia autorizan una asignacion excepcional' using errcode = '42501';
+  end if;
+  v_turno := (select t from public.turnos t where t.id = p_turno_id);
+  if v_turno.id is null then
+    raise exception 'Turno inexistente' using errcode = '22023';
+  end if;
+  if coalesce(v_turno.estado, '') in ('reemplazado', 'anulado', 'cancelado') then
+    raise exception 'El turno no admite cambios' using errcode = '22023';
+  end if;
+  v_franja := case when extract(hour from v_turno.hora_inicio) between 6 and 17 then 'diurno' else 'nocturno' end;
+  -- Restricción expresa vigente → no se autoriza (la excepción es de categoría, no de reglas).
+  if exists (
+    select 1 from public.eval_vigilador_restricciones r
+    where r.vigilador_id = p_vigilador_id and r.expresa and r.anulada_at is null
+      and (r.desde is null or r.desde <= v_turno.fecha) and (r.hasta is null or r.hasta >= v_turno.fecha)
+      and (r.objetivo_id is null or r.objetivo_id = v_turno.objetivo_id)
+      and (r.puesto_id is null or r.puesto_id = v_turno.puesto_id)
+      and (r.franja is null or r.franja = v_franja)
+  ) then
+    raise exception 'Hay una restriccion expresa vigente: no se puede autorizar' using errcode = '42501';
+  end if;
+  -- Habilitación obligatoria: credencial vigente si el objetivo/puesto la exige.
+  if exists (
+    select 1 from public.eval_objetivo e
+    where e.objetivo_id = v_turno.objetivo_id and (e.puesto_id is null or e.puesto_id = v_turno.puesto_id)
+      and 'credencial_vigente' = any (e.habilitaciones)
+  ) and not exists (
+    select 1 from public.habilitacion_credenciales c
+    where c.empleado_id = p_vigilador_id and c.anulada_at is null and (c.vence_el is null or c.vence_el >= v_turno.fecha)
+  ) then
+    raise exception 'Falta la credencial vigente que exige el puesto' using errcode = '42501';
+  end if;
+
+  insert into public.eval_asignacion_excepciones
+    (turno_id, vigilador_id, objetivo_id, motivo, justificacion, nivel_riesgo, motivos_riesgo, medidas, autorizado_por)
+  values (p_turno_id, p_vigilador_id, v_turno.objetivo_id, p_motivo, btrim(p_justificacion), p_nivel_riesgo,
+          coalesce(p_motivos_riesgo, '[]'::jsonb), coalesce(p_medidas, '[]'::jsonb), v_uid)
+  on conflict (turno_id, vigilador_id) where anulada_at is null do update set
+    motivo = excluded.motivo, justificacion = excluded.justificacion, nivel_riesgo = excluded.nivel_riesgo,
+    motivos_riesgo = excluded.motivos_riesgo, medidas = excluded.medidas,
+    autorizado_por = excluded.autorizado_por, autorizado_at = now()
+  returning id into v_id;
+  return v_id;
+end;
+$fn$;
+
+revoke all on function public.eval_excepcion_registrar(uuid, uuid, text, text, text, jsonb, jsonb) from public, anon;
+grant execute on function public.eval_excepcion_registrar(uuid, uuid, text, text, text, jsonb, jsonb) to authenticated;
+
 -- Verificación automática (idempotente). Espejo de estadoObligacion (lib/evaluacion-integral/controles.ts).
 create or replace function public.control_preventivo_verificar()
 returns jsonb

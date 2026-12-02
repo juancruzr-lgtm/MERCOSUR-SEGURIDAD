@@ -131,7 +131,7 @@ export function simular(p: {
     if (!t.guardia_id) continue
     const { riesgo, integral, objetivo } = riesgoDeTurno(d, i, t, t.guardia_id, { cache })
     porNivel[riesgo.nivel]++
-    if (riesgo.bloqueada) bloq++
+    if (riesgo.advertenciasGraves.length) bloq++
     if (riesgo.requiereExcepcion) exc++
     if (!riesgo.compatibilidad.definitivo) nodef++
     asign.push({
@@ -171,8 +171,8 @@ export function simular(p: {
   if (d.antecedentes.length === 0) faltantes.push('No hay antecedentes confirmados cargados (la base no tiene tabla de sanciones).')
 
   const top = asign
-    .filter(a => a.riesgo.nivel !== 'normal' || a.riesgo.bloqueada)
-    .sort((a, b) => (b.riesgo.bloqueada ? 1 : 0) - (a.riesgo.bloqueada ? 1 : 0) || ORDEN_RIESGO.indexOf(b.riesgo.nivel) - ORDEN_RIESGO.indexOf(a.riesgo.nivel))
+    .filter(a => a.riesgo.nivel !== 'normal' || a.riesgo.advertenciasGraves.length > 0)
+    .sort((a, b) => (b.riesgo.advertenciasGraves.length ? 1 : 0) - (a.riesgo.advertenciasGraves.length ? 1 : 0) || ORDEN_RIESGO.indexOf(b.riesgo.nivel) - ORDEN_RIESGO.indexOf(a.riesgo.nivel))
     .slice(0, 30)
 
   return {

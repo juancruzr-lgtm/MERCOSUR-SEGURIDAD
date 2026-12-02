@@ -24,7 +24,7 @@ import {
 } from '@/lib/evaluacion-integral/config'
 import { compararCompetencias } from '@/lib/evaluacion-integral/compatibilidad'
 import { necesidadesSugeridas } from '@/lib/evaluacion-integral/objetivos'
-import { avisosDeEtapas, etapaEvaluacionIntegral, puedeConfigurar, simulacionVisible, type RolEvaluacion } from '@/lib/evaluacion-integral/acceso'
+import { avisosDeEtapas, etapaEvaluacionIntegral, puedeConfigurar, type RolEvaluacion } from '@/lib/evaluacion-integral/acceso'
 import { atribuirNovedades, cargarConfigVigente, cargarEvalObjetivos, guardarConfig, guardarObjetivo, mensajeError, simulacion as cargarSimulacion } from '@/lib/evaluacion-integral/cliente'
 import type { ResultadoSimulacion } from '@/lib/evaluacion-integral/simulacion'
 import { supabase } from '@/lib/supabase'
@@ -59,8 +59,7 @@ export default function EvaluacionIntegralPanel({ rol, usuarioId, pestanaInicial
 
   const ir = (p: Pestana, f: typeof filtroCat = 'todas') => { setFichaId(null); setFiltroCat(f); setPestana(p) }
 
-  const pestanas: Array<[Pestana, string]> = [['resumen', 'Resumen'], ['vigiladores', 'Vigiladores'], ['objetivos', 'Objetivos'],
-    ...(simulacionVisible() ? [['compatibilidad', 'Compatibilidad'] as [Pestana, string]] : []), ['configuracion', 'Configuración']]
+  const pestanas: Array<[Pestana, string]> = [['resumen', 'Resumen'], ['vigiladores', 'Vigiladores'], ['objetivos', 'Objetivos'], ['compatibilidad', 'Compatibilidad'], ['configuracion', 'Configuración']]
 
   const fila = fichaId && sim ? sim.filas.find(f => f.id === fichaId) : null
 
@@ -110,7 +109,7 @@ function Resumen({ sim, ir }: { sim: Sim; ir: (p: Pestana, f?: any) => void }) {
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
         <Indicador titulo="Objetivos evaluados" valor={`${sim.objetivos.total - sim.objetivos.distribucion.sin_evaluar} / ${sim.objetivos.total}`} detalle={`A ${sim.objetivos.distribucion.A} · B ${sim.objetivos.distribucion.B} · C ${sim.objetivos.distribucion.C}`} onClick={() => ir('objetivos')} />
         <Indicador titulo="Asignaciones con alerta" valor={conAlerta} detalle={`de ${a.analizadas} turnos · ${a.requierenExcepcion} requieren excepción`} color={conAlerta ? C.ambar : C.texto} />
-        <Indicador titulo="Bloqueadas por requisito" valor={a.bloqueadas} color={a.bloqueadas ? C.rojo : C.texto} detalle="restricción expresa o habilitación" />
+        <Indicador titulo="Con advertencia grave" valor={a.bloqueadas} color={a.bloqueadas ? C.rojo : C.texto} detalle="restricción registrada o habilitación faltante (no bloquea)" />
         <Indicador titulo="Controles estimados" valor={sim.controles.estimados} detalle={Object.entries(sim.controles.porTipo).map(([k, n]) => `${k.replace(/_/g, ' ')} ${n}`).join(' · ') || 'ninguno'} />
       </div>
 
@@ -144,8 +143,8 @@ function Resumen({ sim, ir }: { sim: Sim; ir: (p: Pestana, f?: any) => void }) {
           <h3 style={h3}>Asignaciones próximas con alerta</h3>
           {a.top.map(x => (
             <div key={x.turno_id} style={{ borderTop: `1px solid ${C.borde}`, padding: '6px 0', fontSize: 12.5 }}>
-              {x.fecha} · <b>{x.vigilador}</b> <ChipCategoria c={x.categoriaVigilador} /> en {x.objetivo} <ChipCategoria c={x.categoriaObjetivo} /> → {x.riesgo.bloqueada ? <Chip color={C.rojo}>Bloqueada</Chip> : <ChipRiesgo n={x.riesgo.nivel} />}
-              <div style={{ color: C.suave }}>{x.riesgo.motivosBloqueo.concat(x.riesgo.motivos).join(' ')}</div>
+              {x.fecha} · <b>{x.vigilador}</b> <ChipCategoria c={x.categoriaVigilador} /> en {x.objetivo} <ChipCategoria c={x.categoriaObjetivo} /> → <ChipRiesgo n={x.riesgo.nivel} />
+              <div style={{ color: C.suave }}>{x.riesgo.advertenciasGraves.concat(x.riesgo.motivos).join(' ')}</div>
             </div>
           ))}
         </div>
@@ -440,7 +439,7 @@ function Configuracion({ rol, onGuardado }: { rol: RolEvaluacion | null; onGuard
     <>
       <div style={caja}>
         <div style={{ fontSize: 13 }}>Versión vigente: <b>v{cfg.version}</b> · reglas {cfg.reglasActivas ? <Chip color={C.verde}>ACTIVAS</Chip> : <Chip color={C.ambar}>EN SIMULACIÓN</Chip>} · avisos {cfg.notificacionesActivas ? 'activos' : 'apagados'}</div>
-        <div style={{ ...sub, marginTop: 6 }}>Etapa de la interfaz: <b>{etapa}</b> de 3 (NEXT_PUBLIC_EVAL_INTEGRAL). 1 evaluaciones · 2 simulación y advertencias · 3 controles obligatorios. Las reglas del servidor dependen sólo de esta configuración.</div>
+        <div style={{ ...sub, marginTop: 6 }}>Etapa de la interfaz: <b>{etapa}</b> de 3 (NEXT_PUBLIC_EVAL_INTEGRAL). 1 evaluaciones · 2 advertencias al programar · 3 controles obligatorios. La evaluación integral advierte: nunca bloquea asignaciones. Las reglas del servidor dependen sólo de esta configuración.</div>
         {avisosDeEtapas(etapa, cfg).map(a => <div key={a} style={{ color: C.ambar, fontSize: 12.5, marginTop: 4 }}>{a}</div>)}
         <div style={{ ...sub, marginTop: 6 }}>Cada cambio crea una versión nueva; nada se pisa y cada cálculo informa con qué versión se hizo. {editable ? '' : 'Sólo Gerencia puede guardar cambios.'}</div>
       </div>

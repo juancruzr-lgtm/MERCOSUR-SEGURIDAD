@@ -7,6 +7,9 @@ import { crearEntorno, type Entorno, P, OBJETIVO, TURNO, SUPERVISION } from './e
 
 const MIG = join(__dirname, '..', '..', 'supabase', 'migrations', '20270105100000_evaluacion_integral_compatibilidad.sql')
 const ROLLBACK = join(__dirname, '..', '..', 'supabase', 'rollback', '20270105100000_evaluacion_integral_compatibilidad_rollback.sql')
+// Las dos migraciones van juntas (etapa 1); la segunda redefine excepciones y controles.
+const MIG2 = join(__dirname, '..', '..', 'supabase', 'migrations', '20270105110000_evaluacion_integral_controles_alertas.sql')
+const ROLLBACK2 = join(__dirname, '..', '..', 'supabase', 'rollback', '20270105110000_evaluacion_integral_controles_alertas_rollback.sql')
 
 // Dependencias vivas que el snapshot recortado no trae.
 const STUBS = `
@@ -23,6 +26,7 @@ beforeAll(async () => {
   e = await crearEntorno()
   await e.exec(STUBS)
   await e.aplicarArchivo(MIG)
+  await e.aplicarArchivo(MIG2)
   // Supervisiones recientes (la valoración rápida se carga dentro de las 24 h) y objetivos reales.
   await e.exec(`update public.supervisiones set created_at = now() - interval '1 hour';
                 update public.objetivos set es_prueba = false;`)
@@ -132,13 +136,14 @@ describe('valoración rápida y vinculación de novedades', () => {
 })
 
 describe('asignaciones excepcionales', () => {
-  it('registra con responsable; restricción expresa la impide; el supervisor no autoriza', () => e.enTransaccion(async () => {
+  it('registra con responsable; una restricción registrada NO la impide (alerta, no bloqueo); el supervisor no autoriza', () => e.enTransaccion(async () => {
     const args = `$1, $2, 'sin_alternativa', 'No hay otro vigilador disponible esa noche', 'excepcional', '[]'::jsonb, '[]'::jsonb`
     expect(await e.intentar(() => rpc(P.supervisor, `select public.eval_excepcion_registrar(${args})`, [TURNO.vigNorteManiana, P.vigilador.id]))).toBeTruthy()
     await rpc(P.administracion, `select public.eval_excepcion_registrar(${args})`, [TURNO.vigNorteManiana, P.vigilador.id])
     expect((await e.q<any>(`select autorizado_por from public.eval_asignacion_excepciones`)).rows[0].autorizado_por).toBe(P.administracion.id)
     await rpc(P.administracion, `select public.eval_restriccion_guardar($1, $2, null, null, 'El cliente pidió que no vuelva', null, null, true)`, [P.vigilador.id, OBJETIVO.norte])
-    expect(await e.intentar(() => rpc(P.gerencia, `select public.eval_excepcion_registrar(${args})`, [TURNO.vigNorteManiana, P.vigilador.id]))).toBeTruthy()
+    expect(await e.intentar(() => rpc(P.gerencia, `select public.eval_excepcion_registrar(${args})`, [TURNO.vigNorteManiana, P.vigilador.id]))).toBeNull()
+    expect((await e.q<any>(`select autorizado_por from public.eval_asignacion_excepciones`)).rows[0].autorizado_por).toBe(P.gerencia.id)
   }))
 })
 
@@ -180,13 +185,16 @@ describe('controles preventivos obligatorios', () => {
     expect((await e.q<any>(`select count(*)::int n from public.control_preventivo_eventos where obligacion_id = $1`, [id])).rows[0].n).toBeGreaterThanOrEqual(4)
   }))
 
-  it('una supervisión valorada dentro del plazo la cumple', () => e.enTransaccion(async () => {
+  it('una supervisión valorada dentro del plazo y con ubicación verificada la cumple', () => e.enTransaccion(async () => {
     await rpc(P.gerencia, `select public.eval_integral_config_guardar('{"reglasActivas":true}'::jsonb, 'Prueba de activación')`)
+    await e.exec(`update public.objetivos set lat = -34.0001, lng = -58.0001, radio_metros = 300 where id = '${OBJETIVO.norte}'`)
     await rpc(P.gerencia, `select public.control_preventivo_sincronizar($1::jsonb)`, [obligacion('k2')])
     await e.exec(`update public.supervisiones set created_at = now() - interval '1 hour' where id = '${SUPERVISION.norte}'`)
     await rpc(P.supervisor, `select public.supervision_valoracion_guardar($1, $2, 'bueno', null, 'bueno', null, null)`, [SUPERVISION.norte, P.vigilador.id])
     await e.exec(`update public.supervisiones set created_at = '2026-11-02T15:00:00-03:00' where id = '${SUPERVISION.norte}'`)
-    await rpc(P.gerencia, `select public.control_preventivo_verificar()`)
+    // El supervisor adjunta la supervisión real (también vale si ya figuraba vencido).
+    const id = (await e.q<any>(`select id from public.control_preventivo_obligaciones`)).rows[0].id
+    await rpc(P.supervisor, `select public.control_preventivo_accion($1, 'evidencia', null, $2)`, [id, SUPERVISION.norte])
     const o = (await e.q<any>(`select estado, supervision_id from public.control_preventivo_obligaciones`)).rows[0]
     expect(o).toEqual({ estado: 'cumplido', supervision_id: SUPERVISION.norte })
   }))
@@ -202,6 +210,7 @@ describe('controles preventivos obligatorios', () => {
 
 describe('rollback', () => {
   it('deshace todo lo creado', () => e.enTransaccion(async () => {
+    await e.aplicarArchivo(ROLLBACK2)
     await e.aplicarArchivo(ROLLBACK)
     const n = (await e.q<any>(`select count(*)::int n from pg_tables where schemaname='public' and (tablename like 'eval\\_%' or tablename in ('supervision_valoraciones','supervision_novedad_atribucion','control_preventivo_obligaciones','control_preventivo_eventos'))`)).rows[0].n
     expect(n).toBe(0)

@@ -226,14 +226,20 @@ export interface HechosObligacion {
   estado_turno: string | null
   /** El vigilador del control sigue siendo el asignado del turno. */
   vigilador_sigue_asignado: boolean
-  /** Hay registro de asistencia del vigilador en ese turno (null = sin dato). */
+  /**
+   * Cobertura efectiva (regla existente turno_coberturas): true = el vigilador
+   * prestó el turno con evidencia; false = lo cubrió otro con evidencia;
+   * null = no se puede determinar. La falta de registro NO es false.
+   */
   asistio: boolean | null
   /**
    * Supervisiones REALES que acreditan el control: del objetivo, no incompletas,
    * de otra persona que el vigilador, con valoración de ese vigilador y dentro
    * del radio del objetivo (lo filtra la base: control_preventivo_supervisiones_validas).
    */
-  supervisionesValidas: Array<{ id: string; created_at: string }>
+  supervisionesValidas: Array<{ id: string; created_at: string; ubicacionVerificada?: boolean }>
+  /** Operaciones/Gerencia (otra persona) confirmó la presencia de una supervisión sin ubicación verificable. */
+  ubicacionConfirmada?: boolean
   /** Constancia escrita de un control REMOTO (rondas, ingresos). No vale para presenciales. */
   evidenciaRemota: boolean
   /** Vía excepcional: solicitada con motivo por el responsable y autorizada por otra persona de Operaciones/Gerencia. */
@@ -249,8 +255,9 @@ const TURNO_SIN_OBLIGACION = ['reemplazado', 'anulado', 'cancelado']
  *   2. supervisión real en plazo / constancia remota (sólo controles remotos) /
  *      excepción autorizada                          → cumplido
  *   3. todavía dentro del plazo (+ gracia)            → pendiente
- *   4. vencido el plazo, el vigilador NO asistió      → no_aplica
- *   5. vencido el plazo, sin dato de asistencia       → a_verificar
+ *   · supervisión sin ubicación verificable            → a_verificar
+ *   4. vencido el plazo, lo cubrió otro (con evidencia) → no_aplica
+ *   5. vencido el plazo, cobertura no determinable     → a_verificar
  *   6. vencido el plazo, asistió y no hubo control    → vencido
  */
 export function estadoObligacion(h: HechosObligacion, ahoraMs: number, cfg: ConfigEvaluacionIntegral = CONFIG_INICIAL): { estado: EstadoObligacion; evidencia: string | null; motivo: string } {
@@ -260,17 +267,22 @@ export function estadoObligacion(h: HechosObligacion, ahoraMs: number, cfg: Conf
   if (!h.vigilador_sigue_asignado) return { estado: 'no_aplica', evidencia: null, motivo: 'El vigilador ya no está asignado a ese turno.' }
   const desde = new Date(h.plazo_desde).getTime()
   const hasta = new Date(h.plazo_hasta).getTime()
-  const valida = h.supervisionesValidas.find(s => {
+  const enPlazo = h.supervisionesValidas.filter(s => {
     const t = new Date(s.created_at).getTime()
     return t >= desde && t <= hasta
   })
-  if (valida) return { estado: 'cumplido', evidencia: valida.id, motivo: 'Supervisión real registrada dentro del turno.' }
+  const verificada = enPlazo.find(s => s.ubicacionVerificada !== false)
+  const sinUbicacion = enPlazo.find(s => s.ubicacionVerificada === false)
+  if (verificada) return { estado: 'cumplido', evidencia: verificada.id, motivo: 'Supervisión real con ubicación verificada dentro del turno.' }
+  if (sinUbicacion && h.ubicacionConfirmada) return { estado: 'cumplido', evidencia: sinUbicacion.id, motivo: 'Supervisión real; ubicación confirmada por Operaciones/Gerencia.' }
   // §12: un control presencial NUNCA se cumple con texto; sólo con supervisión real o excepción autorizada.
   if (!h.requiere_visita && h.evidenciaRemota) return { estado: 'cumplido', evidencia: null, motivo: 'Constancia de control remoto registrada.' }
   if (h.excepcionAutorizada) return { estado: 'cumplido', evidencia: null, motivo: 'Cumplido por excepción autorizada (sin supervisión presencial).' }
+  // Supervisión real sin ubicación verificable (faltan coordenadas o GPS): no se da por cumplida sola.
+  if (sinUbicacion) return { estado: 'a_verificar', evidencia: sinUbicacion.id, motivo: 'Supervisión registrada sin ubicación verificable: la confirma Operaciones o Gerencia.' }
   if (ahoraMs <= hasta + cfg.graciaVencimientoHoras * 3_600_000) return { estado: 'pendiente', evidencia: null, motivo: 'Dentro del plazo.' }
-  if (h.asistio === false) return { estado: 'no_aplica', evidencia: null, motivo: 'El vigilador no prestó ese turno.' }
-  if (h.asistio === null) return { estado: 'a_verificar', evidencia: null, motivo: 'Sin dato de asistencia: no se puede afirmar que el control se omitió.' }
+  if (h.asistio === false) return { estado: 'no_aplica', evidencia: null, motivo: 'Cobertura efectiva de otro vigilador: no prestó ese turno.' }
+  if (h.asistio === null) return { estado: 'a_verificar', evidencia: null, motivo: 'Cobertura efectiva no determinada: pendiente de verificación.' }
   return { estado: 'vencido', evidencia: null, motivo: 'Venció el plazo sin control registrado.' }
 }
 

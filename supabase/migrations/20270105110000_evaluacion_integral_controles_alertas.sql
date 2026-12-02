@@ -1,38 +1,41 @@
--- Evaluación integral: correcciones de auditoría (orden de Gerencia 02/12/2026, §10, §12, §13).
+-- Evaluación integral: controles preventivos y alertas (órdenes de Gerencia 02/12/2026).
 --
--- §10 BLOQUEOS EN EL SERVIDOR
---   La restricción expresa vigente y la habilitación legal que exige el
---   objetivo/puesto se controlaban en la interfaz, en la lógica y en la RPC de
---   excepciones, pero no en los caminos que ASIGNAN: asignar_vigilador_turnos,
---   /api/turnos/editar (service role), programación mensual, reemplazos
---   (turno nuevo con reemplaza_turno_id) y coberturas. Todos escriben
---   public.turnos, así que el control va en un trigger BEFORE de esa tabla:
---   no se puede saltear por otro mecanismo.
---     · Sólo con reglasActivas = true (fail-closed: sin config → no bloquea,
---       igual que hoy). Con las reglas apagadas no cambia nada.
---     · Nunca bloquea por categoría ABC.
---     · No toca turnos sin obligación (reemplazado/anulado/cancelado), de
---       objetivos pausados, ni turnos ya terminados (correcciones históricas,
---       liquidación y asistencia quedan como están).
---     · Un UPDATE que no cambia la asignación (vigilador, fecha, hora,
---       objetivo, puesto) no se bloquea: cerrar o marcar un turno sigue igual.
+-- DECISIÓN DE GERENCIA: LA EVALUACIÓN INTEGRAL GENERA ALERTAS, NO BLOQUEOS.
+--   Ningún resultado de esta evaluación impide asignar un vigilador a un
+--   objetivo, puesto o turno: incompatibilidad ABC, competencias, antecedentes,
+--   restricciones registradas, documentación, credenciales o evaluaciones
+--   insuficientes se informan como advertencias de su gravedad y generan los
+--   controles preventivos que correspondan. Esta migración NO crea triggers que
+--   rechacen escrituras en turnos y redefine eval_excepcion_registrar para que
+--   registrar la justificación nunca sea rechazado por esos motivos (una
+--   justificación no puede ser un bloqueo encubierto). Los bloqueos de otros
+--   módulos (superposición de turnos, estados sin obligación, etc.) no se tocan.
 --
--- §12 EVIDENCIA DE CONTROLES PRESENCIALES
---   Antes, cualquier texto «manual» cumplía un control que exige visita. Ahora:
---     · presencial → sólo una supervisión real: mismo objetivo, dentro del
---       plazo del turno, no incompleta, de otra persona que el vigilador, con
---       valoración de ese vigilador y, si el objetivo tiene coordenadas, dentro
---       del radio (+ precisión, tope 200 m);
---     · remoto (rondas, ingresos) → supervisión válida o constancia escrita;
---     · vía excepcional: el responsable la SOLICITA con motivo y Operaciones o
---       Gerencia la AUTORIZA (otra persona). Queda en evidencia y eventos.
+-- CONTROLES PRESENCIALES (§12)
+--   Sólo los acredita una supervisión real: mismo objetivo, dentro del plazo,
+--   no incompleta, de otra persona que el vigilador y con su valoración.
+--   · Ubicación verificada (objetivo con coordenadas, GPS con precisión ≤ 200 m
+--     y dentro del radio) → cumplido.
+--   · Ubicación NO verificable (faltan coordenadas o GPS) → «a verificar» hasta
+--     que otra persona de Operaciones/Gerencia la confirme (auditado).
+--   · Fuera del radio → no acredita.
+--   · Vía excepcional: la solicita el responsable y la autoriza otra persona de
+--     Operaciones o Gerencia (auditado).
 --
--- §13 AUTOMATIZACIÓN POR EVENTOS
+-- COBERTURA EFECTIVA (§4 de la orden de cierre)
+--   La falta de un registro no prueba que el vigilador no trabajó. Se usa la
+--   regla existente public.turno_coberturas (fichaje, foto o ronda, constatación
+--   del supervisor, excepción autorizada, reemplazos). Si no se puede
+--   determinar → «a verificar», nunca «no aplica» por el paso del tiempo.
+--   No se modifica ninguna regla de asistencia, liquidación, fichajes o relevos.
+--
+-- AUTOMATIZACIÓN (§13)
 --   Cambio de vigilador o estado del turno y alta de una valoración rápida
---   re-verifican al instante las obligaciones afectadas (idempotente). El cron
---   del recálculo completo va en una migración aparte (etapa 3).
+--   re-verifican al instante (idempotente). control_preventivo_retirar deja
+--   «no aplica» los controles futuros que el riesgo recalculado ya no exige.
+--   El cron va en otra migración (etapa 3).
 --
--- ROLLBACK: supabase/rollback/20270105110000_evaluacion_integral_bloqueos_controles_rollback.sql
+-- ROLLBACK: supabase/rollback/20270105110000_evaluacion_integral_controles_alertas_rollback.sql
 -- Idempotente: sí. Requiere 20270105100000_evaluacion_integral_compatibilidad.sql.
 
 begin;
@@ -54,110 +57,53 @@ $fn$;
 revoke all on function public.eval_distancia_m(numeric, numeric, numeric, numeric) from public, anon;
 grant execute on function public.eval_distancia_m(numeric, numeric, numeric, numeric) to authenticated;
 
--- ── §10. Motivo de bloqueo de una asignación (null = se puede) ──────────────
-create or replace function public.eval_bloqueo_asignacion(
-  p_vigilador_id uuid, p_objetivo_id uuid, p_puesto_id uuid, p_fecha date, p_hora_inicio time
+-- ── Excepción (justificación) sin bloqueos encubiertos ──────────────────────
+create or replace function public.eval_excepcion_registrar(
+  p_turno_id uuid, p_vigilador_id uuid, p_motivo text, p_justificacion text,
+  p_nivel_riesgo text, p_motivos_riesgo jsonb, p_medidas jsonb
 )
-returns text
-language plpgsql
-stable
-security definer
-set search_path = public, pg_catalog
-as $fn$
-declare
-  v_franja text := case when extract(hour from coalesce(p_hora_inicio, time '08:00')) between 6 and 17 then 'diurno' else 'nocturno' end;
-begin
-  if p_vigilador_id is null or p_objetivo_id is null or p_fecha is null then
-    return null;
-  end if;
-  if exists (
-    select 1 from public.eval_vigilador_restricciones r
-    where r.vigilador_id = p_vigilador_id and r.expresa and r.anulada_at is null
-      and (r.desde is null or r.desde <= p_fecha) and (r.hasta is null or r.hasta >= p_fecha)
-      and (r.objetivo_id is null or r.objetivo_id = p_objetivo_id)
-      and (r.puesto_id is null or r.puesto_id = p_puesto_id)
-      and (r.franja is null or r.franja = v_franja)
-  ) then
-    return 'RESTRICCION_EXPRESA';
-  end if;
-  if exists (
-    select 1 from public.eval_objetivo e
-    where e.objetivo_id = p_objetivo_id and (e.puesto_id is null or e.puesto_id = p_puesto_id)
-      and 'credencial_vigente' = any (e.habilitaciones)
-  ) and not exists (
-    select 1 from public.habilitacion_credenciales c
-    where c.empleado_id = p_vigilador_id and c.anulada_at is null and (c.vence_el is null or c.vence_el >= p_fecha)
-  ) then
-    return 'HABILITACION_FALTANTE';
-  end if;
-  return null;
-end;
-$fn$;
-
-revoke all on function public.eval_bloqueo_asignacion(uuid, uuid, uuid, date, time) from public, anon, authenticated;
-
-comment on function public.eval_bloqueo_asignacion(uuid, uuid, uuid, date, time) is
-  'Restriccion expresa vigente o habilitacion legal faltante. Nunca por categoria ABC. Lo usa el trigger de turnos.';
-
-create or replace function public.turnos_eval_integral_bloqueo()
-returns trigger
+returns uuid
 language plpgsql
 security definer
 set search_path = public, pg_catalog
 as $fn$
 declare
-  v_sin_obligacion text[] := array['reemplazado', 'anulado', 'cancelado'];
-  v_motivo text;
-  v_fin    timestamptz;
+  v_uid    uuid := public.evaluacion_evaluador_actual();
+  v_turno  public.turnos%rowtype;
+  v_id     uuid;
 begin
-  if new.guardia_id is null or new.objetivo_id is null or new.fecha is null
-     or coalesce(new.estado, '') = any (v_sin_obligacion) then
-    return new;
+  if coalesce(public.eval_integral_rol_actual(), '') not in ('gerencia', 'operaciones', 'administracion') then
+    raise exception 'Solo Administracion, Operaciones o Gerencia autorizan una asignacion excepcional' using errcode = '42501';
   end if;
-  if tg_op = 'UPDATE'
-     and new.guardia_id is not distinct from old.guardia_id
-     and new.fecha is not distinct from old.fecha
-     and new.hora_inicio is not distinct from old.hora_inicio
-     and new.objetivo_id is not distinct from old.objetivo_id
-     and new.puesto_id is not distinct from old.puesto_id
-     and not (coalesce(old.estado, '') = any (v_sin_obligacion)) then
-    return new;
+  v_turno := (select t from public.turnos t where t.id = p_turno_id);
+  if v_turno.id is null then
+    raise exception 'Turno inexistente' using errcode = '22023';
   end if;
-  if not public.eval_integral_reglas_activas() then
-    return new;
+  if coalesce(v_turno.estado, '') in ('reemplazado', 'anulado', 'cancelado') then
+    raise exception 'El turno no admite cambios' using errcode = '22023';
   end if;
-  if not exists (select 1 from public.objetivos o where o.id = new.objetivo_id and o.estado = 'activo') then
-    return new;
-  end if;
-  -- Turno ya terminado (hora de Argentina): es corrección histórica, no asignación.
-  v_fin := (new.fecha + coalesce(new.hora_fin, time '23:59')
-            + case when new.hora_fin is not null and new.hora_inicio is not null and new.hora_fin <= new.hora_inicio
-                   then interval '1 day' else interval '0' end) at time zone 'America/Argentina/Buenos_Aires';
-  if v_fin < now() then
-    return new;
-  end if;
-
-  v_motivo := public.eval_bloqueo_asignacion(new.guardia_id, new.objetivo_id, new.puesto_id, new.fecha, new.hora_inicio);
-  if v_motivo = 'RESTRICCION_EXPRESA' then
-    raise exception using errcode = '42501',
-      message = 'EVAL_BLOQUEO_ASIGNACION: el vigilador tiene una restriccion expresa vigente para este objetivo, puesto o franja. Ninguna excepcion la levanta.',
-      detail = jsonb_build_object('motivo', v_motivo, 'turno_id', new.id)::text;
-  elsif v_motivo = 'HABILITACION_FALTANTE' then
-    raise exception using errcode = '42501',
-      message = 'EVAL_BLOQUEO_ASIGNACION: el puesto exige credencial vigente registrada y el vigilador no la tiene. Ninguna excepcion la levanta.',
-      detail = jsonb_build_object('motivo', v_motivo, 'turno_id', new.id)::text;
-  end if;
-  return new;
+  -- Restricciones, habilitaciones y documentación NO impiden registrar la
+  -- justificación: quedan en motivos_riesgo como advertencias (decisión de Gerencia).
+  insert into public.eval_asignacion_excepciones
+    (turno_id, vigilador_id, objetivo_id, motivo, justificacion, nivel_riesgo, motivos_riesgo, medidas, autorizado_por)
+  values (p_turno_id, p_vigilador_id, v_turno.objetivo_id, p_motivo, btrim(p_justificacion), p_nivel_riesgo,
+          coalesce(p_motivos_riesgo, '[]'::jsonb), coalesce(p_medidas, '[]'::jsonb), v_uid)
+  on conflict (turno_id, vigilador_id) where anulada_at is null do update set
+    motivo = excluded.motivo, justificacion = excluded.justificacion, nivel_riesgo = excluded.nivel_riesgo,
+    motivos_riesgo = excluded.motivos_riesgo, medidas = excluded.medidas,
+    autorizado_por = excluded.autorizado_por, autorizado_at = now()
+  returning id into v_id;
+  return v_id;
 end;
 $fn$;
 
-revoke all on function public.turnos_eval_integral_bloqueo() from public, anon, authenticated;
+revoke all on function public.eval_excepcion_registrar(uuid, uuid, text, text, text, jsonb, jsonb) from public, anon;
+grant execute on function public.eval_excepcion_registrar(uuid, uuid, text, text, text, jsonb, jsonb) to authenticated;
 
+-- Por si quedó de una versión previa de esta rama (nunca aplicada en producción).
 drop trigger if exists turnos_eval_integral_bloqueo on public.turnos;
-create trigger turnos_eval_integral_bloqueo
-  before insert or update of guardia_id, fecha, hora_inicio, objetivo_id, puesto_id, estado
-  on public.turnos
-  for each row execute function public.turnos_eval_integral_bloqueo();
+drop function if exists public.turnos_eval_integral_bloqueo();
+drop function if exists public.eval_bloqueo_asignacion(uuid, uuid, uuid, date, time);
 
 -- ── §12. Controles presenciales y supervisiones válidas ─────────────────────
 create or replace function public.control_preventivo_es_presencial(p_tipo text)
@@ -172,7 +118,9 @@ $fn$;
 
 grant execute on function public.control_preventivo_es_presencial(text) to authenticated;
 
--- Supervisiones que acreditan una obligación (la más temprana primero).
+-- Supervisiones reales que pueden acreditar una obligación. Las de ubicación
+-- verificada primero; las no verificables se devuelven marcadas; las que
+-- están fuera del radio no se devuelven.
 create or replace function public.control_preventivo_supervisiones_validas(p_obligacion_id uuid)
 returns table (supervision_id uuid, supervisor_id uuid, created_at timestamptz, distancia_m double precision, ubicacion_verificada boolean)
 language sql
@@ -180,21 +128,25 @@ stable
 security definer
 set search_path = public, pg_catalog
 as $fn$
-  select sv.id, sv.supervisor_id, sv.created_at, d.dist, d.dist is not null
-  from public.control_preventivo_obligaciones o
-  join public.supervisiones sv on sv.objetivo_id = o.objetivo_id
-   and sv.created_at between o.plazo_desde and o.plazo_hasta
-   and coalesce(sv.estado, '') <> 'incompleta'
-   and sv.supervisor_id is distinct from o.vigilador_id
-  join public.supervision_valoraciones v on v.supervision_id = sv.id and v.vigilador_id = o.vigilador_id
-  join public.objetivos ob on ob.id = o.objetivo_id
-  cross join lateral (
-    select public.eval_distancia_m(sv.lat, sv.lng, coalesce(ob.lat, ob.latitud), coalesce(ob.lng, ob.longitud)) as dist
-  ) d
-  where o.id = p_obligacion_id
-    and (d.dist is null
-         or d.dist <= coalesce(ob.radio_metros, 300) + least(coalesce(sv.precision_gps, 0), 200))
-  order by sv.created_at
+  select x.id, x.supervisor_id, x.created_at, x.dist, x.verificada
+  from (
+    select sv.id, sv.supervisor_id, sv.created_at, d.dist,
+           (d.dist is not null and sv.precision_gps is not null and sv.precision_gps <= 200) as verificada,
+           coalesce(ob.radio_metros, 300) + coalesce(sv.precision_gps, 0) as tope
+    from public.control_preventivo_obligaciones o
+    join public.supervisiones sv on sv.objetivo_id = o.objetivo_id
+     and sv.created_at between o.plazo_desde and o.plazo_hasta
+     and coalesce(sv.estado, '') <> 'incompleta'
+     and sv.supervisor_id is distinct from o.vigilador_id
+    join public.supervision_valoraciones v on v.supervision_id = sv.id and v.vigilador_id = o.vigilador_id
+    join public.objetivos ob on ob.id = o.objetivo_id
+    cross join lateral (
+      select public.eval_distancia_m(sv.lat, sv.lng, coalesce(ob.lat, ob.latitud), coalesce(ob.lng, ob.longitud)) as dist
+    ) d
+    where o.id = p_obligacion_id
+  ) x
+  where not x.verificada or x.dist <= x.tope
+  order by x.verificada desc, x.created_at
 $fn$;
 
 revoke all on function public.control_preventivo_supervisiones_validas(uuid) from public, anon, authenticated;
@@ -212,7 +164,9 @@ declare
   v_o      public.control_preventivo_obligaciones%rowtype;
   v_t      public.turnos%rowtype;
   v_gracia interval := make_interval(hours => coalesce((public.eval_integral_config_vigente() ->> 'graciaVencimientoHoras')::int, 2));
-  v_asis   boolean;
+  v_verif     boolean;
+  v_titular   boolean;
+  v_reemplazo boolean;
 begin
   v_o := (select o from public.control_preventivo_obligaciones o where o.id = p_id);
   v_t := (select t from public.turnos t where t.id = v_o.turno_id);
@@ -222,9 +176,13 @@ begin
   if v_t.guardia_id is distinct from v_o.vigilador_id then
     estado := 'no_aplica'; motivo := 'El vigilador ya no esta asignado'; return;
   end if;
-  supervision_id := (select s.supervision_id from public.control_preventivo_supervisiones_validas(p_id) s limit 1);
-  if supervision_id is not null then
-    estado := 'cumplido'; motivo := 'Supervision real registrada dentro del turno'; return;
+  select s.supervision_id, s.ubicacion_verificada into supervision_id, v_verif
+    from public.control_preventivo_supervisiones_validas(p_id) s limit 1;
+  if supervision_id is not null and v_verif then
+    estado := 'cumplido'; motivo := 'Supervision real con ubicacion verificada dentro del turno'; return;
+  end if;
+  if supervision_id is not null and v_o.evidencia ? 'ubicacion_confirmada' then
+    estado := 'cumplido'; motivo := 'Supervision real; ubicacion confirmada por Operaciones/Gerencia'; return;
   end if;
   if not public.control_preventivo_es_presencial(v_o.tipo_control) and v_o.evidencia ? 'remota' then
     estado := 'cumplido'; motivo := 'Constancia de control remoto registrada'; return;
@@ -232,20 +190,25 @@ begin
   if v_o.evidencia ? 'excepcional' then
     estado := 'cumplido'; motivo := 'Cumplido por excepcion autorizada (sin supervision presencial)'; return;
   end if;
+  if supervision_id is not null then
+    estado := 'a_verificar'; motivo := 'Supervision registrada sin ubicacion verificable: la confirma Operaciones o Gerencia'; return;
+  end if;
   if now() <= v_o.plazo_hasta + v_gracia then
     estado := 'pendiente'; motivo := 'Dentro del plazo'; return;
   end if;
-  v_asis := case
-    when exists (select 1 from public.registros_asistencia ra where ra.turno_id = v_o.turno_id
-                   and coalesce(ra.guardia_final_id, ra.guardia_id) = v_o.vigilador_id and ra.registro_anulado_at is null) then true
-    when (v_o.plazo_hasta + interval '12 hours') < now() then false
-    else null end;
-  if v_asis = false then
-    estado := 'no_aplica'; motivo := 'El vigilador no presto ese turno';
-  elsif v_asis is null then
-    estado := 'a_verificar'; motivo := 'Sin dato de asistencia';
+  -- Cobertura efectiva con la regla existente (turno_coberturas). La falta de
+  -- registro no prueba ausencia: sin determinar → a verificar.
+  select
+    bool_or(c.rol = 'titular' and c.guardia_id = v_o.vigilador_id and c.evidencia in ('fichaje', 'foto_o_ronda', 'constatacion_supervisor', 'excepcion_autorizada')),
+    bool_or(c.rol = 'reemplazo' and c.evidencia in ('fichaje', 'foto_o_ronda', 'constatacion_supervisor', 'excepcion_autorizada'))
+    into v_titular, v_reemplazo
+  from public.turno_coberturas(v_o.turno_id) c;
+  if coalesce(v_titular, false) then
+    estado := 'vencido'; motivo := 'Vencio el plazo sin control registrado (el vigilador presto el servicio)';
+  elsif coalesce(v_reemplazo, false) then
+    estado := 'no_aplica'; motivo := 'Cobertura efectiva de otro vigilador: el vigilador del control no presto ese turno';
   else
-    estado := 'vencido'; motivo := 'Vencio el plazo sin control registrado';
+    estado := 'a_verificar'; motivo := 'Cobertura efectiva no determinada: pendiente de verificacion';
   end if;
 end;
 $fn$;
@@ -277,7 +240,7 @@ begin
       from calc x
      where x.id = o.id and x.estado <> o.estado
        -- Un vencido sólo cambia si aparece la supervisión real del plazo (valoración cargada después) o el turno dejó de aplicar.
-       and (o.estado <> 'vencido' or x.estado in ('cumplido', 'no_aplica'))
+       and (o.estado <> 'vencido' or x.estado in ('cumplido', 'no_aplica') or (x.estado = 'a_verificar' and x.supervision_id is not null))
     returning o.id, o.estado, o.estado_motivo
   )
   insert into public.control_preventivo_eventos (obligacion_id, evento, comentario)
@@ -413,6 +376,28 @@ begin
            cumplida_at = coalesce(cumplida_at, now()), actualizado_at = now()
      where id = p_id;
 
+  elsif p_accion = 'confirmar_ubicacion' then
+    -- Supervisión real cuya ubicación no se pudo verificar (faltan coordenadas o GPS).
+    if not v_gest then
+      raise exception 'Confirmar la ubicacion corresponde a Operaciones o Gerencia' using errcode = '42501';
+    end if;
+    select s.* into v_sv from public.control_preventivo_supervisiones_validas(p_id) s
+     where not s.ubicacion_verificada order by s.created_at limit 1;
+    if v_sv.supervision_id is null then
+      raise exception 'No hay una supervision sin ubicacion verificable para confirmar' using errcode = '22023';
+    end if;
+    if v_sv.supervisor_id = v_uid then
+      raise exception 'Quien hizo la supervision no puede confirmar su propia ubicacion' using errcode = '42501';
+    end if;
+    if length(v_txt) < 20 then
+      raise exception 'Explica como se verifico la presencia en el objetivo (minimo 20 caracteres)' using errcode = '22023';
+    end if;
+    update public.control_preventivo_obligaciones
+       set evidencia = evidencia || jsonb_build_object('ubicacion_confirmada', jsonb_build_object(
+             'supervision_id', v_sv.supervision_id, 'por', v_uid, 'rol', v_rol, 'at', now(), 'texto', v_txt)),
+           supervision_id = v_sv.supervision_id, actualizado_at = now()
+     where id = p_id;
+
   elsif p_accion = 'resolver_riesgo' then
     if not v_gest then
       raise exception 'Resolver el riesgo corresponde a Operaciones o Gerencia' using errcode = '42501';
@@ -428,7 +413,7 @@ begin
   insert into public.control_preventivo_eventos (obligacion_id, evento, usuario_id, comentario, detalle)
   values (p_id, p_accion, v_uid, nullif(v_txt, ''), jsonb_build_object('supervision_id', p_supervision_id, 'rol', v_rol));
 
-  if p_accion = 'evidencia' then
+  if p_accion in ('evidencia', 'confirmar_ubicacion') then
     perform public.control_preventivo_aplicar(array[p_id]);
   end if;
 end;
@@ -436,6 +421,44 @@ $fn$;
 
 revoke all on function public.control_preventivo_accion(uuid, text, text, uuid) from public, anon;
 grant execute on function public.control_preventivo_accion(uuid, text, text, uuid) to authenticated;
+
+-- ── §13. Riesgo recalculado: controles futuros que ya no corresponden ──────
+-- p_vigentes: [{turno_id, vigilador_id}] de las asignaciones que SIGUEN siendo
+-- riesgosas en el horizonte recalculado. Los controles pendientes que todavía no
+-- empezaron y cuya asignación ya no figura pasan a «no aplica» (con evento). Sólo
+-- dentro del horizonte que se recalculó: lo que está más allá no se toca.
+create or replace function public.control_preventivo_retirar(p_vigentes jsonb, p_hasta timestamptz)
+returns integer
+language plpgsql
+security definer
+set search_path = public, pg_catalog
+as $fn$
+declare
+  v_n integer;
+begin
+  if coalesce(public.eval_integral_rol_actual(), '') not in ('gerencia', 'operaciones')
+     and coalesce(auth.role(), '') <> 'service_role' then
+    raise exception 'Sin permiso' using errcode = '42501';
+  end if;
+  with vig as (
+    select (x->>'turno_id')::uuid turno_id, (x->>'vigilador_id')::uuid vigilador_id
+    from jsonb_array_elements(coalesce(p_vigentes, '[]'::jsonb)) x
+  ), upd as (
+    update public.control_preventivo_obligaciones o
+       set estado = 'no_aplica', estado_motivo = 'El riesgo recalculado ya no exige este control', actualizado_at = now()
+     where o.estado = 'pendiente' and o.plazo_desde > now() and o.plazo_desde <= p_hasta
+       and not exists (select 1 from vig where vig.turno_id = o.turno_id and vig.vigilador_id = o.vigilador_id)
+    returning o.id
+  )
+  insert into public.control_preventivo_eventos (obligacion_id, evento, comentario)
+  select upd.id, 'estado:no_aplica', 'El riesgo recalculado ya no exige este control' from upd;
+  get diagnostics v_n = row_count;
+  return v_n;
+end;
+$fn$;
+
+revoke all on function public.control_preventivo_retirar(jsonb, timestamptz) from public, anon;
+grant execute on function public.control_preventivo_retirar(jsonb, timestamptz) to authenticated, service_role;
 
 -- ── §13. Eventos: re-verificación inmediata de lo afectado ──────────────────
 create index if not exists control_preventivo_obligaciones_turno_idx

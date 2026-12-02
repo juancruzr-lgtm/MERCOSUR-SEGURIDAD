@@ -89,6 +89,11 @@ export interface EntradaDocumental {
   graciaDias: number
   /** §9: false (por defecto) → lo vencido por gracia queda «a verificar» y no resta. */
   efectosDefinitivos?: boolean
+  /**
+   * La persona puede dejar su constancia en la app. false → lo que espera su
+   * aceptación no se le imputa (falla o configuración del sistema, no del vigilador).
+   */
+  aceptacionHabilitada?: boolean
   tramite?: TramiteHabilitacion | null
   credenciales?: CredencialRegistrada[]
 }
@@ -173,6 +178,9 @@ function itemDe(t: TipoDocumento, e: EntradaDocumental): ItemDocumental {
   if (p?.estado === 'pendiente_aceptacion' || p?.estado === 'rechazado') {
     const desde = fechaDe(p.estado === 'rechazado' ? (p.revisado_at ?? p.creado_at) : (p.creado_at ?? p.confirmado_at))
     const que = p.estado === 'rechazado' ? 'Rechazado: tiene que volver a presentarlo.' : 'Cargado por Administración: falta su constancia.'
+    if (p.estado === 'pendiente_aceptacion' && e.aceptacionHabilitada === false && (base === 'vencido' || base === 'falta' || base === 'no_cargado')) {
+      return it('neutral', 'administracion', `${que} La sección Documentación no está habilitada para el personal: no puede dar su constancia en la app.`, desde, base === 'vencido' ? 'vencido' : 'falta')
+    }
     if (base === 'vencido' || base === 'falta' || base === 'no_cargado') {
       return it(vencido(desde) ? 'incumple' : 'neutral', 'vigilador', vencido(desde) ? `${que} Pasó el plazo de ${e.graciaDias} días.` : `${que} En plazo.`, desde, base === 'vencido' ? 'vencido' : 'falta')
     }

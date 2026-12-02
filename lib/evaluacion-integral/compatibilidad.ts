@@ -205,12 +205,20 @@ export interface EntradaAsignacion {
 export interface ResultadoRiesgo {
   nivel: NivelRiesgo
   nivelBase: NivelRiesgo
-  bloqueada: boolean
-  motivosBloqueo: string[]
+  /**
+   * Advertencias graves (restricción registrada, habilitación o credencial
+   * faltante). Decisión de Gerencia: la evaluación integral NUNCA bloquea una
+   * asignación; estas advertencias elevan el nivel y generan controles.
+   */
+  advertenciasGraves: string[]
   motivos: string[]
   compatibilidad: Compatibilidad
   problemas: Problema[]
-  /** Requiere autorización excepcional para confirmarse. */
+  /**
+   * Se sugiere registrar una justificación (motivo, responsable, medidas). Nunca
+   * es condición para asignar: sin justificación la asignación se guarda igual,
+   * queda «sin justificar» en Revisión Operativa y los controles se generan igual.
+   */
   requiereExcepcion: boolean
   nivelControl: NivelControl
   advertenciasDisponibilidad: string[]
@@ -243,7 +251,7 @@ export function nivelControlDe(n: NivelRiesgo): NivelControl {
 
 export function riesgoAsignacion(e: EntradaAsignacion, cfg: ConfigEvaluacionIntegral = CONFIG_INICIAL): ResultadoRiesgo {
   const motivos: string[] = []
-  const motivosBloqueo: string[] = []
+  const advertenciasGraves: string[] = []
   const problemas = new Set<Problema>()
   const advertenciasDisponibilidad: string[] = []
 
@@ -294,11 +302,13 @@ export function riesgoAsignacion(e: EntradaAsignacion, cfg: ConfigEvaluacionInte
     motivos.push(`Sin información de: ${compatibilidad.sinInformacion.map(etiquetaCompetencia).join(', ')} (compatibilidad no definitiva).`)
   }
 
-  // 4) Restricciones (expresas bloquean; las demás advierten y elevan).
+  // 4) Restricciones: advierten y elevan; la expresa es una advertencia crítica (no bloquea).
   for (const r of e.restricciones) {
     if (!restriccionAplica(r, e)) continue
-    if (r.expresa) motivosBloqueo.push(`Restricción expresa: ${r.motivo}`)
-    else {
+    if (r.expresa) {
+      advertenciasGraves.push(`Restricción registrada: ${r.motivo}`)
+      piso = maxNivel(piso, 'critico')
+    } else {
       nivel = subir(nivel)
       motivos.push(`Restricción (no expresa): ${r.motivo}`)
     }
@@ -306,8 +316,11 @@ export function riesgoAsignacion(e: EntradaAsignacion, cfg: ConfigEvaluacionInte
 
   // 5) Habilitaciones obligatorias.
   const faltan = e.objetivo.habilitaciones.filter(h => !e.habilitacionesVigilador.includes(h))
-  // Requisito legal independiente del puntaje y del ABC: ninguna excepción por categoría lo levanta.
-  if (faltan.length) motivosBloqueo.push(`Falta habilitación obligatoria: ${faltan.map(h => ETIQUETA_HABILITACION[h] || h).join(', ')}.`)
+  // Requisito legal: se informa como advertencia grave y eleva el nivel; no bloquea (decisión de Gerencia).
+  if (faltan.length) {
+    advertenciasGraves.push(`Falta habilitación obligatoria: ${faltan.map(h => ETIQUETA_HABILITACION[h] || h).join(', ')}.`)
+    piso = maxNivel(piso, 'excepcional')
+  }
 
   // 6) Disponibilidad declarada (no penaliza la evaluación: sólo advierte en la asignación).
   const d = e.disponibilidad
@@ -329,16 +342,14 @@ export function riesgoAsignacion(e: EntradaAsignacion, cfg: ConfigEvaluacionInte
   }
 
   nivel = maxNivel(nivel, piso)
-  const bloqueada = motivosBloqueo.length > 0
   return {
     nivel,
     nivelBase,
-    bloqueada,
-    motivosBloqueo,
+    advertenciasGraves,
     motivos,
     compatibilidad,
     problemas: Array.from(problemas),
-    requiereExcepcion: !bloqueada && ORDEN_RIESGO.indexOf(nivel) >= ORDEN_RIESGO.indexOf('excepcional'),
+    requiereExcepcion: ORDEN_RIESGO.indexOf(nivel) >= ORDEN_RIESGO.indexOf('excepcional'),
     nivelControl: nivelControlDe(nivel),
     advertenciasDisponibilidad,
     advertenciasDocumentales: e.alertasDocumentales || [],
@@ -352,7 +363,7 @@ export function riesgoAsignacion(e: EntradaAsignacion, cfg: ConfigEvaluacionInte
 
 /** ¿Hay que mostrar una advertencia antes de confirmar? */
 export function requiereAdvertencia(r: ResultadoRiesgo): boolean {
-  return r.bloqueada || r.nivel !== 'normal' || r.advertenciasDisponibilidad.length > 0 || r.advertenciasDocumentales.length > 0 || !!r.informacionInsuficiente
+  return r.advertenciasGraves.length > 0 || r.nivel !== 'normal' || r.advertenciasDisponibilidad.length > 0 || r.advertenciasDocumentales.length > 0 || !!r.informacionInsuficiente
 }
 
 // ── Excepciones ─────────────────────────────────────────────────────────────
@@ -372,7 +383,6 @@ export const JUSTIFICACION_MIN = 15
 /** Errores de una solicitud de asignación excepcional. Vacío = se puede registrar. */
 export function validarExcepcion(r: ResultadoRiesgo, s: { motivo: MotivoExcepcion | null; justificacion: string }): string[] {
   const err: string[] = []
-  if (r.bloqueada) err.push('No se puede autorizar: hay una restricción expresa o falta una habilitación obligatoria.')
   if (!s.motivo) err.push('Elegí un motivo.')
   if ((s.justificacion || '').trim().length < JUSTIFICACION_MIN) err.push(`La justificación necesita al menos ${JUSTIFICACION_MIN} caracteres.`)
   return err
@@ -386,10 +396,11 @@ export interface Candidato {
   riesgo: ResultadoRiesgo
 }
 
-/** Ordena alternativas: no bloqueadas primero, menor riesgo, mayor compatibilidad, más definitiva. */
+/** Ordena alternativas: sin advertencias graves primero, menor riesgo, mayor compatibilidad, más definitiva. */
 export function ordenarAlternativas(lista: Candidato[]): Candidato[] {
   return lista.slice().sort((a, b) => {
-    if (a.riesgo.bloqueada !== b.riesgo.bloqueada) return a.riesgo.bloqueada ? 1 : -1
+    const ga = a.riesgo.advertenciasGraves.length > 0, gb = b.riesgo.advertenciasGraves.length > 0
+    if (ga !== gb) return ga ? 1 : -1
     const n = ORDEN_RIESGO.indexOf(a.riesgo.nivel) - ORDEN_RIESGO.indexOf(b.riesgo.nivel)
     if (n) return n
     const pa = a.riesgo.compatibilidad.porcentaje ?? -1

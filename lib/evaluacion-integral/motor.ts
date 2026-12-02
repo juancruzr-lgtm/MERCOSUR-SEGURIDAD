@@ -83,6 +83,12 @@ export interface DatosMotor {
   docSituaciones: Array<SituacionMarcada & { empleado_id: string }>
   tramites: Array<TramiteHabilitacion & { empleado_id: string }>
   credenciales: Array<CredencialRegistrada & { empleado_id: string }>
+  /**
+   * El vigilador puede dar su constancia en la app (legajo_habilitacion,
+   * módulo «documentacion», empleados = true). Si no, lo pendiente de su
+   * aceptación no se le imputa. undefined = habilitada (pruebas).
+   */
+  aceptacionDocumentalHabilitada?: boolean
 }
 
 // ── Lectura ────────────────────────────────────────────────────────────────
@@ -120,7 +126,7 @@ export async function cargarDatosMotor(cli: SupabaseClient, p: { periodo: string
   const desdePeriodo = periodoMenos(p.periodo, 2)
   const desdeRapidas = new Date(new Date(`${p.fechaIso}T12:00:00-03:00`).getTime() - 60 * 86400000).toISOString()
 
-  const [cfg, ao, sup, rap, des, ant, res, disp, cred, eo, dt, dd, ds, ht, hp] = await Promise.all([
+  const [cfg, ao, sup, rap, des, ant, res, disp, cred, eo, dt, dd, ds, ht, hp, hab] = await Promise.all([
     cli.rpc('eval_integral_config_vigente').then(r => r, e => ({ data: null, error: e })),
     leerTodo<FilaFuenteAO>((a, b) => cli.from('eval_vigilador_fuente').select('id, fuente, periodo, vigilador_id, evaluador_id, competencias, criterios, observaciones, estado, updated_at').gte('periodo', desdePeriodo).lte('periodo', p.periodo).range(a, b)),
     leerTodo<FilaSupervisionMensual>((a, b) => cli.from('evaluaciones_vigilador_supervisor').select('*').gte('periodo', desdePeriodo).lte('periodo', p.periodo).range(a, b)),
@@ -137,6 +143,9 @@ export async function cargarDatosMotor(cli: SupabaseClient, p: { periodo: string
     leerTodo<SituacionMarcada & { empleado_id: string; situacion: string }>((a, b) => cli.from('documentacion_situaciones').select('empleado_id, tipo, situacion, motivo, at').order('at', { ascending: true }).range(a, b)),
     leerTodo<TramiteHabilitacion & { id: string; empleado_id: string }>((a, b) => cli.from('habilitacion_tramites').select('id, empleado_id, estado, abierto_at, presentado_at').in('estado', ['en_curso', 'presentado']).range(a, b)),
     leerTodo<{ tramite_id: string; paso: string; estado: string; actualizado_at: string; habilitacion_pasos_catalogo: { responsable_rol: string } | null }>((a, b) => cli.from('habilitacion_pasos').select('tramite_id, paso, estado, actualizado_at, habilitacion_pasos_catalogo(responsable_rol)').in('estado', ['pendiente', 'en_curso']).range(a, b)),
+    // ¿El vigilador puede responder en la app? Ante cualquier duda, se considera que no (no se le imputa).
+    Promise.resolve(cli.from('legajo_habilitacion').select('empleados').eq('modulo', 'documentacion').maybeSingle())
+      .then(r => (r as { data: { empleados?: boolean } | null }).data?.empleados === true, () => false),
   ])
 
   const disponibilidad: Record<string, Disponibilidad> = {}
@@ -170,6 +179,7 @@ export async function cargarDatosMotor(cli: SupabaseClient, p: { periodo: string
     docSituaciones,
     tramites,
     credenciales: cred.filas,
+    aceptacionDocumentalHabilitada: hab,
   }
 }
 
@@ -205,7 +215,7 @@ export function documentalPorVigilador(d: DatosMotor, hoy: string): Record<strin
   for (const id of Array.from(ids)) {
     r[id] = evaluarDocumental({
       tipos: d.docTipos, documentos: docs[id] || [], situaciones: sits[id] || [], hoy,
-      graciaDias: d.config.graciaDocumentalDias, efectosDefinitivos: d.config.documentalEfectosDefinitivos, tramite: tram[id] || null, credenciales: creds[id] || [],
+      graciaDias: d.config.graciaDocumentalDias, efectosDefinitivos: d.config.documentalEfectosDefinitivos, aceptacionHabilitada: d.aceptacionDocumentalHabilitada !== false, tramite: tram[id] || null, credenciales: creds[id] || [],
     })
   }
   return r

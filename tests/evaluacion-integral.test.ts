@@ -139,7 +139,7 @@ describe('compatibilidad', () => {
   it('§11: vigilador sin evaluar en objetivo A → advertencia de información insuficiente (nunca «segura»)', () => {
     const r = riesgoAsignacion(entrada({ categoriaVigilador: 'sin_evaluar' }))
     expect(r.nivel).toBe('normal')
-    expect(r.bloqueada).toBe(false)
+    expect(r.advertenciasGraves).toEqual([])
     expect(r.informacionInsuficiente).toMatch(/Información insuficiente/)
     expect(requiereAdvertencia(r)).toBe(true)
     expect(riesgoAsignacion(entrada({ categoriaVigilador: 'A' })).informacionInsuficiente).toBeNull()
@@ -155,20 +155,25 @@ describe('compatibilidad', () => {
   it('Laromet: antecedente de dormir en objetivo sensible → excepcional, medidas de atención, no bloquea', () => {
     const r = riesgoAsignacion(entrada({ categoriaVigilador: 'A', antecedentes: [{ id: 'a', tipo: 'dormir', gravedad: 'grave', estado: 'confirmado', fecha_hecho: '2026-11-22', vigente_hasta: null }] }))
     expect(r.nivel).toBe('excepcional')
-    expect(r.bloqueada).toBe(false)
+    expect(r.advertenciasGraves).toEqual([])
     expect(r.requiereExcepcion).toBe(true)
     expect(r.nivelControl).toBe('intensivo')
     expect(medidasPara(r.problemas, r.nivelControl)).toEqual(['supervision_imprevista', 'verificacion_atencion'])
   })
-  it('restricción expresa y habilitación faltante bloquean; la excepción no las levanta', () => {
+  it('decisión de Gerencia: restricción registrada y habilitación faltante son advertencias graves, no bloqueos', () => {
     const r = riesgoAsignacion(entrada({ restricciones: [{ id: 'r', objetivo_id: 'lar', motivo: 'Pedido del cliente', expresa: true }] }))
-    expect(r.bloqueada).toBe(true)
-    expect(validarExcepcion(r, { motivo: 'sin_alternativa', justificacion: 'No hay otro vigilador disponible hoy' })[0]).toMatch(/No se puede autorizar/)
+    expect(r.advertenciasGraves[0]).toMatch(/Restricción registrada: Pedido del cliente/)
+    expect(r.nivel).toBe('critico')
+    expect(requiereAdvertencia(r)).toBe(true)
+    // La justificación se puede registrar (no es un bloqueo encubierto).
+    expect(validarExcepcion(r, { motivo: 'sin_alternativa', justificacion: 'No hay otro vigilador disponible hoy' })).toEqual([])
     const h = riesgoAsignacion(entrada({ objetivo: { ...objA, habilitaciones: ['credencial'] } }))
-    expect(h.bloqueada).toBe(true)
+    expect(h.advertenciasGraves[0]).toMatch(/habilitación/)
+    expect(h.nivel).toBe('excepcional')
+    expect(h.nivelControl).not.toBe('normal')
   })
   it('sólo la categoría ABC nunca bloquea', () => {
-    expect(riesgoAsignacion(entrada({ categoriaVigilador: 'C' })).bloqueada).toBe(false)
+    expect(riesgoAsignacion(entrada({ categoriaVigilador: 'C' })).advertenciasGraves).toEqual([])
   })
   it('acompañamiento por personal A atenúa un nivel, pero no por debajo del antecedente', () => {
     expect(riesgoAsignacion(entrada({ companeros: ['A'] })).nivel).toBe('seguimiento')
@@ -178,7 +183,7 @@ describe('compatibilidad', () => {
   it('disponibilidad declarada advierte sin bloquear', () => {
     const r = riesgoAsignacion(entrada({ categoriaVigilador: 'A', disponibilidad: { nocturna: false } }))
     expect(r.advertenciasDisponibilidad.length).toBe(1)
-    expect(r.bloqueada).toBe(false)
+    expect(r.advertenciasGraves).toEqual([])
   })
   it('justificación corta rechazada; alternativas ordenadas por menor riesgo', () => {
     const r = riesgoAsignacion(entrada({ categoriaVigilador: 'C' }))
@@ -238,6 +243,14 @@ describe('controles obligatorios', () => {
     expect(estadoObligacion({ ...hechos, evidenciaRemota: true }, despues).estado).toBe('vencido')
     expect(estadoObligacion({ ...hechos, requiere_visita: false, evidenciaRemota: true }, despues).estado).toBe('cumplido')
     expect(estadoObligacion({ ...hechos, excepcionAutorizada: true }, despues)).toMatchObject({ estado: 'cumplido', evidencia: null })
+  })
+  it('supervisión sin ubicación verificable → a verificar; confirmada por Operaciones → cumplido', () => {
+    const sv = [{ id: 's1', created_at: '2026-12-07T21:00:00-03:00', ubicacionVerificada: false }]
+    expect(estadoObligacion({ ...hechos, supervisionesValidas: sv }, despues)).toMatchObject({ estado: 'a_verificar', evidencia: 's1' })
+    expect(estadoObligacion({ ...hechos, supervisionesValidas: sv, ubicacionConfirmada: true }, despues).estado).toBe('cumplido')
+  })
+  it('cobertura efectiva: sin determinar → a verificar (nunca «no prestó» por falta de registro)', () => {
+    expect(estadoObligacion({ ...hechos, asistio: null }, despues).motivo).toMatch(/no determinada/)
   })
   it('no da por incumplido sin verificar condiciones', () => {
     expect(estadoObligacion({ ...hechos, asistio: null }, despues).estado).toBe('a_verificar')
@@ -304,12 +317,3 @@ describe('vinculación de novedades', () => {
   })
 })
 
-describe('§10 errores de bloqueo del servidor', () => {
-  it('se reconocen y se traducen sin perder el motivo', async () => {
-    const { esErrorBloqueoEvaluacion, mensajeBloqueoEvaluacion } = await import('@/lib/evaluacion-integral/bloqueos')
-    const err = { code: '42501', message: 'EVAL_BLOQUEO_ASIGNACION: el puesto exige credencial vigente registrada y el vigilador no la tiene.' }
-    expect(esErrorBloqueoEvaluacion(err)).toBe(true)
-    expect(esErrorBloqueoEvaluacion({ code: '23P01', message: 'TURNO_SUPERPUESTO' })).toBe(false)
-    expect(mensajeBloqueoEvaluacion(err)).toMatch(/^No se puede asignar: el puesto exige credencial/)
-  })
-})

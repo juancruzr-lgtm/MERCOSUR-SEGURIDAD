@@ -98,7 +98,7 @@ export const registrarExcepcion = (p: { turnoId: string; vigiladorId: string; mo
     p_nivel_riesgo: p.nivel, p_motivos_riesgo: p.motivosRiesgo, p_medidas: p.medidas,
   })
 
-export type AccionControl = 'reconocer' | 'intervenir' | 'evidencia' | 'solicitar_excepcion' | 'autorizar_excepcion' | 'resolver_riesgo'
+export type AccionControl = 'reconocer' | 'intervenir' | 'evidencia' | 'confirmar_ubicacion' | 'solicitar_excepcion' | 'autorizar_excepcion' | 'resolver_riesgo'
 export const accionControl = (id: string, accion: AccionControl, comentario?: string, supervisionId?: string | null) =>
   rpc('control_preventivo_accion', { p_id: id, p_accion: accion, p_comentario: comentario ?? null, p_supervision_id: supervisionId ?? null })
 

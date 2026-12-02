@@ -723,7 +723,7 @@ function CentroOperativoObjetivo({ objetivoId, onVolver, onNavigate, esAdmin, ro
     if (!decisionConflicto.puedeGuardar) {
       setErrorCelda(decisionConflicto.bloqueo ?? 'Revisá el conflicto y confirmá con motivo.'); return
     }
-    if (!estadoEval.puedeGuardar) { setErrorCelda(estadoEval.bloqueo ?? 'La evaluación integral no permite esta asignación.'); return }
+    // La evaluación integral sólo advierte (decisión de Gerencia): nunca impide confirmar.
     const excepcion = estadoEval.excepcion
     const turnoId = celdaEditando.id
     const confirmacion = conflictosActuales.length > 0 ? { motivo: motivoConflicto.trim() } : undefined
@@ -738,7 +738,7 @@ function CentroOperativoObjetivo({ objetivoId, onVolver, onNavigate, esAdmin, ro
       setAsignandoCelda(false)
       if (!res.ok) { setErrorCelda(res.error ?? 'No se pudo asignar.'); return }
       const errExc = await registrarExcepcionAsignacion(turnoId, guardiaCelda, excepcion)
-      if (errExc) { setErrorCelda(`Asignado, pero la excepción no quedó registrada: ${errExc}`); return }
+      if (errExc) { setErrorCelda(`Asignado, pero la justificación no quedó registrada: ${errExc}`); return }
       cerrarCelda()
       return
     }
@@ -752,7 +752,7 @@ function CentroOperativoObjetivo({ objetivoId, onVolver, onNavigate, esAdmin, ro
     )
     if (ok && excepcion) {
       const errExc = await registrarExcepcionAsignacion(turnoId, guardiaCelda, excepcion)
-      if (errExc) setErrorCelda(`Cambio guardado, pero la excepción no quedó registrada: ${errExc}`)
+      if (errExc) setErrorCelda(`Cambio guardado, pero la justificación no quedó registrada: ${errExc}`)
     }
   }
 

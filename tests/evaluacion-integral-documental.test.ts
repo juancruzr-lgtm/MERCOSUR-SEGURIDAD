@@ -131,6 +131,15 @@ describe('cumplimiento documental: estado efectivo ≠ responsabilidad', () => {
     expect(definitivo.items[0].efecto).toBe('incumple')
   })
 
+  it('§5 cierre: si el personal no puede responder en la app, lo pendiente de su constancia no se le imputa ni con efectos definitivos', () => {
+    const t = [tipo('dni', { sube_vigilador: false })]
+    const dni = [doc('dni', 'pendiente_aceptacion', { origen: 'administracion', creado_at: '2026-11-18T12:00:00Z' })]
+    const r = evaluarDocumental(base({ tipos: t, documentos: dni, hoy: '2026-12-20', aceptacionHabilitada: false }))
+    expect(r.items[0]).toMatchObject({ efecto: 'neutral', responsable: 'administracion' })
+    expect(r.items[0].motivo).toMatch(/no está habilitada/)
+    expect(evaluarDocumental(base({ tipos: t, documentos: dni, hoy: '2026-12-20' })).items[0].efecto).toBe('incumple')
+  })
+
   it('no corresponde no cuenta; sin tipos → nota null', () => {
     const r = evaluarDocumental(base({ tipos: [tipo('codem')], situaciones: [{ tipo: 'codem', situacion: 'no_corresponde', motivo: 'x' }] }))
     expect(r.items[0].efecto).toBe('no_cuenta')
@@ -187,12 +196,12 @@ describe('integración con el puntaje y la asignación', () => {
     ...x,
   })
 
-  it('habilitación legal faltante bloquea aunque el vigilador sea A, y ninguna excepción lo levanta', () => {
+  it('credencial faltante: advertencia grave aunque el vigilador sea A; no bloquea y admite justificación', () => {
     const r = riesgoAsignacion(entrada())
-    expect(r.bloqueada).toBe(true)
-    expect(r.motivosBloqueo.join(' ')).toMatch(/credencial/)
-    expect(r.requiereExcepcion).toBe(false)
-    expect(validarExcepcion(r, { motivo: 'sin_alternativa', justificacion: 'No hay nadie más disponible esta noche' }).length).toBeGreaterThan(0)
+    expect(r.advertenciasGraves.join(' ')).toMatch(/credencial/i)
+    expect(r.nivel).toBe('excepcional')
+    expect(requiereAdvertencia(r)).toBe(true)
+    expect(validarExcepcion(r, { motivo: 'sin_alternativa', justificacion: 'No hay nadie más disponible esta noche' })).toEqual([])
   })
 
   it('las alertas documentales se muestran pero no suben el nivel', () => {

@@ -131,7 +131,7 @@ export default function ControlesPreventivos({ modo, rol, usuarioId }: { modo: '
       {!cargando && filtro === 'riesgo' && (
         <Tabla cabeza={['Fecha', 'Vigilador', 'Objetivo', 'Nivel', 'Motivos']}
           filas={riesgo.map(x => [x.fecha, nombrePersona(x.vigilador), x.objetivos?.nombre || '—',
-            x.bloqueada ? <Chip key="b" color={C.rojo}>Bloqueada</Chip> : <ChipRiesgo key="n" n={x.nivel as NivelRiesgo} />,
+            <ChipRiesgo key="n" n={x.nivel as NivelRiesgo} />,
             (x.motivos || []).join(' ')])} />
       )}
 
@@ -153,6 +153,7 @@ export default function ControlesPreventivos({ modo, rol, usuarioId }: { modo: '
                   {!c.reconocida_at && (modo === 'supervisor' || puedeIntervenirControl(rol)) && <button type="button" style={btn} onClick={() => void accion(c.id, 'reconocer')}>Reconocer</button>}
                   {modo === 'supervisor' && (c.estado === 'pendiente' || c.estado === 'a_verificar') && <button type="button" style={btnPrim} onClick={() => void accion(c.id, 'evidencia', undefined, REQUIERE_VISITA[c.tipo_control as TipoControl] !== false)}>{REQUIERE_VISITA[c.tipo_control as TipoControl] !== false ? 'Adjuntar supervisión' : 'Registrar control remoto'}</button>}
                   {c.estado !== 'cumplido' && c.estado !== 'no_aplica' && !c.evidencia?.excepcion_solicitada && (modo === 'supervisor' || puedeIntervenirControl(rol)) && <button type="button" style={btn} onClick={() => void accion(c.id, 'solicitar_excepcion', 'Vía excepcional: por qué no hubo supervisión presencial (mín. 30 caracteres). La autoriza otra persona de Operaciones o Gerencia:')}>Pedir excepción</button>}
+                  {modo === 'revision' && puedeIntervenirControl(rol) && c.estado === 'a_verificar' && c.supervision_id && <button type="button" style={btn} onClick={() => void accion(c.id, 'confirmar_ubicacion', 'Supervisión sin ubicación verificable. Cómo se verificó la presencia en el objetivo (mín. 20 caracteres):')}>Confirmar ubicación</button>}
                   {modo === 'revision' && puedeIntervenirControl(rol) && c.estado !== 'cumplido' && c.evidencia?.excepcion_solicitada && !c.evidencia?.excepcional && <button type="button" style={btn} title={c.evidencia.excepcion_solicitada.motivo} onClick={() => void accion(c.id, 'autorizar_excepcion', `Motivo pedido: «${c.evidencia.excepcion_solicitada.motivo}». Fundamento de la autorización (mín. 20 caracteres):`)}>Autorizar excepción</button>}
                   {modo === 'revision' && puedeIntervenirControl(rol) && c.estado === 'vencido' && !c.intervenida_at && <button type="button" style={btn} onClick={() => void accion(c.id, 'intervenir', 'Qué se hizo (intervenir no es resolver):')}>Intervenir</button>}
                   {modo === 'revision' && puedeIntervenirControl(rol) && (c.estado === 'vencido' || c.estado === 'a_verificar') && !c.riesgo_resuelto_at && <button type="button" style={btn} onClick={() => void accion(c.id, 'resolver_riesgo', 'Por qué el riesgo quedó resuelto:')}>Riesgo resuelto</button>}

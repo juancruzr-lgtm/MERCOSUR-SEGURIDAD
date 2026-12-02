@@ -37,7 +37,7 @@ export default function TarjetaEvaluaciones({ onIr }: { onIr: (label: string, pe
         <Indicador titulo="Vigiladores C" valor={v.distribucion.C} color={C.rojo} onClick={() => onIr('Vigiladores C', 'vigiladores', 'C')} />
         <Indicador titulo="Objetivos sin evaluar" valor={objSinEvaluar} color={objSinEvaluar ? C.ambar : undefined} onClick={() => onIr('Objetivos', 'objetivos')} />
         <Indicador titulo="Alertas documentales" valor={sim.documental?.sinCredencialVigente ?? 0} color={C.ambar} onClick={() => onIr('Alertas documentales', 'vigiladores', 'documental')} />
-        {simulacionVisible() && <Indicador titulo="Asignaciones con riesgo (14 d)" valor={sim.asignaciones.analizadas - (sim.asignaciones.porNivel?.normal ?? 0)} onClick={() => onIr('Compatibilidad', 'compatibilidad')} />}
+        {simulacionVisible() && <Indicador titulo="Asignaciones con alerta (14 d)" valor={sim.asignaciones.analizadas - (sim.asignaciones.porNivel?.normal ?? 0)} onClick={() => onIr('Compatibilidad', 'compatibilidad')} />}
         {controlesVisibles() && <Indicador titulo="Controles estimados (14 d)" valor={sim.controles.estimados} onClick={() => onIr('Resumen', 'resumen')} />}
       </div>
       <div style={{ ...sub, marginTop: 6 }}>{v.provisionales} de {v.total} con resultado provisional · cobertura promedio {Math.round((v.coberturaPromedio || 0) * 100)} %{sim.simulacion !== false ? ' · reglas en simulación' : ''}</div>

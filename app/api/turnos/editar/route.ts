@@ -3,7 +3,6 @@ import { getBearerToken, getSupabaseAdmin } from '../../_lib/employee-auth'
 import { alcanceDe, tieneCapacidad } from '@/lib/capacidades'
 import { MENSAJE_TURNO_SUPERPUESTO } from '@/lib/turnos'
 import { esErrorTurnoSuperpuesto } from '@/lib/validacion-turnos'
-import { esErrorBloqueoEvaluacion, mensajeBloqueoEvaluacion } from '@/lib/evaluacion-integral/bloqueos'
 import { normalizarConflictos, haySuperposicion, MOTIVO_CONFLICTO_MIN, MENSAJE_SUPERPOSICION } from '@/lib/conflictos-turno'
 
 export const runtime = 'nodejs'
@@ -218,10 +217,6 @@ export async function POST(req: NextRequest) {
     // autoridad sobre la superposición: se devuelve como conflicto, no como 500.
     if (esErrorTurnoSuperpuesto(updateError)) {
       return NextResponse.json({ error: MENSAJE_TURNO_SUPERPUESTO, codigo: 'TURNO_SUPERPUESTO' }, { status: 409 })
-    }
-    // Evaluación integral (migración 20270105110000): restricción expresa o habilitación faltante, sólo con reglas activas.
-    if (esErrorBloqueoEvaluacion(updateError)) {
-      return NextResponse.json({ error: mensajeBloqueoEvaluacion(updateError), codigo: 'EVAL_BLOQUEO_ASIGNACION' }, { status: 409 })
     }
     return NextResponse.json({ error: updateError.message }, { status: 500 })
   }

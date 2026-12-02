@@ -2,7 +2,8 @@
  * POST /api/evaluacion-integral/sincronizar[?aplicar=1]
  *
  * Revisa las asignaciones FUTURAS (próximos 14 días) cuando cambia algo
- * (evaluación, categoría, antecedente, necesidades del objetivo, turnos):
+ * (evaluación, categoría, antecedente, necesidades del objetivo, turnos).
+ * Nunca bloquea asignaciones (decisión de Gerencia): sólo calcula alertas y controles.
  *   1. recalcula el riesgo de cada asignación → eval_asignacion_riesgo;
  *   2. propone los controles obligatorios (idempotentes por clave);
  *   3. verifica el estado de los controles existentes (cumplido / vencido /
@@ -65,7 +66,7 @@ export async function POST(req: NextRequest) {
       const { riesgo } = riesgoDeTurno(ctx.datos, i, t, t.guardia_id as string, { cache })
       filasRiesgo.push({
         turno_id: t.id, vigilador_id: t.guardia_id, objetivo_id: t.objetivo_id, puesto_id: t.puesto_id, fecha: t.fecha,
-        nivel: riesgo.nivel, bloqueada: riesgo.bloqueada, motivos: riesgo.motivos.concat(riesgo.motivosBloqueo),
+        nivel: riesgo.nivel, bloqueada: false, motivos: riesgo.advertenciasGraves.concat(riesgo.motivos),
         problemas: riesgo.problemas, compatibilidad: riesgo.compatibilidad.porcentaje, definitivo: riesgo.compatibilidad.definitivo,
         config_version: ctx.datos.config.version, calculado_at: new Date().toISOString(),
       })
@@ -91,7 +92,7 @@ export async function POST(req: NextRequest) {
       simulacion: !ctx.datos.config.reglasActivas,
       migracionPendiente: ctx.datos.migracionPendiente,
       turnos: turnos.length,
-      conRiesgo: filasRiesgo.filter(f => f.nivel !== 'normal' || f.bloqueada).length,
+      conRiesgo: filasRiesgo.filter(f => f.nivel !== 'normal').length,
       controlesPropuestos: propuestas.length,
     }
     if (!aplicar || ctx.datos.migracionPendiente) return NextResponse.json({ ...resumen, escrito: false })
@@ -108,9 +109,16 @@ export async function POST(req: NextRequest) {
     if (limpieza.error) throw new Error(limpieza.error.message)
     const sinc = await admin.rpc('control_preventivo_sincronizar', { p_obligaciones: propuestas })
     if (sinc.error) throw new Error(sinc.error.message)
+    // Cambió una evaluación, categoría, antecedente o requisito del objetivo: los controles
+    // futuros cuya asignación ya no es riesgosa pasan a «no aplica» (idempotente, sin borrar).
+    const ret = await admin.rpc('control_preventivo_retirar', {
+      p_vigentes: riesgosos.map(r => ({ turno_id: r.turno_id, vigilador_id: r.vigilador_id })),
+      p_hasta: `${sumarDias(hoy, HORIZONTE_DIAS)}T00:00:00-03:00`,
+    })
+    if (ret.error) throw new Error(ret.error.message)
     const ver = await admin.rpc('control_preventivo_verificar')
     if (ver.error) throw new Error(ver.error.message)
-    return NextResponse.json({ ...resumen, escrito: true, sincronizacion: sinc.data, verificacion: ver.data })
+    return NextResponse.json({ ...resumen, escrito: true, sincronizacion: sinc.data, retirados: ret.data, verificacion: ver.data })
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || 'Error' }, { status: 500 })
   }

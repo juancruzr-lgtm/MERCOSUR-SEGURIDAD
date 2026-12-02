@@ -1,4 +1,5 @@
 // §18 Prueba funcional prioritaria: caso equivalente a Laromet, de punta a punta.
+// Decisión de Gerencia: la evaluación integral alerta y genera controles; no bloquea.
 // Escenario controlado en PGlite (perfiles y objetivos ficticios de seed.sql):
 // vigilador con antecedente confirmado de dormir asignado a un objetivo sensible.
 // Sin alertas reales, sin avisos y sin tocar producción. La lógica de negocio
@@ -26,7 +27,7 @@ beforeAll(async () => {
   e = await crearEntorno()
   await e.exec(STUBS)
   await e.aplicarArchivo(join(DIR, '20270105100000_evaluacion_integral_compatibilidad.sql'))
-  await e.aplicarArchivo(join(DIR, '20270105110000_evaluacion_integral_bloqueos_controles.sql'))
+  await e.aplicarArchivo(join(DIR, '20270105110000_evaluacion_integral_controles_alertas.sql'))
   await e.exec(`update public.objetivos set es_prueba = false;
                 update public.supervisiones set created_at = now() - interval '1 hour';`)
 }, 240_000)
@@ -73,7 +74,10 @@ describe('§18 caso Laromet de punta a punta', () => {
     // 2) Advertencia a Administración (antes de confirmar la asignación).
     expect(requiereAdvertencia(riesgo)).toBe(true)
     expect(riesgo.requiereExcepcion).toBe(true)
-    expect(riesgo.bloqueada).toBe(false) // nunca bloquea por antecedente o ABC
+    expect(riesgo.advertenciasGraves).toEqual([]) // alerta, nunca bloqueo
+
+    // La asignación se puede confirmar igual (alerta, no bloqueo), aun sin justificar.
+    expect(await e.intentar(() => rpc(P.jefe, `update public.turnos set guardia_id = $1 where id = $2`, [P.vigilador.id, TURNO.vigNorteManiana]))).toBeNull()
 
     // 3) Alternativas compatibles: el otro vigilador, sin antecedentes, va primero.
     const alternativas = ordenarAlternativas([
