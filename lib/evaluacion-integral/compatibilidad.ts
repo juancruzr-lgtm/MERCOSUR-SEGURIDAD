@@ -13,10 +13,10 @@
  * compañero A (acompañamiento), nunca por debajo de lo que exige un
  * antecedente.
  *
- * BLOQUEOS (no los levanta una excepción): restricción expresa vigente para
- * ese objetivo/puesto/franja y habilitación obligatoria faltante.
- *
- * Nada de esto bloquea por la categoría ABC sola (§15).
+ * DECISIÓN DE GERENCIA: ALERTAS, NO BLOQUEOS. Restricción expresa vigente
+ * (alerta crítica) y habilitación obligatoria faltante (alerta grave) elevan
+ * el nivel y generan controles, igual que ABC, competencias, antecedentes,
+ * documentación o evaluaciones insuficientes. Nada impide asignar.
  */
 
 import {
@@ -101,7 +101,7 @@ export interface Restriccion {
   motivo: string
   desde?: string | null
   hasta?: string | null
-  /** Expresa = no se puede asignar (ni con excepción). Si es false, sólo advierte. */
+  /** Expresa = alerta crítica (nivel máximo y controles). Si es false, advierte y eleva un nivel. Nunca bloquea. */
   expresa: boolean
   anulada_at?: string | null
 }
@@ -197,7 +197,7 @@ export interface EntradaAsignacion {
    * Alertas documentales del vigilador (vencidos, faltantes, por vencer).
    * Se MUESTRAN en la asignación pero no suben el nivel: la documentación no
    * describe cómo trabaja. Lo legal que el objetivo exige va por
-   * habilitaciones y ahí sí bloquea.
+   * habilitaciones (advertencia grave, sin bloqueo).
    */
   alertasDocumentales?: string[]
 }

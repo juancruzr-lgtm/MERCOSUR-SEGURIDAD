@@ -307,7 +307,7 @@ function FormularioObjetivo({ objetivo, rol, onVolver, onGuardado }: { objetivo:
         </div>
       ))}
       <div style={{ display: 'grid', gap: 8, marginTop: 12, fontSize: 13 }}>
-        <label><input type="checkbox" checked={credencial} onChange={e => setCredencial(e.target.checked)} /> Exige credencial de vigilador vigente registrada (requisito legal: bloquea sin excepción posible)</label>
+        <label><input type="checkbox" checked={credencial} onChange={e => setCredencial(e.target.checked)} /> Exige credencial de vigilador vigente registrada (si falta: alerta grave y controles; no bloquea la asignación)</label>
         <label style={{ opacity: puedeCritico ? 1 : 0.5 }}><input type="checkbox" disabled={!puedeCritico} checked={critico} onChange={e => setCritico(e.target.checked)} /> Riesgo crítico confirmado (eleva el objetivo a A; sólo Operaciones o Gerencia)</label>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input value={dotacion} onChange={e => setDotacion(e.target.value.replace(/\D/g, ''))} placeholder="Dotación simultánea" style={{ ...input, width: 160 }} />
@@ -404,7 +404,7 @@ function Configuracion({ rol, onGuardado }: { rol: RolEvaluacion | null; onGuard
   const guardar = async () => {
     if (motivo.trim().length < 10) { setAviso('Indicá el motivo del cambio (mínimo 10 caracteres).'); return }
     if (errores.length) { setAviso(errores.join(' ')); return }
-    if (cfg.reglasActivas && !window.confirm('Con las reglas activas se exigen excepciones, se bloquean asignaciones por requisitos y se generan controles obligatorios. ¿Confirmás?')) return
+    if (cfg.reglasActivas && !window.confirm('Con las reglas activas se generan controles preventivos obligatorios sobre los servicios reales y sus vencimientos. Ninguna asignación se bloquea. ¿Confirmás?')) return
     try {
       const v = await guardarConfig(cfg, motivo.trim())
       setAviso(`Guardada la versión ${v}.`)
@@ -453,7 +453,7 @@ function Configuracion({ rol, onGuardado }: { rol: RolEvaluacion | null; onGuard
           <label>Umbral A <input disabled={!editable} value={cfg.umbrales.A} onChange={e => setCfg(c => ({ ...c, umbrales: { ...c.umbrales, A: Number(e.target.value) || 0 } }))} style={{ ...input, width: 60 }} /> · umbral B <input disabled={!editable} value={cfg.umbrales.B} onChange={e => setCfg(c => ({ ...c, umbrales: { ...c.umbrales, B: Number(e.target.value) || 0 } }))} style={{ ...input, width: 60 }} /></label>
           <label>Días de gracia documental <input disabled={!editable} value={cfg.graciaDocumentalDias} onChange={e => setCfg(c => ({ ...c, graciaDocumentalDias: Number(e.target.value) || 0 }))} style={{ ...input, width: 60 }} /></label>
           <label><input type="checkbox" disabled={!editable} checked={cfg.documentalEfectosDefinitivos} onChange={e => setCfg(c => ({ ...c, documentalEfectosDefinitivos: e.target.checked }))} /> La gracia documental vencida resta en la nota (dejar apagado hasta verificar que el vigilador fue informado y puede aceptar)</label>
-          <label><input type="checkbox" disabled={!editable} checked={cfg.reglasActivas} onChange={e => setCfg(c => ({ ...c, reglasActivas: e.target.checked }))} /> Reglas activas (excepciones obligatorias, bloqueos por requisito y controles obligatorios)</label>
+          <label><input type="checkbox" disabled={!editable} checked={cfg.reglasActivas} onChange={e => setCfg(c => ({ ...c, reglasActivas: e.target.checked }))} /> Reglas activas (controles preventivos obligatorios y vencimientos; nunca bloquean asignaciones)</label>
           <label><input type="checkbox" disabled={!editable} checked={cfg.notificacionesActivas} onChange={e => setCfg(c => ({ ...c, notificacionesActivas: e.target.checked }))} /> Avisos de controles vencidos (además requiere EVAL_INTEGRAL_AVISOS=1 en el servidor)</label>
           {editable && <input value={motivo} onChange={e => setMotivo(e.target.value)} placeholder="Motivo del cambio" style={input} />}
           {errores.length > 0 && <div style={{ color: C.rojo }}>{errores.join(' ')}</div>}

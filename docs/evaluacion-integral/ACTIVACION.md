@@ -1,37 +1,57 @@
-# Activación por etapas (§19)
+# Activación por etapas
 
-**Cada etapa requiere la autorización expresa de Gerencia (Juan Cruz Romero).** Nunca usar `supabase db push`: aplicar cada archivo a mano, en orden, y verificar con el guard en modo remoto (`npm run migraciones:guard -- --remoto ...`, sólo lectura).
+**La evaluación integral genera alertas, no bloqueos.** En ninguna etapa impide asignar vigiladores a objetivos, puestos o turnos. Los bloqueos preexistentes de otros módulos (por ejemplo, la superposición de turnos) siguen como estaban.
 
-| Etapa | Qué se enciende | Interruptor | Efectos reales |
+Cada etapa requiere la autorización expresa de Gerencia. Nunca usar `supabase db push`.
+
+| Etapa | Qué habilita | Interruptores | Efecto sobre servicios reales |
 |---|---|---|---|
-| 0 (hoy) | Nada | `NEXT_PUBLIC_EVAL_INTEGRAL` ausente | Ninguno |
-| 1 Evaluaciones | Acceso «Evaluaciones», formularios de Administración y Operaciones (borradores, pendientes, ratificación), evaluación de objetivos, consulta documental, informes, valoración rápida del supervisor | `NEXT_PUBLIC_EVAL_INTEGRAL=1` + migraciones `20270105100000` y `20270105110000` | Sólo se guardan evaluaciones. Sin restricciones ni controles. |
-| 2 Simulación | Compatibilidad y advertencia **informativa** en la programación | `NEXT_PUBLIC_EVAL_INTEGRAL=2` | Ninguno: las reglas siguen en simulación |
-| 3 Reglas activas | Controles obligatorios en Revisión Operativa y en la app del supervisor; excepción exigida; bloqueos en el servidor | `NEXT_PUBLIC_EVAL_INTEGRAL=3` + Gerencia guarda una versión con `reglasActivas=true` + migración `20270105120000` (cron) | Bloqueo de asignaciones por restricción expresa o habilitación faltante; obligaciones y vencimientos |
-| 4 Notificaciones | Avisos de controles vencidos | `notificacionesActivas=true` (config) + `EVAL_INTEGRAL_AVISOS=1` (servidor) | Avisos push/WhatsApp |
+| 1 Evaluaciones | Evaluar vigiladores (Administración, Operaciones), evaluar objetivos, consultar evaluaciones existentes, antecedentes, documentación, perfiles de competencias, compatibilidad y clasificación **provisional**, pendientes por sector, valoración rápida del supervisor | Migraciones `20270105100000` + `20270105110000`; `NEXT_PUBLIC_EVAL_INTEGRAL=1` | Ninguno: sin controles, sin penalizaciones, sin cron, sin notificaciones |
+| 2 Advertencias | Alerta en la programación (Centro Operativo del objetivo) y simulación de controles y carga | `NEXT_PUBLIC_EVAL_INTEGRAL=2` | Sólo advierte; no genera controles |
+| 3 Controles | Controles preventivos obligatorios sobre servicios reales, vencimientos, Revisión Operativa y «Mis controles» | `NEXT_PUBLIC_EVAL_INTEGRAL=3` + config `reglasActivas=true` (Gerencia) + migración `20270105120000` (cron) | Controles y alertas a Operaciones |
+| 4 Notificaciones | Avisos de controles vencidos | `notificacionesActivas=true` + `EVAL_INTEGRAL_AVISOS=1` | Avisos |
 
-Configuración muestra la etapa de la interfaz y avisa si los interruptores no son coherentes (por ejemplo, reglas activas con interfaz < 3).
+Las penalizaciones documentales (`documentalEfectosDefinitivos`) son un interruptor aparte, en Configuración. Quedan apagadas hasta que Gerencia lo decida (ver `DECISIONES-GERENCIA.md`).
 
-## Pasos
-1. **Etapa 1**
-   - Aplicar `20270105100000_evaluacion_integral_compatibilidad.sql` y `20270105110000_evaluacion_integral_bloqueos_controles.sql`. Antes, probar cada rollback en una rama de Supabase o en local.
-   - Encender `NEXT_PUBLIC_EVAL_INTEGRAL=1` y volver a desplegar (es una variable de compilación).
-   - Correr «Vincular novedades» del historial (Configuración).
-   - Administración y Operaciones evalúan vigiladores y objetivos.
-   - Marcar «exige credencial vigente» **sólo** en los objetivos o puestos donde la ley o el contrato lo exigen, después de verificarlo.
-2. **Etapa 2**
-   - Encender `NEXT_PUBLIC_EVAL_INTEGRAL=2`.
-   - Revisar el Resumen: distribución ABC, cobertura, asignaciones con riesgo, controles estimados y carga por supervisor.
-   - Ajustar los parámetros si hace falta: cada cambio es una versión nueva.
-3. **Etapa 3**
-   - Resolver primero las decisiones pendientes (`DECISIONES-GERENCIA.md`), en especial la de los vigiladores programados sin credencial registrada: con el requisito marcado, **el servidor rechazará esas asignaciones**.
-   - Gerencia guarda una versión con `reglasActivas=true` y el motivo.
-   - Aplicar `20270105120000_evaluacion_integral_cron.sql` y encender `NEXT_PUBLIC_EVAL_INTEGRAL=3`.
-   - Correr `POST /api/evaluacion-integral/sincronizar` en dry-run y comparar el resultado con la simulación.
-4. **Etapa 4**
-   - `notificacionesActivas=true` y `EVAL_INTEGRAL_AVISOS=1`.
+## Procedimiento exacto — Etapa 1
 
-## Verificación después de cada etapa
-- `select count(*) from cron.job where jobname='eval_integral_sincronizar'` debe dar 0 hasta la etapa 3.
-- `select public.eval_integral_reglas_activas()` debe dar false hasta la etapa 3.
-- Programar un turno normal sigue funcionando igual (con las reglas en simulación, el trigger no actúa).
+**Antes de empezar** (verificado en producción el 02/12, sólo lectura):
+- existen `evaluacion_evaluador_actual`, `alcanza_objetivo_actual`, `turno_coberturas`, `asistencia_evidencia_tipo`, `habilitacion_credenciales` (con índice por empleado), `puestos`, `supervisiones` y `legajo_habilitacion`;
+- la última migración registrada es `20261207100100`;
+- no existe ninguna tabla de evaluación integral.
+
+1. **Respaldo:** exportar el esquema `public` y verificar que no haya escrituras en curso (opcional, recomendado).
+2. **Guard en modo remoto (sólo lectura):**
+   ```bash
+   npm run migraciones:guard -- --remoto --db-url "$URL_SOLO_LECTURA"
+   ```
+3. **Aplicar a mano, en este orden** (SQL editor de Supabase o `psql`, cada archivo completo, que ya trae su `begin/commit`):
+   1. `supabase/migrations/20270105100000_evaluacion_integral_compatibilidad.sql`
+   2. `supabase/migrations/20270105110000_evaluacion_integral_controles_alertas.sql`
+
+   **No** aplicar `20270105120000_evaluacion_integral_cron.sql` (es de la etapa 3).
+4. **Registrar** ambas versiones en `supabase_migrations.schema_migrations`, como se hace con las migraciones aplicadas a mano (ver `docs/migraciones/MAPA-HISTORIAL.md`), y actualizar el mapa (`piso_version`).
+5. **Verificar** (todas deben dar lo indicado):
+   ```sql
+   select public.eval_integral_reglas_activas();                                  -- false
+   select count(*) from cron.job where jobname = 'eval_integral_sincronizar';    -- 0
+   select count(*) from public.control_preventivo_obligaciones;                  -- 0
+   select count(*) from pg_trigger where tgrelid = 'public.turnos'::regclass
+     and tgname like '%eval%';                                                    -- 0 (ningún bloqueo)
+   ```
+   Programar un turno de prueba en un objetivo de prueba tiene que funcionar igual que antes.
+6. **Interfaz:** en Vercel, `NEXT_PUBLIC_EVAL_INTEGRAL=1` y volver a desplegar (es una variable de compilación). No definir `EVAL_INTEGRAL_AVISOS`.
+7. **Primeros pasos:**
+   - Administración y Operaciones entran a **Guardias → Evaluaciones** y usan los filtros «Pendientes de Administración» y «Pendientes de Operaciones».
+   - Operaciones evalúa los objetivos.
+   - Gerencia puede correr «Vincular novedades» (Configuración) sobre el historial.
+8. **Qué NO se activa en la etapa 1:**
+   - controles preventivos sobre servicios reales (`reglasActivas` sigue en false y no hay cron);
+   - penalizaciones documentales;
+   - notificaciones;
+   - alertas en la programación (etapa 2).
+
+## Etapas siguientes (resumen)
+- **Etapa 2:** `NEXT_PUBLIC_EVAL_INTEGRAL=2`. Revisar el Resumen (alertas, controles estimados y carga por supervisor) con evaluaciones reales.
+- **Etapa 3:** Gerencia guarda una versión con `reglasActivas=true`; aplicar `20270105120000`; `NEXT_PUBLIC_EVAL_INTEGRAL=3`; correr `POST /api/evaluacion-integral/sincronizar` en dry-run y comparar con la simulación.
+- **Etapa 4:** `notificacionesActivas=true` y `EVAL_INTEGRAL_AVISOS=1`.

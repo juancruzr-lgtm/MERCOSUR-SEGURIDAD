@@ -1,47 +1,59 @@
 Título: Evaluación integral, compatibilidad y prevención de incumplimientos (+ cumplimiento documental)
 
 ## Resumen
-Implementa la orden de Gerencia «Evaluación integral, compatibilidad y prevención de incumplimientos», más la integración de la gestión documental como 8ª dimensión (10 %).
+**La evaluación integral genera alertas, no bloqueos nuevos de programación** (decisión de Gerencia del 02/12/2026). Administración y Operaciones conservan la decisión de cobertura. Los riesgos se informan con su gravedad y generan controles preventivos obligatorios.
 
-- Puntaje integral por fuentes (Administración 40 / Supervisión 30 / Operaciones 20 / Aplicación 10). La falta de datos no se cuenta como cero: se informan la cobertura y si el resultado es provisional. Topes por antecedentes graves (grave vigente → máximo B; reincidencia → C).
-- ABC de objetivos con pesos 25/25/20/15/10/5, particularizado por puesto y franja; un riesgo crítico confirmado lo eleva a A.
-- Compatibilidad (radar y ranking) y riesgo de asignación con la matriz §14. Advierte y no bloquea sólo por la categoría. La excepción justificada se exige recién con las reglas activas.
-- Requisitos que ninguna excepción levanta: restricción expresa y habilitación legal (credencial vigente registrada, cuando el objetivo la exige). Se controlan en la interfaz, la lógica y la RPC.
-- Controles preventivos obligatorios: idempotentes, con sorteo imprevisible, ciclo reconocida / intervenida / cumplida / resuelta y escalamiento de los vencidos.
-- Valoración rápida del supervisor: Bueno / Regular / Malo / No observado; es evidencia de la mensual, no una quinta fuente.
-- Vinculación de novedades con vigiladores por cobertura efectiva.
-- Cumplimiento documental: reutiliza Documentación y Habilitaciones (`situacionDeTipo`, trámites, credenciales). Separa el estado del documento de la responsabilidad: no resta por demoras de Administración ni de organismos externos. Incluye indicadores del personal y de la gestión administrativa.
-- Configuración versionada. Las reglas y los avisos nacen apagados (simulación).
+- **Puntaje integral por fuentes:** Administración 40, Supervisión 30, Operaciones 20, Aplicación 10.
+  - 8 competencias; la octava es el cumplimiento documental, con un peso del 10 %.
+  - La falta de datos no se cuenta como cero; se informan la cobertura y si el resultado es provisional.
+- **ABC de vigiladores y objetivos.** Matriz de compatibilidad. Un vigilador sin evaluar en un objetivo A advierte por información insuficiente.
+- **Advertencias graves, que no bloquean:**
+  - restricción registrada → nivel crítico;
+  - habilitación o credencial faltante → nivel excepcional;
+  - antecedentes, competencias, ABC y documentación elevan el nivel o se informan.
 
-## Auditoría de finalización (orden de Gerencia 02/12/2026)
-- **§10 Bloqueos en el servidor.** Nueva migración `20270105110000_evaluacion_integral_bloqueos_controles.sql` (+ rollback): trigger BEFORE en `turnos`. Con `reglasActivas=true`, la restricción expresa vigente y la habilitación legal exigida (credencial vigente registrada) rechazan la asignación por cualquier camino: `asignar_vigilador_turnos`, `/api/turnos/editar` (service role, ahora responde 409 `EVAL_BLOQUEO_ASIGNACION`), programación mensual, reemplazos y coberturas. Nunca bloquea por ABC; no toca turnos terminados ni cambios que no reasignan.
-- **§12 Evidencia.** Un control presencial ya no se cumple con texto: exige una supervisión real (objetivo, dentro del turno, no incompleta, dentro del radio si el objetivo tiene coordenadas, con valoración del vigilador). Los controles remotos (rondas, ingresos) aceptan una constancia escrita. La vía excepcional la solicita el responsable con motivo y la autoriza OTRA persona de Operaciones o Gerencia; queda en evidencia y eventos.
-- **§13 Automatización.** Triggers: reemplazo, anulación o reasignación del turno, y valoración cargada, re-verifican al instante. Cron `eval_integral_sincronizar` en una migración aparte (`20270105120000`, etapa 3). Sincronizar elimina el riesgo de asignaciones que ya no existen.
-- Detalle: `docs/evaluacion-integral/HALLAZGOS.md`, `PRUEBAS.md`, `ACTIVACION.md`, `ROLLBACK.md`, `DECISIONES-GERENCIA.md`.
+  La justificación es opcional. `eval_excepcion_registrar` ya no la rechaza.
+- **Controles preventivos obligatorios:**
+  - idempotentes, con responsable, plazo, motivo, evidencia, estado y eventos;
+  - un control vencido llega a Operaciones (Revisión Operativa);
+  - ciclo reconocida → intervenida → cumplida → resuelta.
+- **Evidencia presencial:** sólo la acredita una supervisión real.
+  - Ubicación verificada → cumplido.
+  - Sin coordenadas o con GPS impreciso → «a verificar» hasta que otra persona de Operaciones o Gerencia lo confirme.
+  - Vía excepcional: solicitud del responsable y autorización de otra persona, auditada.
+- **Cobertura efectiva:** usa la regla existente `turno_coberturas`. La falta de registro no prueba ausencia; si no se puede determinar, el caso queda «a verificar».
+- **Automatización:**
+  - reemplazos, anulaciones, reasignaciones y valoraciones re-verifican al instante;
+  - el cron de 30 minutos recalcula el riesgo y retira los controles futuros que ya no corresponden;
+  - sin duplicados.
+- **Acceso común «Evaluaciones»:** en Guardias y en el Panel Principal. Los ids del menú no cambian.
+- **Documentación:** se investigó por qué no hubo aceptaciones. La sección está deshabilitada para el personal desde el 09/10 y los avisos están apagados. No se imputa al vigilador y las penalizaciones siguen apagadas.
 
 ## Seguridad y activación
-- Migraciones `20270105100000`, `20270105110000` y `20270105120000` (cron), cada una con rollback. **NO aplicadas.** Tiene RLS en las 13 tablas y RPC security definer que toman la identidad de `auth.uid()`. El vigilador no ve nada.
-- La interfaz está detrás de `NEXT_PUBLIC_EVAL_INTEGRAL=1`: con el interruptor apagado no cambia nada en producción.
-- `POST /api/evaluacion-integral/sincronizar` corre en dry-run por defecto.
-- Procedimiento de activación (requiere autorización de Gerencia):
-  1. Aplicar la migración.
-  2. Vincular las novedades del historial.
-  3. Administración y Operaciones evalúan vigiladores y objetivos.
-  4. Revisar la simulación.
-  5. Encender el interruptor.
-  6. Gerencia guarda una versión con `reglasActivas=true`.
-  7. Programar el cron de sincronización.
+- Migraciones **no aplicadas**, cada una con su rollback:
+  - `20270105100000_evaluacion_integral_compatibilidad.sql`;
+  - `20270105110000_evaluacion_integral_controles_alertas.sql`;
+  - `20270105120000_evaluacion_integral_cron.sql` (etapa 3).
+- RLS en todas las tablas nuevas. Las RPC son security definer y toman la identidad de `auth.uid()`. El vigilador no ve nada.
+- Ningún trigger nuevo rechaza escrituras en `turnos`. No se tocan liquidación, asistencia, fichajes, relevos ni Mi Desempeño.
+- Cuatro etapas separadas:
+  1. `NEXT_PUBLIC_EVAL_INTEGRAL=1`: evaluaciones;
+  2. `=2`: alertas al programar;
+  3. `=3` + `reglasActivas` + cron: controles;
+  4. `notificacionesActivas` + `EVAL_INTEGRAL_AVISOS`: avisos.
+- Procedimiento exacto de la etapa 1 en `docs/evaluacion-integral/ACTIVACION.md`.
 
 ## Pruebas (entorno limpio, Node 22, `npm ci`)
-- `tsc:baseline`: 0 errores nuevos. `migraciones:guard`: OK. `next build`: OK.
-- Vitest completo: 4685 pruebas pasan y 2 fallan; las 2 son preexistentes de main (rollback faltante de `20261224120000`, texto de Facturas y cobros). Las ~14 suites que fallaban en Node 20 pasan en Node 22.
-- 96 pruebas de evaluación integral: lógica, documental y rendimiento, más PGlite (RLS, bloqueos §10, evidencia §12, eventos §13, caso Laromet §18 de punta a punta y rollbacks).
-- Rendimiento con datos sintéticos (300 vigiladores, 3720 turnos): 95 ms para la programación mensual completa, 7,6 ms de alternativas por turno.
+- `tsc:baseline`: 0 errores nuevos · `next build`: OK · `migraciones:guard`: OK.
+- Vitest completo: 4691 pasan, 2 fallan. Las 2 son **preexistentes de main** (rollback faltante de `20261224120000` y un texto de Facturas y cobros); ninguna es atribuible a la rama.
+- Base de datos (PGlite): 112 de 112. Evaluación integral: 102 de 102, incluido el caso Laromet de punta a punta.
+- Capturas de pantalla (entorno de prueba, datos ficticios) en `docs/evaluacion-integral/capturas/`.
 
 ## Datos reales (sólo lectura, 02/12/2026)
-- Mi Desempeño de noviembre: 63 evaluaciones publicadas el 02/12 (verificado, sin tocar).
-- 16 de los 40 programados en los próximos 14 días no tienen credencial vigente registrada: 7 con trámite abierto, 10 con credencial vencida, 6 que nunca la registraron.
-- Los DNI pendientes de aceptación no tienen ninguna aceptación registrada, por eso la gracia documental queda sin efectos definitivos.
-- Detalle en `docs/evaluacion-integral/SIMULACION.md`. Decisiones en `DECISIONES-GERENCIA.md`.
+- Mi Desempeño de noviembre: 63 evaluaciones publicadas el 02/12 (sin tocar).
+- 16 de los 40 programados no tienen credencial vigente registrada: alerta grave, sin bloqueo.
+- 56 documentos esperan la constancia del personal y hay 0 respuestas registradas (sección deshabilitada para empleados).
+
+Documentación: `docs/evaluacion-integral/` (INFORME, HALLAZGOS, PRUEBAS, SIMULACION, ACTIVACION, ROLLBACK, DECISIONES-GERENCIA, INSTRUCCIONES-ROLES).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

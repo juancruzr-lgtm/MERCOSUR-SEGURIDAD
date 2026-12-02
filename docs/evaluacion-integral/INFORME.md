@@ -24,13 +24,13 @@ No se aplicó ninguna migración, no se publicó nada, no se activaron reglas ni
 Pesos: Responsabilidad 20, Aptitud 25, Predisposición 15, Comunicación 10, Presencia 10, Iniciativa 5, Preparación técnica 5, Documental 10.
 Se calcula solo y entra en Administración y Aplicación (pesa su 10 % dentro de cada fuente, sin duplicar).
 Estado ≠ responsabilidad: sólo resta lo que es del vigilador y pasó la gracia (15 días, configurable). Presentado/observado/lo que carga Administración/faltantes no pedidos/credencial sin trámite → no restan. Trámite presentado ante organismo → demora externa.
-Habilitación legal: si el objetivo la exige, bloquea; ninguna excepción por categoría la levanta (UI, lógica y RPC).
+Habilitación legal: si el objetivo la exige y falta, es una advertencia grave que eleva el nivel y genera controles (no bloquea; decisión de Gerencia del 02/12).
 
 ## Simulación con datos reales (02/12/2026)
 - 56 vigiladores con datos: A 31, B 20, C 1, sin evaluar 4 (antes de la dimensión documental); todos provisionales (cobertura ~0,37: faltan Administración 40 % y Operaciones 20 %).
 - 0 objetivos evaluados → la matriz no se aplica todavía; 0 alertas y 0 controles hasta que se evalúen.
 - Documentación: casi todos los obligatorios salvo DNI y credencial nunca se pidieron (no cuentan contra nadie: indicador «faltantes no solicitados»). 17 DNI cargados por Administración el 18/11 esperan la constancia del vigilador: cuentan en contra desde el 04/12 si no se acepta (calibrar la gracia).
-- **16 de 40 vigiladores con turnos en los próximos 14 días no tienen credencial vigente registrada** (7 con trámite abierto, 6 sin ninguna registrada). Hoy no bloquea porque ningún objetivo declara el requisito; se muestra como alerta.
+- **16 de 40 vigiladores con turnos en los próximos 14 días no tienen credencial vigente registrada** (7 con trámite abierto, 6 sin ninguna registrada). Se muestra como alerta grave; nunca bloquea.
 
 ## Activación (requiere autorización de Gerencia)
 1. Aplicar la migración (no `db push`) y verificar con el rollback a mano.
@@ -45,16 +45,20 @@ Habilitación legal: si el objetivo la exige, bloquea; ninguna excepción por ca
 - Mi Desempeño de noviembre: hoy hay 63 evaluaciones publicadas el 02/12 por otra persona (no por esta sesión).
 - No existe tabla de sanciones: los antecedentes se cargan en `eval_antecedentes` (entran «a verificar»).
 
-## Finalización y auditoría (02/12/2026, sesión en la nube)
-Continuación de la orden `ORDEN-FINALIZACION.md`. Entregables en esta carpeta:
-- `HALLAZGOS.md`: auditoría §4, §5, §9, §10, §11, §12, §13 y §19, con qué se corrigió.
-- `PRUEBAS.md`: entorno limpio, resultados, rendimiento §15 y fallas preexistentes.
-- `SIMULACION.md`: datos reales de producción (sólo lectura, agregados) y escenarios hipotéticos, separados.
-- `ACTIVACION.md`, `ROLLBACK.md`, `DECISIONES-GERENCIA.md`, `INSTRUCCIONES-ROLES.md`.
+## Cierre del PR 471 (orden de Gerencia, 02/12/2026)
+**La evaluación integral genera alertas, no bloqueos nuevos de programación.**
+- Migraciones **no aplicadas**, cada una con su rollback:
+  - `20270105100000` (base);
+  - `20270105110000_evaluacion_integral_controles_alertas.sql`: controles, evidencia, cobertura y eventos; sin bloqueos;
+  - `20270105120000` (cron, etapa 3).
+- **Controles preventivos obligatorios:** se mantienen. La evidencia presencial es sólo una supervisión real. Si la ubicación no es verificable, el control queda «a verificar» hasta que otra persona lo confirme. La cobertura efectiva usa la regla existente y, si no se puede determinar, queda «a verificar».
+- **Documentación:** la falta de aceptaciones se debe a que la sección está deshabilitada para el personal y los avisos están apagados, no a los vigiladores. No se les imputa y las penalizaciones siguen apagadas.
+- **Navegación:** el acceso común está en Guardias → Evaluaciones y en el Panel Principal. La compatibilidad y la clasificación provisional están desde la etapa 1.
 
-Migraciones nuevas, **no aplicadas**:
-- `20270105110000_evaluacion_integral_bloqueos_controles.sql` (bloqueos en el servidor, evidencia presencial real, eventos);
-- `20270105120000_evaluacion_integral_cron.sql` (cron, etapa 3).
-
-Cada una tiene su rollback en `supabase/rollback/`.
-Pendiente: capturas de pantalla. Requieren la migración aplicada en un entorno con datos (una rama de Supabase), que no está autorizado.
+Documentos de esta carpeta:
+- `HALLAZGOS.md` y `PRUEBAS.md` (incluye las capturas en `capturas/`);
+- `SIMULACION.md`;
+- `ACTIVACION.md` (procedimiento exacto de la etapa 1);
+- `ROLLBACK.md`;
+- `DECISIONES-GERENCIA.md`;
+- `INSTRUCCIONES-ROLES.md`.

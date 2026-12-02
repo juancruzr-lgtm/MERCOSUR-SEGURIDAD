@@ -34,7 +34,7 @@
  *
  * ── Habilitación legal ───────────────────────────────────────────────────────
  * La credencial vigente es un REQUISITO, no un puntaje: se resuelve en
- * compatibilidad (bloquea si el objetivo la exige) y en la RPC de excepción.
+ * compatibilidad (advertencia grave si el objetivo la exige; nunca bloquea).
  * La regla existente se respeta tal cual: sólo una credencial REGISTRADA
  * cuenta como habilitación; los «6 meses» de antecedentes son una referencia
  * de seguimiento, no un vencimiento (ver 20261015120000_habilitaciones.sql).

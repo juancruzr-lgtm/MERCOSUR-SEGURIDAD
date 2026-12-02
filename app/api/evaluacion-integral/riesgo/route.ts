@@ -3,7 +3,7 @@
  *
  * Riesgo de asignar un vigilador a uno o más turnos, ANTES de confirmar
  * (Programación, reemplazos y coberturas). Devuelve, por turno: nivel,
- * motivos, bloqueos, compatibilidad, medidas sugeridas y alternativas.
+ * motivos, advertencias graves, compatibilidad, medidas sugeridas y alternativas.
  *
  * Sólo lectura: no asigna ni bloquea nada. La asignación sigue por su RPC de
  * siempre; si el riesgo exige excepción, la interfaz la registra aparte.

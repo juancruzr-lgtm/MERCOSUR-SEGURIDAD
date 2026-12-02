@@ -1,32 +1,34 @@
 # Instrucciones por rol
 
-## Administración
-- Entrar a **Guardias → Evaluaciones → Evaluación de Administración**. El filtro «Pendientes de Administración» muestra a quién falta evaluar.
-- Abrir la ficha del vigilador:
-  - completar los criterios de 1 a 10; marcar «Sin evaluar» si no lo conocés (no cuenta como cero);
-  - **Guardar borrador** para seguir después;
-  - si existe una evaluación anterior, aparece precargada: **ratificala** o cambiá sólo lo que cambió.
-- Documentación: filtro «Alertas documentales». Diferenciá entre lo que tiene que hacer el vigilador, lo que te toca a vos (pedir, revisar, renovar credenciales) y lo que espera un organismo.
-- Registrar restricciones expresas (por ejemplo, un pedido del cliente) desde la ficha. Con las reglas activas, el sistema impide esa asignación por cualquier vía.
+**La evaluación integral advierte; nunca impide asignar.** La decisión de cobertura sigue siendo de Administración y Operaciones.
 
-## Operaciones
-- Evaluar vigiladores (filtro «Pendientes de Operaciones») y **objetivos** (pestaña Objetivos): factores, necesidades por puesto y franja, y si exige credencial (sólo si está verificado).
-- Confirmar o descartar los antecedentes que registran los supervisores (se necesita evidencia).
-- En **Revisión Operativa → Controles preventivos obligatorios**:
-  - **Reconocer** = leído;
-  - **Intervenir** = qué se hizo;
-  - **Riesgo resuelto** = por qué ya no hay riesgo.
+## Administración (etapa 1)
+- **Guardias → Evaluaciones → Evaluación de Administración.** El filtro «Pendientes de Administración» muestra a quién falta evaluar.
+- En la ficha:
+  - criterios de 1 a 10; «Sin evaluar» si no lo conocés (no cuenta como cero);
+  - **Guardar borrador** para seguir más tarde;
+  - si hay una evaluación anterior, aparece precargada: **ratificala** o cambiá sólo lo que cambió.
+- Restricciones registradas: se cargan desde la ficha. **No impiden asignar.** Generan una alerta crítica y controles.
+- Documentación (Evaluaciones → Documentación y antecedentes): las alertas distinguen lo que le toca al vigilador, a Administración y a un organismo. Mientras la sección Documentación no esté habilitada para el personal, lo pendiente de su constancia no cuenta en su contra.
 
-  Son pasos distintos.
-- Autorizar la vía excepcional de un control sólo con un fundamento real. No se puede autorizar lo que uno mismo pidió.
+## Operaciones (etapa 1)
+- Evaluar vigiladores (filtro «Pendientes de Operaciones») y **objetivos** (factores, necesidades por puesto y franja, y si exige credencial).
+- Confirmar o descartar los antecedentes que cargan los supervisores (se necesita evidencia).
+- **Etapa 2, al programar:** la alerta muestra la gravedad, los motivos, los controles que se generarían y las alternativas. Siempre se puede confirmar. La justificación es opcional y recomendada; sin ella, la asignación queda «sin justificar» en Revisión Operativa.
+- **Etapa 3, en Revisión Operativa → Controles preventivos obligatorios:**
+  - **Reconocer** = leído; **Intervenir** = qué se hizo; **Riesgo resuelto** = por qué ya no hay riesgo.
+  - **Confirmar ubicación:** cuando una supervisión no tiene una ubicación verificable, explicar cómo se verificó la presencia. No se puede confirmar una supervisión propia.
+  - **Autorizar excepción:** sólo con fundamento. No se autoriza lo que uno mismo pidió.
+  - Los casos «a verificar» por cobertura se resuelven con la regla de cobertura efectiva (fichaje, foto o ronda, constatación, reemplazo).
 
 ## Supervisores
-- Después de cada supervisión, completar la **valoración rápida** (Bueno, Regular, Malo o No observado) de cada vigilador presente. Si marcás «Malo», explicá por qué.
-- En **Mis controles**:
-  - un control presencial se cumple **sólo** con una supervisión real en el objetivo, dentro del turno, con la valoración del vigilador. Un texto no alcanza;
+- Después de cada supervisión, completar la **valoración rápida** de cada vigilador presente. Si marcás «Malo», explicá por qué.
+- **Etapa 3, «Mis controles»:**
+  - un control presencial se cumple **sólo** con una supervisión real en el objetivo, dentro del turno y con la valoración del vigilador;
+  - si el objetivo no tiene coordenadas o el GPS es impreciso, el control queda «a verificar» hasta que Operaciones lo confirme;
   - los controles remotos (rondas, ingresos) se registran con una descripción;
-  - si no pudiste ir, pedí la **excepción** con el motivo. La autoriza Operaciones o Gerencia.
+  - si no pudiste ir, pedí la **excepción** con el motivo.
 
 ## Gerencia
-- Configuración: versión de parámetros, reglas activas, efectos documentales definitivos, avisos. Cada cambio crea una versión nueva con su motivo.
+- Configuración: versión de parámetros, reglas activas (etapa 3), efectos documentales (apagados) y avisos (etapa 4).
 - Ver `ACTIVACION.md` y `DECISIONES-GERENCIA.md`.

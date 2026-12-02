@@ -260,7 +260,7 @@ function Restricciones({ vigiladorId, lista, onCambio }: { vigiladorId: string; 
   return (
     <div style={caja}>
       <div style={h3}>Restricciones de objetivos, puestos o turnos</div>
-      <div style={{ ...sub, marginBottom: 6 }}>Una restricción EXPRESA impide la asignación (ni una excepción la levanta). Las demás advierten y elevan el riesgo.</div>
+      <div style={{ ...sub, marginBottom: 6 }}>Las restricciones NO impiden asignar: la EXPRESA es una alerta crítica (eleva al nivel máximo y genera controles); las demás advierten y elevan el riesgo.</div>
       {lista.length === 0 && <div style={sub}>Sin restricciones.</div>}
       {lista.map(r => (
         <div key={r.id} style={{ borderTop: `1px solid ${C.borde}`, padding: '6px 0', fontSize: 12.5, opacity: r.anulada_at ? 0.5 : 1 }}>
