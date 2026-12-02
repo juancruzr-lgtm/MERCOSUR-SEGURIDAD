@@ -8,7 +8,7 @@ Cada etapa requiere la autorización expresa de Gerencia. Nunca usar `supabase d
 |---|---|---|---|
 | 1 Evaluaciones | Evaluar vigiladores (Administración, Operaciones), evaluar objetivos, consultar evaluaciones existentes, antecedentes, documentación, perfiles de competencias, compatibilidad y clasificación **provisional**, pendientes por sector, valoración rápida del supervisor | Migraciones `20270105100000` + `20270105110000`; `NEXT_PUBLIC_EVAL_INTEGRAL=1` | Ninguno: sin controles, sin penalizaciones, sin cron, sin notificaciones |
 | 2 Advertencias | Alerta en la programación (Centro Operativo del objetivo) y simulación de controles y carga | `NEXT_PUBLIC_EVAL_INTEGRAL=2` | Sólo advierte; no genera controles |
-| 3 Controles | Controles preventivos obligatorios sobre servicios reales, vencimientos, Revisión Operativa y «Mis controles» | `NEXT_PUBLIC_EVAL_INTEGRAL=3` + config `reglasActivas=true` (Gerencia) + migración `20270105120000` (cron) | Controles y alertas a Operaciones |
+| 3 Controles | Controles preventivos obligatorios sobre servicios reales, vencimientos, Revisión Operativa y «Mis controles» | `NEXT_PUBLIC_EVAL_INTEGRAL=3` + config `reglasActivas=true` (Gerencia) + migración `20270105150000` (cron) | Controles y alertas a Operaciones |
 | 4 Notificaciones | Avisos de controles vencidos | `notificacionesActivas=true` + `EVAL_INTEGRAL_AVISOS=1` | Avisos |
 
 Las penalizaciones documentales (`documentalEfectosDefinitivos`) son un interruptor aparte, en Configuración. Quedan apagadas hasta que Gerencia lo decida (ver `DECISIONES-GERENCIA.md`).
@@ -29,7 +29,7 @@ Las penalizaciones documentales (`documentalEfectosDefinitivos`) son un interrup
    1. `supabase/migrations/20270105100000_evaluacion_integral_compatibilidad.sql`
    2. `supabase/migrations/20270105110000_evaluacion_integral_controles_alertas.sql`
 
-   **No** aplicar `20270105120000_evaluacion_integral_cron.sql` (es de la etapa 3).
+   **No** aplicar `20270105150000_evaluacion_integral_cron.sql` (es de la etapa 3).
 4. **Registrar** ambas versiones en `supabase_migrations.schema_migrations`, como se hace con las migraciones aplicadas a mano (ver `docs/migraciones/MAPA-HISTORIAL.md`), y actualizar el mapa (`piso_version`).
 5. **Verificar** (todas deben dar lo indicado):
    ```sql
@@ -53,5 +53,5 @@ Las penalizaciones documentales (`documentalEfectosDefinitivos`) son un interrup
 
 ## Etapas siguientes (resumen)
 - **Etapa 2:** `NEXT_PUBLIC_EVAL_INTEGRAL=2`. Revisar el Resumen (alertas, controles estimados y carga por supervisor) con evaluaciones reales.
-- **Etapa 3:** Gerencia guarda una versión con `reglasActivas=true`; aplicar `20270105120000`; `NEXT_PUBLIC_EVAL_INTEGRAL=3`; correr `POST /api/evaluacion-integral/sincronizar` en dry-run y comparar con la simulación.
+- **Etapa 3:** Gerencia guarda una versión con `reglasActivas=true`; aplicar `20270105150000`; `NEXT_PUBLIC_EVAL_INTEGRAL=3`; correr `POST /api/evaluacion-integral/sincronizar` en dry-run y comparar con la simulación.
 - **Etapa 4:** `notificacionesActivas=true` y `EVAL_INTEGRAL_AVISOS=1`.

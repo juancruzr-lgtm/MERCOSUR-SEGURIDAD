@@ -33,7 +33,7 @@ Título: Evaluación integral, compatibilidad y prevención de incumplimientos (
 - Migraciones **no aplicadas**, cada una con su rollback:
   - `20270105100000_evaluacion_integral_compatibilidad.sql`;
   - `20270105110000_evaluacion_integral_controles_alertas.sql`;
-  - `20270105120000_evaluacion_integral_cron.sql` (etapa 3).
+  - `20270105150000_evaluacion_integral_cron.sql` (etapa 3).
 - RLS en todas las tablas nuevas. Las RPC son security definer y toman la identidad de `auth.uid()`. El vigilador no ve nada.
 - Ningún trigger nuevo rechaza escrituras en `turnos`. No se tocan liquidación, asistencia, fichajes, relevos ni Mi Desempeño.
 - Cuatro etapas separadas:

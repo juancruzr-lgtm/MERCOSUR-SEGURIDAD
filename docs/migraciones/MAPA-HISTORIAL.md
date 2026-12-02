@@ -492,3 +492,17 @@ No se renombra nada en este PR: renombrar un archivo cambia su versión y, una v
 ## Cómo regenerar
 
 El mapa es una foto. Cuando se agregue una migración y se aplique, sumala al JSON (archivo, versión, estado) y subí `piso_version`. El guard (`npm run migraciones:guard`) avisa si un archivo del mapa desaparece o si aparece uno nuevo con número viejo.
+
+## Aplicadas el 02/12/2026 (autorización de Gerencia)
+
+Registradas en `supabase_migrations.schema_migrations` **con la misma versión** que el archivo. Se aplicaron desde el repositorio fijado al commit (`7fd6bd6` / `7d5d6e7`), con el MD5 verificado contra el archivo, en una sola transacción cada una. No se usó `db push`.
+
+| Archivo | Estado | Nota |
+|---|---|---|
+| `20270105100000_evaluacion_integral_compatibilidad.sql` | REGISTRADA_MISMA_VERSION | Evaluación integral, etapa 1 |
+| `20270105110000_evaluacion_integral_controles_alertas.sql` | REGISTRADA_MISMA_VERSION | Alertas, no bloqueos; controles sin activar (`reglasActivas=false`) |
+| `20270105130000_documentacion_aviso_para_confirmar.sql` | REGISTRADA_MISMA_VERSION | Aviso «para confirmar» y seguimiento |
+| `20270105140000_documentacion_habilitar_personal.sql` | REGISTRADA_MISMA_VERSION | Sección Documentación habilitada para el personal; avisos y tarea diaria `documentacion-alertas` |
+| `20270105150000_evaluacion_integral_cron.sql` | PENDIENTE (etapa 3) | Antes `20270105120000`; se renumeró para que quede después de las aplicadas |
+
+Todavía no se suman a `mapa-historial.json`: su versión es mayor que la de las migraciones de diciembre (20261220…20261231) que aún no están clasificadas en el mapa, y el guard las marcaría como viejas. Hay que sumarlas cuando se clasifiquen esas migraciones.

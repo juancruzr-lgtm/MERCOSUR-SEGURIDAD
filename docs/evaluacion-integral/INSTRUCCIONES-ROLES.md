@@ -9,7 +9,11 @@
   - **Guardar borrador** para seguir más tarde;
   - si hay una evaluación anterior, aparece precargada: **ratificala** o cambiá sólo lo que cambió.
 - Restricciones registradas: se cargan desde la ficha. **No impiden asignar.** Generan una alerta crítica y controles.
-- Documentación (Evaluaciones → Documentación y antecedentes): las alertas distinguen lo que le toca al vigilador, a Administración y a un organismo. Mientras la sección Documentación no esté habilitada para el personal, lo pendiente de su constancia no cuenta en su contra.
+- Documentación (Evaluaciones → Documentación y antecedentes): las alertas distinguen lo que le toca al vigilador, a Administración y a un organismo.
+- **Seguimiento de conformidades:** Documentación → Vencimientos → «Documentos para confirmar por la persona». Muestra quién recibió el aviso (en la app y por push), quién abrió, quién respondió y quién sigue pendiente.
+  - Llamar a quienes no tienen push.
+  - Corregir y volver a cargar lo que la persona marque como erróneo.
+  - Decidir qué hacer con los documentos de personas inactivas.
 
 ## Operaciones (etapa 1)
 - Evaluar vigiladores (filtro «Pendientes de Operaciones») y **objetivos** (factores, necesidades por puesto y franja, y si exige credencial).
@@ -20,6 +24,9 @@
   - **Confirmar ubicación:** cuando una supervisión no tiene una ubicación verificable, explicar cómo se verificó la presencia. No se puede confirmar una supervisión propia.
   - **Autorizar excepción:** sólo con fundamento. No se autoriza lo que uno mismo pidió.
   - Los casos «a verificar» por cobertura se resuelven con la regla de cobertura efectiva (fichaje, foto o ronda, constatación, reemplazo).
+
+## Vigiladores
+- Cuando llega el aviso «Tu documentación», entrar a **Mi Legajo → Documentación**, abrir el documento y tocar **Confirmar**, o **Hay un error** si algo está mal.
 
 ## Supervisores
 - Después de cada supervisión, completar la **valoración rápida** de cada vigilador presente. Si marcás «Malo», explicá por qué.

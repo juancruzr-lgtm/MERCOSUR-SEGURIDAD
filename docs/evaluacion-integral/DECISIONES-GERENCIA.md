@@ -10,12 +10,9 @@
 - **Menú lateral:** no se cambia por ahora. El acceso común está en Guardias → Evaluaciones y en el Panel Principal.
 - **Cron:** cada 30 minutos (minutos 7 y 37), y sólo desde la etapa 3.
 
-## Pendientes
-1. **Autorizar la etapa 1** (`ACTIVACION.md`): aplicar las migraciones `20270105100000` y `20270105110000` y encender `NEXT_PUBLIC_EVAL_INTEGRAL=1`. Las etapas 2, 3 y 4 se autorizan por separado.
-2. **Circuito de aceptación documental** (ver `HALLAZGOS.md`). Hoy el personal **no puede** dar su constancia: el módulo «documentacion» está deshabilitado para empleados desde el 09/10, y además el aviso al vigilador y la generación de alertas están apagados. Decidir:
-   - (a) habilitar la sección Documentación para el personal (`legajo_habilitacion`, módulo `documentacion`, `empleados = true`);
-   - (b) si se encienden los avisos documentales a la persona;
-   - (c) comunicar a los vigiladores qué tienen pendiente.
+- **02/12/2026:** se autorizaron el merge del PR 471, la etapa 1, la habilitación de Documentación para el personal y sus avisos. Hecho; ver `ESTADO-PRODUCCION.md`.
 
-   Recién después de verificar que las aceptaciones se registran se puede evaluar la activación de `documentalEfectosDefinitivos`, nunca de forma retroactiva.
-3. **Merge del PR 471:** queda en borrador hasta la autorización expresa.
+## Pendientes
+1. **Etapa 2** (alertas al programar) y **etapa 3** (controles obligatorios + cron `20270105150000`): autorizar cuando haya evaluaciones reales suficientes.
+2. **Penalizaciones documentales definitivas:** decidir después de ver cuántos de los 19 vigiladores avisados responden. Nunca de forma retroactiva.
+3. **Documentos de personas inactivas (33):** Administración decide si los anula; no se avisa a nadie.
