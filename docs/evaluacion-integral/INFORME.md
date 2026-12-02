@@ -1,6 +1,6 @@
 # Evaluación integral, compatibilidad y prevención — informe de traspaso
 
-Rama: `feat/evaluacion-integral-compatibilidad` (worktree `.claude/worktrees/eval-integral`), sin mergear.
+Rama: `feat/evaluacion-integral-compatibilidad`, integrada con main, PR en borrador https://github.com/juancruzr-lgtm/MERCOSUR-SEGURIDAD/pull/471 (sin mergear).
 Compare: https://github.com/juancruzr-lgtm/MERCOSUR-SEGURIDAD/compare/main...feat/evaluacion-integral-compatibilidad
 
 No se aplicó ninguna migración, no se publicó nada, no se activaron reglas ni avisos. Producción sólo se leyó.
@@ -44,3 +44,17 @@ Habilitación legal: si el objetivo la exige, bloquea; ninguna excepción por ca
 - Se instaló `@electric-sql/pglite` 0.2.17 en `node_modules` del repo principal para las pruebas de base (ya estaba declarado en package.json).
 - Mi Desempeño de noviembre: hoy hay 63 evaluaciones publicadas el 02/12 por otra persona (no por esta sesión).
 - No existe tabla de sanciones: los antecedentes se cargan en `eval_antecedentes` (entran «a verificar»).
+
+## Finalización y auditoría (02/12/2026, sesión en la nube)
+Continuación de la orden `ORDEN-FINALIZACION.md`. Entregables en esta carpeta:
+- `HALLAZGOS.md`: auditoría §4, §5, §9, §10, §11, §12, §13 y §19, con qué se corrigió.
+- `PRUEBAS.md`: entorno limpio, resultados, rendimiento §15 y fallas preexistentes.
+- `SIMULACION.md`: datos reales de producción (sólo lectura, agregados) y escenarios hipotéticos, separados.
+- `ACTIVACION.md`, `ROLLBACK.md`, `DECISIONES-GERENCIA.md`, `INSTRUCCIONES-ROLES.md`.
+
+Migraciones nuevas, **no aplicadas**:
+- `20270105110000_evaluacion_integral_bloqueos_controles.sql` (bloqueos en el servidor, evidencia presencial real, eventos);
+- `20270105120000_evaluacion_integral_cron.sql` (cron, etapa 3).
+
+Cada una tiene su rollback en `supabase/rollback/`.
+Pendiente: capturas de pantalla. Requieren la migración aplicada en un entorno con datos (una rama de Supabase), que no está autorizado.
