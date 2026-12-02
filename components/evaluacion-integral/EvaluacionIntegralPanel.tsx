@@ -31,15 +31,23 @@ import { supabase } from '@/lib/supabase'
 import FichaVigilador from './FichaVigilador'
 import { C, Chip, ChipCategoria, ChipRiesgo, Escala, Indicador, Leyenda, Matriz, Radar, btn, btnPrim, caja, h3, input, numero, sub } from './comun'
 
-type Pestana = 'resumen' | 'vigiladores' | 'objetivos' | 'compatibilidad' | 'configuracion'
+export type Pestana = 'resumen' | 'vigiladores' | 'objetivos' | 'compatibilidad' | 'configuracion'
 type Sim = ResultadoSimulacion & { desde: string; dias: number }
 
-export default function EvaluacionIntegralPanel({ rol, usuarioId }: { rol: RolEvaluacion | null; usuarioId: string | null }) {
-  const [pestana, setPestana] = useState<Pestana>('resumen')
+type FiltroVig = Categoria | 'todas' | 'diferencias' | 'documental' | 'pendientes_administracion' | 'pendientes_operaciones'
+
+export default function EvaluacionIntegralPanel({ rol, usuarioId, pestanaInicial, filtroInicial }: {
+  rol: RolEvaluacion | null
+  usuarioId: string | null
+  pestanaInicial?: Pestana
+  filtroInicial?: string
+}) {
+  const [pestana, setPestana] = useState<Pestana>(pestanaInicial ?? 'resumen')
   const [sim, setSim] = useState<Sim | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [cargando, setCargando] = useState(true)
-  const [filtroCat, setFiltroCat] = useState<Categoria | 'todas' | 'diferencias' | 'documental'>('todas')
+  const [filtroCat, setFiltroCat] = useState<FiltroVig>((filtroInicial as FiltroVig) ?? 'todas')
+  useEffect(() => { if (pestanaInicial) { setFichaId(null); setPestana(pestanaInicial); setFiltroCat((filtroInicial as FiltroVig) ?? 'todas') } }, [pestanaInicial, filtroInicial])
   const [fichaId, setFichaId] = useState<string | null>(null)
 
   const cargar = useCallback(async () => {
@@ -155,6 +163,11 @@ function Resumen({ sim, ir }: { sim: Sim; ir: (p: Pestana, f?: any) => void }) {
 
 // ── Vigiladores ─────────────────────────────────────────────────────────────
 
+const ETIQUETA_FILTRO: Record<string, string> = {
+  todas: 'Todas', sin_evaluar: 'Sin evaluar', diferencias: 'Con diferencias', documental: 'Alertas documentales',
+  pendientes_administracion: 'Pendientes de Administración', pendientes_operaciones: 'Pendientes de Operaciones',
+}
+
 function Vigiladores({ sim, filtro, setFiltro, abrir }: { sim: Sim; filtro: string; setFiltro: (f: any) => void; abrir: (id: string) => void }) {
   const [q, setQ] = useState('')
   const filas = sim.filas.filter(f => {
@@ -162,14 +175,16 @@ function Vigiladores({ sim, filtro, setFiltro, abrir }: { sim: Sim; filtro: stri
     if (filtro === 'todas') return true
     if (filtro === 'diferencias') return f.integral.diferencias.length > 0
     if (filtro === 'documental') return !!f.documental && (f.documental.incumple > 0 || !f.documental.credencialVigente || f.documental.alertas.length > 0)
+    if (filtro === 'pendientes_administracion') return !f.fuentes.includes('administracion')
+    if (filtro === 'pendientes_operaciones') return !f.fuentes.includes('operaciones')
     return f.integral.categoria === filtro
   })
   return (
     <div style={caja}>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar" style={{ ...input, minWidth: 180 }} />
-        {['todas', 'A', 'B', 'C', 'sin_evaluar', 'diferencias', 'documental'].map(k => (
-          <button key={k} type="button" onClick={() => setFiltro(k)} style={{ ...btn, borderColor: filtro === k ? C.azul : C.borde }}>{k === 'sin_evaluar' ? 'Sin evaluar' : k === 'todas' ? 'Todas' : k === 'diferencias' ? 'Con diferencias' : k === 'documental' ? 'Alertas documentales' : k}</button>
+        {['todas', 'A', 'B', 'C', 'sin_evaluar', 'diferencias', 'documental', 'pendientes_administracion', 'pendientes_operaciones'].map(k => (
+          <button key={k} type="button" onClick={() => setFiltro(k)} style={{ ...btn, borderColor: filtro === k ? C.azul : C.borde }}>{ETIQUETA_FILTRO[k] ?? k}</button>
         ))}
       </div>
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
