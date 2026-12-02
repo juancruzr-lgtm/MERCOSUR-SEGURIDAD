@@ -8,7 +8,7 @@
   - criterios de 1 a 10; «Sin evaluar» si no lo conocés (no cuenta como cero);
   - **Guardar borrador** para seguir más tarde;
   - si hay una evaluación anterior, aparece precargada: **ratificala** o cambiá sólo lo que cambió.
-- Restricciones registradas: se cargan desde la ficha. **No impiden asignar.** Generan una alerta crítica y controles.
+- **Restricciones** («a qué objetivo no debe ir»): se cargan en la ficha del vigilador o **dentro del mismo formulario de evaluación**, en el bloque «¿Hay algún objetivo, puesto o turno al que no debería ir?». El objetivo se elige de la lista y el puesto es opcional. Marcar «No debe ir (expresa)» cuando el cliente lo pidió. Si la completás, se guarda también al guardar la evaluación. **No impiden asignar:** generan una alerta crítica y controles.
 - Documentación (Evaluaciones → Documentación y antecedentes): las alertas distinguen lo que le toca al vigilador, a Administración y a un organismo.
 - **Seguimiento de conformidades:** Documentación → Vencimientos → «Documentos para confirmar por la persona». Muestra quién recibió el aviso (en la app y por push), quién abrió, quién respondió y quién sigue pendiente.
   - Llamar a quienes no tienen push.

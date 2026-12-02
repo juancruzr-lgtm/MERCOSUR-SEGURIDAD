@@ -60,6 +60,18 @@ export const guardarDisponibilidad = (vigiladorId: string, d: Record<string, boo
     p_coberturas_urgentes: d.coberturas_urgentes ?? null, p_cambio_objetivo: d.cambio_objetivo ?? null, p_observaciones: observaciones,
   })
 
+/** Objetivos activos (para elegir por nombre, no por código). */
+export async function cargarObjetivosActivos(): Promise<Array<{ id: string; nombre: string; cliente: string | null }>> {
+  const { data } = await supabase.from('objetivos').select('id, nombre, cliente').eq('estado', 'activo').order('nombre').limit(1000)
+  return (data as Array<{ id: string; nombre: string; cliente: string | null }>) || []
+}
+
+/** Puestos de un objetivo (restricción opcional a un puesto). */
+export async function cargarPuestosObjetivo(objetivoId: string): Promise<Array<{ id: string; nombre: string }>> {
+  const { data } = await supabase.from('puestos').select('id, nombre').eq('objetivo_id', objetivoId).order('nombre')
+  return (data as Array<{ id: string; nombre: string }>) || []
+}
+
 export const guardarRestriccion = (p: { vigiladorId: string; objetivoId: string | null; puestoId: string | null; franja: string | null; motivo: string; desde: string | null; hasta: string | null; expresa: boolean }) =>
   rpc<string>('eval_restriccion_guardar', {
     p_vigilador_id: p.vigiladorId, p_objetivo_id: p.objetivoId, p_puesto_id: p.puestoId, p_franja: p.franja,
