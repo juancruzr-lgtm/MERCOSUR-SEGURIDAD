@@ -7725,12 +7725,32 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
     const [year, month, day] = fecha.slice(0, 10).split('-').map(Number)
     const [hours, minutes] = hora.split(':').map(Number)
     if (!year || !month || !day || !Number.isFinite(hours) || !Number.isFinite(minutes)) return null
-    return new Date(year, month - 1, day, hours, minutes).getTime()
+    // Hora de Argentina (UTC-3 fijo, sin horario de verano), no la del navegador.
+    return Date.UTC(year, month - 1, day, hours + 3, minutes)
   }
   const pasoVentanaFichaje = (turno: Turno) => {
     const inicio = fechaHoraMs(turno.fecha, turno.hora_inicio)
     return inicio === null ? false : Date.now() > inicio + 60 * 60000
   }
+  // "En curso" = fichaje vigente con entrada y sin NINGUNA salida. La salida
+  // puede estar en hora_salida_final (cierre automático o corrección), no sólo
+  // en hora_salida_real: mirar sólo la real dejaba "en curso" para siempre los
+  // turnos cerrados por el sistema. Un registro anulado o un turno sin
+  // obligación (reemplazado/anulado/cancelado) no está en curso.
+  const registroEnCurso = (turno: Turno | undefined, registro?: RegistroAsistencia | null) =>
+    Boolean(registro)
+    && !(registro as any).registro_anulado_at
+    && !ESTADOS_SIN_OBLIGACION.has(turno?.estado || '')
+    && Boolean(registro!.hora_entrada_final ?? registro!.hora_entrada_real)
+    && !(registro!.hora_salida_final ?? registro!.hora_salida_real)
+  // Turno sin registro que sigue pendiente de fichaje: con obligación, con
+  // vigilador, pasado el plazo y sin día clasificado. Un turno con registro
+  // (fichaje, carga manual con horas, confirmación) no es "sin fichar".
+  const turnoSinFicharPendiente = (turno: Turno, novedad: unknown) =>
+    !ESTADOS_SIN_OBLIGACION.has(turno.estado || '')
+    && Boolean(turno.guardia_id)
+    && pasoVentanaFichaje(turno)
+    && !novedad
   const registroPrincipal = (turno: Turno, guardiaId?: string | null) =>
     selectRegistroPrincipal(registrosPorTurno.get(turno.id) || [], guardiaId)
   const estadoPlanilla = (turno: Turno, registro?: RegistroAsistencia) => {
@@ -7757,8 +7777,8 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
     const obs: string[] = []
     if (!turno.guardia_id) obs.push('Descubierto')
     if (registro?.tipo_registro === 'carga_manual') obs.push((registro as any)?.origen === 'reporte' ? 'Carga manual (desde reporte)' : 'Carga manual')
-    if (turno.guardia_id && !registroTieneEntradaConfirmada(registro ?? {}) && pasoVentanaFichaje(turno)) obs.push('Sin fichar')
-    if (registro?.hora_entrada_real && !registro.hora_salida_real) obs.push('En curso')
+    if (registro?.tipo_registro !== 'carga_manual' && !registroTieneEntradaConfirmada(registro ?? {}) && turnoSinFicharPendiente(turno, null)) obs.push('Sin fichar')
+    if (registroEnCurso(turno, registro)) obs.push('En curso')
     if (turno && registro && calcularMinutosTardanzaRegistro(turno, registro) > 0) obs.push('Llegada tarde')
     if (registro?.alerta_entrada === 'anticipada') obs.push('Entrada anticipada')
     if (registro?.alerta_salida === 'anticipada') obs.push('Salida anticipada')
@@ -7834,8 +7854,8 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       // Un día ya clasificado no es un "sin fichar" pendiente: alguien de
       // Administración ya dijo qué pasó, y el contador del mes mide lo que
       // FALTA resolver antes de liquidar.
-      _sinFichar: !tieneEntrada && horasLiquidables === 0 && Boolean(turno.guardia_id) && pasoVentanaFichaje(turno) && !novedadDia,
-      _enCurso: Boolean(registro?.hora_entrada_real && !registro?.hora_salida_real),
+      _sinFichar: !tieneEntrada && horasLiquidables === 0 && turnoSinFicharPendiente(turno, novedadDia),
+      _enCurso: registroEnCurso(turno, registro),
       _tarde: tieneEntrada && calcularMinutosTardanzaRegistro(turno, registro) > 0,
       _estadoCalendario: 'trabajado' as string,
       // El día está clasificado y no se trabajó: la fila es una ausencia
@@ -7972,7 +7992,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       _cubierto: Boolean(registro.hora_entrada_real && (registro.hora_salida_final ?? registro.hora_salida_real)),
       _sinFichar: false,
       _descubierto: false,
-      _enCurso: Boolean(registro.hora_entrada_real && !(registro.hora_salida_final ?? registro.hora_salida_real)),
+      _enCurso: registroEnCurso(turno, registro),
     }
   }) as any[]
 
@@ -8019,7 +8039,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       _novedadDia: novedadTurno,
       _ausencia: Boolean(novedadTurno) && esAusencia(novedadTurno?.tipo || ''),
       // Clasificado = ya resuelto: deja de contar como "sin fichar" pendiente.
-      _sinFichar: !esTransicion && Boolean(turno.guardia_id) && pasoVentanaFichaje(turno) && !novedadTurno,
+      _sinFichar: !esTransicion && turnoSinFicharPendiente(turno, novedadTurno),
       // Un objetivo pausado no genera obligacion de cobertura: no hay puesto
       // descubierto que marcar en la planilla.
       _descubierto: !esTransicion && turnoSinCoberturaOperativa(turno)
@@ -8399,7 +8419,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
         'Horas Totales': horasReales.toFixed(2),
         'Horas Reales': horasReales.toFixed(2),
         'Horas Liquidables': horasLiquidables.toFixed(2),
-        'En Curso': regs.filter((r: RegistroAsistencia) => r.hora_entrada_real && !r.hora_salida_real).length,
+        'En Curso': regs.filter((r: RegistroAsistencia) => registroEnCurso(turnoPorId.get(r.turno_id), r)).length,
         Tardanzas: regs.filter((r: RegistroAsistencia) => r.alerta_entrada === 'tarde').length,
         'Salidas Anticipadas': regs.filter((r: RegistroAsistencia) => r.alerta_salida === 'anticipada').length,
         'Feriados Cubiertos': feriados.feriadosCubiertos,
@@ -8460,8 +8480,18 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       const horasLiquidablesSinReg = turnosSinRegObj.reduce((s: number, t: Turno) =>
         esCapacitacion(t.tipo_evento) ? s : s + resolverLineaLiquidacion(t, null).horasLiquidables, 0)
       const horasLiquidables = horasLiquidablesConReg + horasLiquidablesSinReg
-      const turnosEnCurso = regs.filter((r: RegistroAsistencia) => r.hora_entrada_real && !r.hora_salida_real).length
-      const turnosSinFichar = ts.filter((t: Turno) => t.guardia_id && !regs.some((r: RegistroAsistencia) => r.turno_id === t.id && r.hora_entrada_real)).length
+      // Mismo criterio que la Planilla objetivo (filasConRegistro / filasVacias):
+      // en curso = fichaje vigente sin ninguna salida; sin fichar = turno del
+      // objetivo sin registro, con obligación, pasado el plazo y sin día
+      // clasificado. Antes contaba turnos anulados, cargas manuales con horas
+      // y cierres automáticos, y un mes cerrado seguía con pendientes falsos.
+      const turnosEnCurso = regs.filter((r: RegistroAsistencia) => registroEnCurso(turnoPorId.get(r.turno_id), r)).length
+      const turnosSinFichar = ts.filter((t: Turno) => {
+        if (porTurnoO.has(t.id)) return false
+        if (t.estado === 'cubierto' && esPeriodoTransicion(t.fecha)) return false
+        const novedad = t.guardia_id ? novedadDelDia(novedadesLaborales as NovedadDia[], t.guardia_id, t.fecha) : null
+        return turnoSinFicharPendiente(t, novedad)
+      }).length
       // Mismo criterio que el resto: un objetivo pausado no acumula descubiertos.
       const turnosDescubiertos = objetivoEstaOperativo(o)
         ? ts.filter((t: Turno) => turnoSinCoberturaOperativa(t)).length
