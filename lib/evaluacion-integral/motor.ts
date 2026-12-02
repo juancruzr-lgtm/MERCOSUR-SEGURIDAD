@@ -89,6 +89,8 @@ export interface DatosMotor {
    * aceptación no se le imputa. undefined = habilitada (pruebas).
    */
   aceptacionDocumentalHabilitada?: boolean
+  /** Fecha del aviso «para confirmar» por documento (el plazo corre desde ahí). */
+  avisosConformidad?: Record<string, string>
 }
 
 // ── Lectura ────────────────────────────────────────────────────────────────
@@ -126,7 +128,7 @@ export async function cargarDatosMotor(cli: SupabaseClient, p: { periodo: string
   const desdePeriodo = periodoMenos(p.periodo, 2)
   const desdeRapidas = new Date(new Date(`${p.fechaIso}T12:00:00-03:00`).getTime() - 60 * 86400000).toISOString()
 
-  const [cfg, ao, sup, rap, des, ant, res, disp, cred, eo, dt, dd, ds, ht, hp, hab] = await Promise.all([
+  const [cfg, ao, sup, rap, des, ant, res, disp, cred, eo, dt, dd, ds, ht, hp, hab, avc] = await Promise.all([
     cli.rpc('eval_integral_config_vigente').then(r => r, e => ({ data: null, error: e })),
     leerTodo<FilaFuenteAO>((a, b) => cli.from('eval_vigilador_fuente').select('id, fuente, periodo, vigilador_id, evaluador_id, competencias, criterios, observaciones, estado, updated_at').gte('periodo', desdePeriodo).lte('periodo', p.periodo).range(a, b)),
     leerTodo<FilaSupervisionMensual>((a, b) => cli.from('evaluaciones_vigilador_supervisor').select('*').gte('periodo', desdePeriodo).lte('periodo', p.periodo).range(a, b)),
@@ -146,6 +148,7 @@ export async function cargarDatosMotor(cli: SupabaseClient, p: { periodo: string
     // ¿El vigilador puede responder en la app? Ante cualquier duda, se considera que no (no se le imputa).
     Promise.resolve(cli.from('legajo_habilitacion').select('empleados').eq('modulo', 'documentacion').maybeSingle())
       .then(r => (r as { data: { empleados?: boolean } | null }).data?.empleados === true, () => false),
+    leerTodo<{ documento_id: string; creada_at: string }>((a, b) => cli.from('documentacion_alertas').select('documento_id, creada_at').eq('motivo', 'para_confirmar').range(a, b)),
   ])
 
   const disponibilidad: Record<string, Disponibilidad> = {}
@@ -180,6 +183,7 @@ export async function cargarDatosMotor(cli: SupabaseClient, p: { periodo: string
     tramites,
     credenciales: cred.filas,
     aceptacionDocumentalHabilitada: hab,
+    avisosConformidad: avc.faltante ? undefined : Object.fromEntries(avc.filas.map(x => [x.documento_id, x.creada_at])),
   }
 }
 
@@ -215,7 +219,7 @@ export function documentalPorVigilador(d: DatosMotor, hoy: string): Record<strin
   for (const id of Array.from(ids)) {
     r[id] = evaluarDocumental({
       tipos: d.docTipos, documentos: docs[id] || [], situaciones: sits[id] || [], hoy,
-      graciaDias: d.config.graciaDocumentalDias, efectosDefinitivos: d.config.documentalEfectosDefinitivos, aceptacionHabilitada: d.aceptacionDocumentalHabilitada !== false, tramite: tram[id] || null, credenciales: creds[id] || [],
+      graciaDias: d.config.graciaDocumentalDias, efectosDefinitivos: d.config.documentalEfectosDefinitivos, aceptacionHabilitada: d.aceptacionDocumentalHabilitada !== false, avisosConformidad: d.avisosConformidad, tramite: tram[id] || null, credenciales: creds[id] || [],
     })
   }
   return r

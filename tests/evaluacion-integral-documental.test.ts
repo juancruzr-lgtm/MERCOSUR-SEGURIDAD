@@ -140,6 +140,18 @@ describe('cumplimiento documental: estado efectivo ≠ responsabilidad', () => {
     expect(evaluarDocumental(base({ tipos: t, documentos: dni, hoy: '2026-12-20' })).items[0].efecto).toBe('incumple')
   })
 
+  it('el plazo de la constancia corre desde el aviso, no desde la carga; sin aviso no corre', () => {
+    const t = [tipo('dni', { sube_vigilador: false })]
+    const dni = [doc('dni', 'pendiente_aceptacion', { origen: 'administracion', creado_at: '2026-11-18T12:00:00Z' })]
+    const id = dni[0].id
+    const sinAviso = evaluarDocumental(base({ tipos: t, documentos: dni, hoy: '2026-12-20', avisosConformidad: {} }))
+    expect(sinAviso.items[0]).toMatchObject({ efecto: 'neutral', responsable: 'administracion' })
+    const avisado = evaluarDocumental(base({ tipos: t, documentos: dni, hoy: '2026-12-10', avisosConformidad: { [id]: '2026-12-03T11:07:00Z' } }))
+    expect(avisado.items[0]).toMatchObject({ efecto: 'neutral', responsable: 'vigilador' })
+    const vencido = evaluarDocumental(base({ tipos: t, documentos: dni, hoy: '2026-12-20', avisosConformidad: { [id]: '2026-12-03T11:07:00Z' } }))
+    expect(vencido.items[0].efecto).toBe('incumple')
+  })
+
   it('no corresponde no cuenta; sin tipos → nota null', () => {
     const r = evaluarDocumental(base({ tipos: [tipo('codem')], situaciones: [{ tipo: 'codem', situacion: 'no_corresponde', motivo: 'x' }] }))
     expect(r.items[0].efecto).toBe('no_cuenta')

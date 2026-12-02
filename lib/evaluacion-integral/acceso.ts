@@ -80,22 +80,28 @@ export function puedeIntervenirControl(rol: RolEvaluacion | null): boolean {
  */
 export type EtapaInterfaz = 0 | 1 | 2 | 3
 
-export function etapaEvaluacionIntegral(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL): EtapaInterfaz {
+/**
+ * Etapa 1 AUTORIZADA por Gerencia (02/12/2026): sin variable definida rige la
+ * etapa 1. Para apagar la interfaz: NEXT_PUBLIC_EVAL_INTEGRAL=0.
+ */
+export const ETAPA_AUTORIZADA = '1'
+
+export function etapaEvaluacionIntegral(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL ?? ETAPA_AUTORIZADA): EtapaInterfaz {
   return valor === '1' ? 1 : valor === '2' ? 2 : valor === '3' ? 3 : 0
 }
 
 /** Etapa 1: el acceso «Evaluación integral» y los formularios. */
-export function evaluacionIntegralVisible(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL): boolean {
+export function evaluacionIntegralVisible(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL ?? ETAPA_AUTORIZADA): boolean {
   return etapaEvaluacionIntegral(valor) >= 1
 }
 
 /** Etapa 2: advertencia al programar y simulación de controles. */
-export function simulacionVisible(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL): boolean {
+export function simulacionVisible(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL ?? ETAPA_AUTORIZADA): boolean {
   return etapaEvaluacionIntegral(valor) >= 2
 }
 
 /** Etapa 3: controles obligatorios en Revisión Operativa y en la app del supervisor. */
-export function controlesVisibles(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL): boolean {
+export function controlesVisibles(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL ?? ETAPA_AUTORIZADA): boolean {
   return etapaEvaluacionIntegral(valor) >= 3
 }
 

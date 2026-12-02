@@ -94,6 +94,12 @@ export interface EntradaDocumental {
    * aceptación no se le imputa (falla o configuración del sistema, no del vigilador).
    */
   aceptacionHabilitada?: boolean
+  /**
+   * Fecha del aviso «para confirmar» por documento (documentacion_alertas).
+   * Si se informa, el plazo de la constancia corre desde el aviso y no desde
+   * la carga; sin aviso todavía, no corre. undefined = criterio anterior.
+   */
+  avisosConformidad?: Record<string, string>
   tramite?: TramiteHabilitacion | null
   credenciales?: CredencialRegistrada[]
 }
@@ -181,8 +187,16 @@ function itemDe(t: TipoDocumento, e: EntradaDocumental): ItemDocumental {
     if (p.estado === 'pendiente_aceptacion' && e.aceptacionHabilitada === false && (base === 'vencido' || base === 'falta' || base === 'no_cargado')) {
       return it('neutral', 'administracion', `${que} La sección Documentación no está habilitada para el personal: no puede dar su constancia en la app.`, desde, base === 'vencido' ? 'vencido' : 'falta')
     }
+    let desdePlazo = desde
+    if (p.estado === 'pendiente_aceptacion' && e.avisosConformidad) {
+      const aviso = e.avisosConformidad[p.id]
+      if (!aviso && (base === 'vencido' || base === 'falta' || base === 'no_cargado')) {
+        return it('neutral', 'administracion', `${que} Todavía no recibió el aviso: el plazo no empezó.`, null, base === 'vencido' ? 'vencido' : 'falta')
+      }
+      desdePlazo = fechaDe(aviso)
+    }
     if (base === 'vencido' || base === 'falta' || base === 'no_cargado') {
-      return it(vencido(desde) ? 'incumple' : 'neutral', 'vigilador', vencido(desde) ? `${que} Pasó el plazo de ${e.graciaDias} días.` : `${que} En plazo.`, desde, base === 'vencido' ? 'vencido' : 'falta')
+      return it(vencido(desdePlazo) ? 'incumple' : 'neutral', 'vigilador', vencido(desdePlazo) ? `${que} Pasó el plazo de ${e.graciaDias} días.` : `${que} En plazo.`, desdePlazo, base === 'vencido' ? 'vencido' : 'falta')
     }
   }
 
