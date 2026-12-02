@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { fechaCorta, fechaHora } from '@/lib/documentacion'
 import { cargarVencimientos, configurarAlertas, textoDias } from '@/lib/documentacion-alertas'
 import type { ConfigAlertas, ReporteVencimientos } from '@/lib/documentacion-alertas'
+import SeguimientoConformidades from './SeguimientoConformidades'
 
 const card: React.CSSProperties = { background: '#111827', border: '1px solid #1e2d42', borderRadius: 10, padding: 14, marginBottom: 10, minWidth: 0, boxSizing: 'border-box' }
 const chip = (a: boolean): React.CSSProperties => ({
@@ -71,6 +72,7 @@ export default function VencimientosDocumentacion() {
 
   return (
     <>
+      <SeguimientoConformidades />
       {datos.puede_configurar
         ? <Interruptor key={JSON.stringify(datos.config)} cfg={datos.config} onGuardado={() => void cargar()} />
         : <div style={{ fontSize: 12.5, color: '#94a3b8', margin: '0 2px 10px' }}>

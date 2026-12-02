@@ -43,7 +43,7 @@ export interface AlertaPersona {
   id: number
   tipo: string
   tipo_nombre: string
-  motivo: 'vencido' | 'por_vencer' | 'faltante' | 'solicitado'
+  motivo: 'vencido' | 'por_vencer' | 'faltante' | 'solicitado' | 'para_confirmar'
   vence_el: string | null
 }
 
@@ -71,11 +71,39 @@ export async function marcarAlertaVista(id: number): Promise<void> {
   await supabase.rpc('documentacion_alerta_vista', { p_id: id })
 }
 
+export interface SeguimientoConformidad {
+  documento_id: string
+  empleado_id: string
+  nombre: string
+  apellido: string
+  legajo: string | null
+  persona_activa: boolean
+  tipo: string
+  tipo_nombre: string
+  cargado_at: string | null
+  aviso_at: string | null
+  aviso_visto_at: string | null
+  push_at: string | null
+  abierto_at: string | null
+  respondido_at: string | null
+  respuesta: string | null
+  estado: string
+  situacion: 'pendiente' | 'respondio' | 'sin_aviso' | 'persona_inactiva'
+}
+
+/** Quién recibió el aviso de «para confirmar», quién lo abrió, quién respondió y quién sigue pendiente. */
+export async function cargarSeguimientoConformidades(): Promise<{ filas: SeguimientoConformidad[]; error: string | null }> {
+  const { data, error } = await supabase.rpc('documentacion_seguimiento_conformidades')
+  if (error) return { filas: [], error: mensaje(error, 'No se pudo cargar el seguimiento') }
+  return { filas: (data as SeguimientoConformidad[]) ?? [], error: null }
+}
+
 /** Texto de una alerta para la persona. */
 export function textoAlerta(a: AlertaPersona): string {
   if (a.motivo === 'vencido') return `${a.tipo_nombre}: venció el ${fechaCorta(a.vence_el)}. Subí el nuevo.`
   if (a.motivo === 'por_vencer') return `${a.tipo_nombre}: vence el ${fechaCorta(a.vence_el)}.`
   if (a.motivo === 'solicitado') return `Administración te pidió: ${a.tipo_nombre}.`
+  if (a.motivo === 'para_confirmar') return `Administración cargó tu ${a.tipo_nombre}: abrilo y confirmá que es correcto, o avisá si hay un error.`
   return `Falta en tu legajo: ${a.tipo_nombre}.`
 }
 

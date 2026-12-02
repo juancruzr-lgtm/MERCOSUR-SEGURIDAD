@@ -120,6 +120,11 @@ import ControlImagenesIAPanel from '@/components/ia/ControlImagenesIAPanel'
 import ControlSupervisionesPanel from '@/components/supervisiones/ControlSupervisionesPanel'
 import ControlPreventivoPanel from '@/components/control-preventivo/ControlPreventivoPanel'
 import { controlPreventivoVisible } from '@/lib/control-preventivo'
+import EvaluacionIntegralPanel, { type Pestana as PestanaEvalIntegral } from '@/components/evaluacion-integral/EvaluacionIntegralPanel'
+import EvaluacionesHub from '@/components/evaluacion-integral/EvaluacionesHub'
+import TarjetaEvaluaciones from '@/components/evaluacion-integral/TarjetaEvaluaciones'
+import ControlesPreventivos from '@/components/evaluacion-integral/ControlesPreventivos'
+import { controlesVisibles, evaluacionIntegralVisible, rolEvaluacionIntegral, veTodo as veTodoEvaluacion } from '@/lib/evaluacion-integral/acceso'
 import SalidasAnticipadasPanel from '@/components/supervisiones/SalidasAnticipadasPanel'
 import EvaluacionSupervisoresPanel from '@/components/supervisiones/EvaluacionSupervisoresPanel'
 import EvaluacionVigiladoresAvance from '@/components/desempeno/EvaluacionVigiladoresAvance'
@@ -1117,6 +1122,12 @@ function Dashboard({ guardias, objetivos, turnos, registros, novedades, onNaviga
         />
       </div>
 
+      {/* ── 4 bis. EVALUACIONES (§4, detrás de NEXT_PUBLIC_EVAL_INTEGRAL) ──
+          Indicadores clicables; se oculta sola si el rol no tiene acceso. */}
+      {evaluacionIntegralVisible() && (
+        <TarjetaEvaluaciones onIr={(label, pestana, filtro) => onNavigate?.('guardias', { tipo:'evaluacion_integral', label, pestana, filtro })} />
+      )}
+
       {/* ── 5. CONTROL DE PLANILLAS ─────────────────────────────────────── */}
       <div style={{ ...alertBox, marginTop:16 }}>
         <ControlPlanillasPanel
@@ -1468,7 +1479,7 @@ function DelegacionGerenciaControl({ usuarioId, otorganteId, guardias }: { usuar
   )
 }
 
-function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin, usuarioId, rol, puedePleno, puedeOperativo, user }: any) {
+function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin, usuarioId, rol, puedePleno, puedeOperativo, user, onNavigate, veLegajoSupervisores }: any) {
   const router = useRouter()
   const [modal, setModal] = useState(false)
   // Registrar baja: el mismo procedimiento que el Legajo (components/bajas/RegistrarBaja).
@@ -1504,13 +1515,23 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
   const [busquedaGuardias, setBusquedaGuardias] = useState('')
   // Desempeno vive aca, dentro de Guardias/Empleados: es otra forma de mirar a
   // la misma gente, no una aplicacion aparte.
-  const [vista, setVista] = useState<'empleados' | 'desempeno' | 'gerencia' | 'evaluacion_supervisor'>('empleados')
+  const [vista, setVista] = useState<'empleados' | 'evaluaciones' | 'desempeno' | 'gerencia' | 'evaluacion_supervisor' | 'evaluacion_integral'>('empleados')
+  // Acceso común «Evaluaciones» (§4): la pestaña/filtro del panel integral a la que se entra.
+  const [destinoEval, setDestinoEval] = useState<{ pestana?: PestanaEvalIntegral; filtro?: string }>({})
+  // Evaluación integral (orden de Gerencia 12/2026): detrás de NEXT_PUBLIC_EVAL_INTEGRAL.
+  const rolEvalIntegral = rolEvaluacionIntegral(user)
+  const veEvalIntegral = evaluacionIntegralVisible() && veTodoEvaluacion(rolEvalIntegral)
 
   // El Panel Principal entra directo al detalle de la evaluación. Sin esto, el
   // "Ver detalle →" dejaba al usuario en la lista de empleados teniendo que
   // adivinar cuál de las tres pestañas era la que había pedido.
   useEffect(() => {
     if (filtroActivo?.tipo === 'evaluacion') setVista('gerencia')
+    if (filtroActivo?.tipo === 'evaluacion_integral' && veEvalIntegral) {
+      setDestinoEval({ pestana: filtroActivo.pestana, filtro: filtroActivo.filtro })
+      setVista(filtroActivo.pestana ? 'evaluacion_integral' : 'evaluaciones')
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtroActivo])
 
   // Cumplimiento Operativo en la tabla principal: verlo no puede exigir entrar
@@ -2134,14 +2155,16 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
     <div style={{ display:'flex', gap:8, marginBottom:14, flexWrap:'wrap' }}>
       {([
         { id:'empleados' as const, texto:'Empleados' },
+        ...(veEvalIntegral ? [{ id:'evaluaciones' as const, texto:'Evaluaciones' }] : []),
         { id:'desempeno' as const, texto:'Cumplimiento operativo' },
         { id:'gerencia' as const, texto:'Tablero de Gerencia' },
         { id:'evaluacion_supervisor' as const, texto:'Evaluación por supervisor' },
+        ...(veEvalIntegral ? [{ id:'evaluacion_integral' as const, texto:'Evaluación integral' }] : []),
       ]).map(op => (
         <button
           key={op.id}
           type="button"
-          onClick={() => setVista(op.id)}
+          onClick={() => { if (op.id === 'evaluacion_integral') setDestinoEval({}); setVista(op.id) }}
           style={{
             ...S.btn, fontSize:12.5, padding:'7px 14px', fontWeight:700,
             border: vista === op.id ? '1px solid #38bdf8' : '1px solid #334155',
@@ -2157,6 +2180,39 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
 
   // Evaluación de vigiladores por supervisor (planilla R 6.2 (3)): avance para
   // Administración y Gerencia; Gerencia además evalúa desde acá.
+  if (vista === 'evaluaciones' && veEvalIntegral) {
+    return (
+      <div>
+        <div style={{ marginBottom:20 }}>
+          <div style={S.title}>Guardias / Empleados</div>
+          <div style={S.sub2}>Evaluaciones</div>
+        </div>
+        {conmutadorVista}
+        <EvaluacionesHub
+          veLegajoSupervisores={Boolean(veLegajoSupervisores)}
+          ir={d => {
+            if ('vista' in d) setVista(d.vista)
+            else if ('menu' in d) onNavigate?.(d.menu)
+            else { setDestinoEval({ pestana: d.pestana, filtro: d.filtro }); setVista('evaluacion_integral') }
+          }}
+        />
+      </div>
+    )
+  }
+
+  if (vista === 'evaluacion_integral' && veEvalIntegral) {
+    return (
+      <div>
+        <div style={{ marginBottom:20 }}>
+          <div style={S.title}>Guardias / Empleados</div>
+          <div style={S.sub2}>Evaluación integral, compatibilidad y prevención de incumplimientos</div>
+        </div>
+        {conmutadorVista}
+        <EvaluacionIntegralPanel rol={rolEvalIntegral} usuarioId={usuarioId ?? null} pestanaInicial={destinoEval.pestana} filtroInicial={destinoEval.filtro} />
+      </div>
+    )
+  }
+
   if (vista === 'evaluacion_supervisor') {
     return (
       <div>
@@ -13466,6 +13522,12 @@ function RevisionOperativa({ guardias, objetivos, turnos, registros, setTurnos, 
         <button type="button" style={{ ...S.btn, ...S.btnSecondary }} onClick={limpiarFiltro}>Quitar filtro</button>
       </div>}
 
+      {/* Evaluación integral (§16-§17): controles preventivos obligatorios,
+          excepciones y asignaciones futuras con riesgo. Detrás de NEXT_PUBLIC_EVAL_INTEGRAL. */}
+      {controlesVisibles() && veTodoEvaluacion(rolEvaluacionIntegral(user)) && (
+        <ControlesPreventivos modo="revision" rol={rolEvaluacionIntegral(user)} usuarioId={user?.id ?? null} />
+      )}
+
       {/* Una ronda pausada NO genera alerta: sin este bloque, la ausencia de
           alertas acá es indistinguible de una ronda cumplida. */}
       <RondasPausadasPlegable estilo={{ background:alpha(brandColors.surface, 0.92), border:`1px solid ${brandColors.border}`, borderRadius:8, padding:16, marginBottom:24 }} />
@@ -14753,7 +14815,7 @@ const esGuardia = esRolGuardia(user.rol)
               {user?.id && <AvisoEstatuto empleadoId={user.id} destino="/estatuto" />}
               <BotonVolver page={page} onVolver={volverSeccion} />
               {page === 'dashboard' && <Dashboard guardias={guardias} objetivos={objetivos} turnos={turnos} registros={registros} novedades={novedades} onNavigate={navegarConFiltro} />}
-              {page === 'guardias' && <Guardias guardias={guardias} setGuardias={setGuardias} filtroActivo={filtros.guardias} limpiarFiltro={() => limpiarFiltro('guardias')} esAdmin={alcanceDe(user) === 'todas'} usuarioId={user?.id ?? null} rol={user?.rol ?? null} puedePleno={tieneCapacidad(user, 'gestionar_personal')} puedeOperativo={tieneCapacidad(user, 'gestionar_personal_operativo')} user={user} />}
+              {page === 'guardias' && <Guardias guardias={guardias} setGuardias={setGuardias} filtroActivo={filtros.guardias} limpiarFiltro={() => limpiarFiltro('guardias')} esAdmin={alcanceDe(user) === 'todas'} usuarioId={user?.id ?? null} rol={user?.rol ?? null} puedePleno={tieneCapacidad(user, 'gestionar_personal')} puedeOperativo={tieneCapacidad(user, 'gestionar_personal_operativo')} user={user} onNavigate={elegirSeccion} veLegajoSupervisores={veLegajoSupervisores} />}
               {page === 'objetivos' && <Objetivos objetivos={objetivos} setObjetivos={setObjetivos} turnos={turnos} checklistPlantillas={checklistPlantillas} zonasOperativas={zonasOperativas} filtroActivo={filtros.objetivos} limpiarFiltro={() => limpiarFiltro('objetivos')} guardias={guardias} registros={registros} supervisiones={supervisionesAdmin} novedades={novedades} user={user} onNavigate={navegarConFiltro} />}
               {page === 'turnos' && <Turnos turnos={turnos} setTurnos={setTurnos} guardias={guardias} objetivos={objetivos} registros={registros} filtroActivo={filtros.turnos} limpiarFiltro={() => limpiarFiltro('turnos')} user={user} />}
               {page === 'asistencia' && <Asistencia registros={registros} setRegistros={setRegistros} turnos={turnos} setTurnos={setTurnos} guardias={guardias} objetivos={objetivos} supervisiones={supervisionesAdmin} filtroActivo={filtros.asistencia} limpiarFiltro={() => limpiarFiltro('asistencia')} user={user} esAdmin />}

@@ -48,6 +48,9 @@ import { alertaEstaIntervenida, calcularMinutosTardanzaRegistro, claveOcurrencia
 import type { AccionIntervencionOperativa, TipoAlertaOperativa as TipoAlertaOperativaCompartida } from '@/lib/revision-operativa'
 import AvisoEstatuto from '@/components/estatuto/AvisoEstatuto'
 import EvaluacionVigiladoresSupervisor from '@/components/supervisor/EvaluacionVigiladoresSupervisor'
+import ValoracionRapida from '@/components/evaluacion-integral/ValoracionRapida'
+import ControlesPreventivos from '@/components/evaluacion-integral/ControlesPreventivos'
+import { controlesVisibles, evaluacionIntegralVisible } from '@/lib/evaluacion-integral/acceso'
 import ExcepcionAsistenciaPaso from '@/components/asistencia/ExcepcionAsistenciaPaso'
 import { esConfirmacionSinEvidencia } from '@/lib/excepcion-asistencia'
 import { COLUMNAS_USUARIO, cargarDatosPersonales, conDatosPersonales } from '@/lib/usuarios-columnas'
@@ -2292,6 +2295,9 @@ export default function SupervisorMobile({ user }: any) {
     )
   }
 
+  // Evaluación integral (§8): valoración rápida opcional después de guardar.
+  const [valoracionPendiente, setValoracionPendiente] = useState<{ supervisionId: string; objetivoId: string; nombre?: string } | null>(null)
+
   const guardarSupervision = async () => {
     setError('')
     setMensaje('')
@@ -2383,6 +2389,7 @@ export default function SupervisorMobile({ user }: any) {
       if (!supervisionNueva) throw new Error('No se pudo crear la supervisión.')
 
       supervisionCreadaId = supervisionNueva.id
+      if (evaluacionIntegralVisible()) setValoracionPendiente({ supervisionId: supervisionNueva.id, objetivoId: objetivoSupervision.id, nombre: objetivoSupervision.nombre })
 
       const fotosRegistradas: SupervisionFoto[] = []
       let avisoFotos = ''
@@ -3420,6 +3427,13 @@ export default function SupervisorMobile({ user }: any) {
         {/* Evaluación mensual de vigiladores de su zona (planilla R 6.2 (3)).
             Tarjeta fija mientras falten: insiste sin bloquear nada. */}
         {!loading && user?.id && <EvaluacionVigiladoresSupervisor />}
+
+        {/* Evaluación integral (detrás de NEXT_PUBLIC_EVAL_INTEGRAL): valoración
+            rápida de la supervisión recién guardada y controles obligatorios propios. */}
+        {!loading && user?.id && valoracionPendiente && (
+          <ValoracionRapida supervisionId={valoracionPendiente.supervisionId} objetivoId={valoracionPendiente.objetivoId} objetivoNombre={valoracionPendiente.nombre} onCerrar={() => setValoracionPendiente(null)} />
+        )}
+        {!loading && user?.id && controlesVisibles() && <ControlesPreventivos modo="supervisor" rol="supervisor" usuarioId={user.id} />}
 
         {loading ? (
           <div style={empty}>Cargando operación...</div>
