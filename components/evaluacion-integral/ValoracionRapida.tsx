@@ -3,8 +3,9 @@
 /**
  * Valoración rápida en cada supervisión (§8), en la app del supervisor.
  *
- * Aparece después de guardar la supervisión: por cada vigilador que cubre el
- * objetivo ese día, cinco ítems Bueno / Regular / Malo / No observado.
+ * Aparece después de guardar la supervisión: por cada vigilador que está DE
+ * TURNO en el objetivo en el momento de la supervisión (no todos los del día),
+ * cinco ítems Bueno / Regular / Malo / No observado.
  * «Malo» exige una explicación (la base vuelve a validarlo). No es una quinta
  * fuente: alimenta la fuente Supervisión sólo en lo que la mensual no cubre.
  * Se puede cargar hasta 24 h después; omitirla no bloquea nada.
@@ -17,7 +18,7 @@ import { supabase } from '@/lib/supabase'
 
 const OPCIONES: Array<[ValorRapido, string, string]> = [['bueno', 'Bueno', '#10b981'], ['regular', 'Regular', '#f59e0b'], ['malo', 'Malo', '#f87171'], ['no_observado', 'No obs.', '#64748b']]
 
-export default function ValoracionRapida({ supervisionId, objetivoId, objetivoNombre, onCerrar }: { supervisionId: string; objetivoId: string; objetivoNombre?: string; onCerrar: () => void }) {
+export default function ValoracionRapida({ supervisionId, objetivoNombre, onCerrar }: { supervisionId: string; objetivoId: string; objetivoNombre?: string; onCerrar: () => void }) {
   const [vigiladores, setVigiladores] = useState<Array<{ id: string; nombre: string }>>([])
   const [actual, setActual] = useState<string | null>(null)
   const [v, setV] = useState<Record<string, ValorRapido | null>>({})
@@ -26,20 +27,18 @@ export default function ValoracionRapida({ supervisionId, objetivoId, objetivoNo
   const [error, setError] = useState<string | null>(null)
   const [guardando, setGuardando] = useState(false)
 
+  // Sólo quienes estaban de turno en el objetivo en el momento de la supervisión
+  // (lo calcula la base: horario del turno, reemplazos y coberturas registradas).
   useEffect(() => {
-    const hoy = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' })
-    void supabase.from('turnos').select('guardia_id, usuarios:guardia_id(nombre, apellido)').eq('objetivo_id', objetivoId).eq('fecha', hoy).not('guardia_id', 'is', null)
-      .then(({ data }) => {
-        const vistos = new Map<string, string>()
-        for (const t of (data as any[]) || []) {
-          const u = Array.isArray(t.usuarios) ? t.usuarios[0] : t.usuarios
-          vistos.set(t.guardia_id, `${u?.apellido || ''}, ${u?.nombre || ''}`.replace(/^, |, $/g, '') || 'Vigilador')
-        }
-        const lista = Array.from(vistos, ([id, nombre]) => ({ id, nombre }))
+    void supabase.rpc('supervision_vigiladores_presentes', { p_supervision_id: supervisionId })
+      .then(({ data, error: err }) => {
+        if (err) { setError(mensajeError(err)); return }
+        const lista = ((data as Array<{ vigilador_id: string; nombre: string | null; apellido: string | null }>) || [])
+          .map(x => ({ id: x.vigilador_id, nombre: `${x.apellido || ''}, ${x.nombre || ''}`.replace(/^, |, $/g, '') || 'Vigilador' }))
         setVigiladores(lista)
         if (lista.length === 1) setActual(lista[0].id)
       })
-  }, [objetivoId])
+  }, [supervisionId])
 
   const guardar = async () => {
     if (!actual) return
@@ -64,7 +63,7 @@ export default function ValoracionRapida({ supervisionId, objetivoId, objetivoNo
         <button type="button" onClick={onCerrar} style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: 13 }}>Cerrar</button>
       </div>
       <div style={{ fontSize: 12, color: '#94a3b8', margin: '4px 0 8px' }}>Opcional. Bueno / Regular / Malo / No observado. «Malo» pide explicación.</div>
-      {vigiladores.length === 0 && <div style={{ fontSize: 13, color: '#94a3b8' }}>No hay vigiladores asignados hoy en este objetivo.</div>}
+      {vigiladores.length === 0 && <div style={{ fontSize: 13, color: '#94a3b8' }}>No hay vigiladores de turno en este objetivo en el momento de la supervisión.</div>}
       {!actual && pendientes.map(x => (
         <button key={x.id} type="button" onClick={() => setActual(x.id)} style={{ display: 'block', width: '100%', textAlign: 'left', background: '#0b1220', border: '1px solid #334155', color: '#e2e8f0', borderRadius: 8, padding: 10, marginBottom: 6, fontSize: 14 }}>{x.nombre}</button>
       ))}
