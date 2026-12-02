@@ -4384,7 +4384,11 @@ export default function SupervisorMobile({ user }: any) {
               <section>
                 <div style={screenTitle}>Cierre Operativo</div>
                 <div style={dateText}>Lo que queda antes de cerrar la guardia</div>
-                <CierreOperativoPanel esAdmin={false} usuarioId={user?.id ?? null} />
+                {/* Mismo criterio que la página de Administración: quien tiene
+                    alcance sobre todas las zonas (gerencia, dirección
+                    operativa, jefe de supervisores) ve los pendientes de todos
+                    y puede filtrar por responsable; un supervisor, los suyos. */}
+                <CierreOperativoPanel esAdmin={alcanceDe(user) === 'todas'} usuarioId={user?.id ?? null} />
               </section>
             )}
 
