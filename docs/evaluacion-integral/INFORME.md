@@ -50,7 +50,7 @@ Habilitación legal: si el objetivo la exige y falta, es una advertencia grave q
 - Migraciones **no aplicadas**, cada una con su rollback:
   - `20270105100000` (base);
   - `20270105110000_evaluacion_integral_controles_alertas.sql`: controles, evidencia, cobertura y eventos; sin bloqueos;
-  - `20270105120000` (cron, etapa 3).
+  - `20270105150000` (cron, etapa 3).
 - **Controles preventivos obligatorios:** se mantienen. La evidencia presencial es sólo una supervisión real. Si la ubicación no es verificable, el control queda «a verificar» hasta que otra persona lo confirme. La cobertura efectiva usa la regla existente y, si no se puede determinar, queda «a verificar».
 - **Documentación:** la falta de aceptaciones se debe a que la sección está deshabilitada para el personal y los avisos están apagados, no a los vigiladores. No se les imputa y las penalizaciones siguen apagadas.
 - **Navegación:** el acceso común está en Guardias → Evaluaciones y en el Panel Principal. La compatibilidad y la clasificación provisional están desde la etapa 1.
@@ -62,3 +62,6 @@ Documentos de esta carpeta:
 - `ROLLBACK.md`;
 - `DECISIONES-GERENCIA.md`;
 - `INSTRUCCIONES-ROLES.md`.
+
+## Puesta en funcionamiento (02/12/2026)
+La etapa 1 y la documentación personal **están funcionando en producción**. Ver `ESTADO-PRODUCCION.md`.

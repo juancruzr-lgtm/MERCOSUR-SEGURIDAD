@@ -1,4 +1,4 @@
--- Rollback de 20270105120000_evaluacion_integral_cron.sql. Idempotente.
+-- Rollback de 20270105150000_evaluacion_integral_cron.sql. Idempotente.
 do $BODY$
 begin
   perform cron.unschedule('eval_integral_sincronizar')

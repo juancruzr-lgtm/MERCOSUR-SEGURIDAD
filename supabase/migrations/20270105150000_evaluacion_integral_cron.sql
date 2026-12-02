@@ -19,7 +19,7 @@
 -- EL SECRETO NO SE ESCRIBE ACA: se toma del job de /api/push/notificaciones
 -- cambiándole la URL (mismo criterio que 20261005180000).
 --
--- ROLLBACK: supabase/rollback/20270105120000_evaluacion_integral_cron_rollback.sql
+-- ROLLBACK: supabase/rollback/20270105150000_evaluacion_integral_cron_rollback.sql
 -- Idempotente: sí.
 
 do $BODY$
