@@ -76,8 +76,12 @@ export default function RondasPausadasPanel({
   const vigentes = pausas.filter(p => p.vigente)
 
   // onConteo se notifica en efecto propio: hacerlo dentro de `cargar` dispararía
-  // un setState del padre durante el render de este componente.
-  useEffect(() => { onConteo?.(vigentes.length) }, [vigentes.length, onConteo])
+  // un setState del padre durante el render de este componente. Sólo con la
+  // carga terminada: antes `pausas` es el [] inicial y avisar 0 es falso (el
+  // padre ocultaría el bloque para volver a mostrarlo al llegar la respuesta).
+  useEffect(() => {
+    if (!cargando) onConteo?.(vigentes.length)
+  }, [cargando, vigentes.length, onConteo])
 
   const reanudar = async (pausaId: string) => {
     setReanudando(pausaId)
