@@ -98,6 +98,8 @@ export interface Restriccion {
   objetivo_id?: string | null
   puesto_id?: string | null
   franja?: Franja | null
+  /** Restricción a un TIPO de objetivo («no debe ir a objetivos A»). */
+  categoria_objetivo?: 'A' | 'B' | 'C' | null
   motivo: string
   desde?: string | null
   hasta?: string | null
@@ -114,15 +116,16 @@ export interface Disponibilidad {
   cambio_objetivo?: boolean | null
 }
 
-export function restriccionAplica(r: Restriccion, a: { objetivoId: string; puestoId: string | null; franja: Franja | null; fecha: string }): boolean {
+export function restriccionAplica(r: Restriccion, a: { objetivoId: string; puestoId: string | null; franja: Franja | null; fecha: string; categoriaObjetivo?: Categoria | null }): boolean {
   if (r.anulada_at) return false
   if (r.desde && a.fecha < r.desde.slice(0, 10)) return false
   if (r.hasta && a.fecha > r.hasta.slice(0, 10)) return false
   if (r.objetivo_id && r.objetivo_id !== a.objetivoId) return false
   if (r.puesto_id && r.puesto_id !== a.puestoId) return false
   if (r.franja && r.franja !== a.franja) return false
-  // Una restricción sin objetivo, puesto ni franja no restringe nada concreto.
-  return Boolean(r.objetivo_id || r.puesto_id || r.franja)
+  if (r.categoria_objetivo && r.categoria_objetivo !== a.categoriaObjetivo) return false
+  // Una restricción sin objetivo, puesto, franja ni tipo no restringe nada concreto.
+  return Boolean(r.objetivo_id || r.puesto_id || r.franja || r.categoria_objetivo)
 }
 
 function esFinDeSemana(fecha: string): boolean {
@@ -304,9 +307,14 @@ export function riesgoAsignacion(e: EntradaAsignacion, cfg: ConfigEvaluacionInte
 
   // 4) Restricciones: advierten y elevan; la expresa es una advertencia crítica (no bloquea).
   for (const r of e.restricciones) {
-    if (!restriccionAplica(r, e)) continue
+    // Restricción por tipo sobre un objetivo sin evaluar: no se puede verificar, se informa.
+    if (r.categoria_objetivo && co === 'sin_evaluar' && restriccionAplica(r, { ...e, categoriaObjetivo: r.categoria_objetivo })) {
+      motivos.push(`Restricción a objetivos ${r.categoria_objetivo}: este objetivo no está evaluado, no se puede verificar.`)
+      continue
+    }
+    if (!restriccionAplica(r, { ...e, categoriaObjetivo: co })) continue
     if (r.expresa) {
-      advertenciasGraves.push(`Restricción registrada: ${r.motivo}`)
+      advertenciasGraves.push(`Restricción registrada${r.categoria_objetivo ? ` (objetivos ${r.categoria_objetivo})` : ''}: ${r.motivo}`)
       piso = maxNivel(piso, 'critico')
     } else {
       nivel = subir(nivel)

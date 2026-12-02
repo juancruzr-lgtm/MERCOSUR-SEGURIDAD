@@ -317,3 +317,29 @@ describe('vinculación de novedades', () => {
   })
 })
 
+
+describe('categoría asignada por Administración y restricciones por tipo de objetivo', () => {
+  const notasB = [{ fuente: 'administracion' as const, competencias: todas(7) }]
+  it('limita: calculada B, asignada C → C; nunca sube', async () => {
+    const { evaluarVigilador } = await import('@/lib/evaluacion-integral/puntaje')
+    const b = evaluarVigilador({ notas: notasB as never, fechaIso: '2026-12-02', cfg: { ...CONFIG_INICIAL, coberturaMinimaVigilador: 0 } })
+    expect(b.categoria).toBe('B')
+    const c = evaluarVigilador({ notas: notasB as never, fechaIso: '2026-12-02', cfg: { ...CONFIG_INICIAL, coberturaMinimaVigilador: 0 }, categoriaAsignada: { categoria: 'C', motivo: 'Decisión de Administración por incumplimientos' } })
+    expect(c).toMatchObject({ categoriaCalculada: 'B', categoria: 'C' })
+    expect(c.motivosAjuste.join(' ')).toMatch(/asignada por Administración: C/)
+    const a = evaluarVigilador({ notas: notasB as never, fechaIso: '2026-12-02', cfg: { ...CONFIG_INICIAL, coberturaMinimaVigilador: 0 }, categoriaAsignada: { categoria: 'A', motivo: 'Intento de subir la categoría' } })
+    expect(a.categoria).toBe('B')
+    const vencida = evaluarVigilador({ notas: notasB as never, fechaIso: '2026-12-02', cfg: { ...CONFIG_INICIAL, coberturaMinimaVigilador: 0 }, categoriaAsignada: { categoria: 'C', motivo: 'Ya vencida la medida', hasta: '2026-11-30' } })
+    expect(vencida.categoria).toBe('B')
+  })
+  it('restricción «no debe ir a objetivos A»: alerta crítica sólo en objetivos A; no bloquea', () => {
+    const r = { id: 'r', motivo: 'Administración: no a objetivos A', expresa: true, categoria_objetivo: 'A' as const }
+    const enA = riesgoAsignacion(entrada({ categoriaVigilador: 'A', restricciones: [r] }))
+    expect(enA.nivel).toBe('critico')
+    expect(enA.advertenciasGraves[0]).toMatch(/objetivos A/)
+    const objB = { ...objA, categoria: 'B' as const }
+    expect(riesgoAsignacion(entrada({ categoriaVigilador: 'A', restricciones: [r], objetivo: objB })).advertenciasGraves).toEqual([])
+    const sinEval = riesgoAsignacion(entrada({ categoriaVigilador: 'A', restricciones: [r], objetivo: { ...objA, categoria: 'sin_evaluar' } as never }))
+    expect(sinEval.motivos.join(' ')).toMatch(/no está evaluado/)
+  })
+})

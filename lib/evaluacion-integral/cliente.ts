@@ -60,11 +60,28 @@ export const guardarDisponibilidad = (vigiladorId: string, d: Record<string, boo
     p_coberturas_urgentes: d.coberturas_urgentes ?? null, p_cambio_objetivo: d.cambio_objetivo ?? null, p_observaciones: observaciones,
   })
 
-export const guardarRestriccion = (p: { vigiladorId: string; objetivoId: string | null; puestoId: string | null; franja: string | null; motivo: string; desde: string | null; hasta: string | null; expresa: boolean }) =>
+/** Objetivos activos (para elegir por nombre, no por código). */
+export async function cargarObjetivosActivos(): Promise<Array<{ id: string; nombre: string; cliente: string | null }>> {
+  const { data } = await supabase.from('objetivos').select('id, nombre, cliente').eq('estado', 'activo').order('nombre').limit(1000)
+  return (data as Array<{ id: string; nombre: string; cliente: string | null }>) || []
+}
+
+/** Puestos de un objetivo (restricción opcional a un puesto). */
+export async function cargarPuestosObjetivo(objetivoId: string): Promise<Array<{ id: string; nombre: string }>> {
+  const { data } = await supabase.from('puestos').select('id, nombre').eq('objetivo_id', objetivoId).order('nombre')
+  return (data as Array<{ id: string; nombre: string }>) || []
+}
+
+export const guardarRestriccion = (p: { vigiladorId: string; objetivoId: string | null; puestoId: string | null; franja: string | null; motivo: string; desde: string | null; hasta: string | null; expresa: boolean; categoriaObjetivo?: 'A' | 'B' | 'C' | null }) =>
   rpc<string>('eval_restriccion_guardar', {
     p_vigilador_id: p.vigiladorId, p_objetivo_id: p.objetivoId, p_puesto_id: p.puestoId, p_franja: p.franja,
-    p_motivo: p.motivo, p_desde: p.desde, p_hasta: p.hasta, p_expresa: p.expresa,
+    p_motivo: p.motivo, p_desde: p.desde, p_hasta: p.hasta, p_expresa: p.expresa, p_categoria_objetivo: p.categoriaObjetivo ?? null,
   })
+
+/** Categoría fijada por Administración/Gerencia (limita, nunca sube). */
+export const asignarCategoria = (vigiladorId: string, categoria: 'A' | 'B' | 'C', motivo: string, hasta: string | null) =>
+  rpc<string>('eval_categoria_asignar', { p_vigilador_id: vigiladorId, p_categoria: categoria, p_motivo: motivo, p_hasta: hasta })
+export const anularCategoria = (id: string, motivo: string) => rpc('eval_categoria_anular', { p_id: id, p_motivo: motivo })
 
 export const anularRestriccion = (id: string, motivo: string) => rpc('eval_restriccion_anular', { p_id: id, p_motivo: motivo })
 
@@ -113,7 +130,7 @@ async function sel<T>(q: PromiseLike<{ data: unknown; error: any }>): Promise<{ 
 }
 
 export async function cargarFichaVigilador(vigiladorId: string) {
-  const [fuentes, antecedentes, restricciones, disponibilidad, novedades, supervisorMensual, desempeno] = await Promise.all([
+  const [fuentes, antecedentes, restricciones, disponibilidad, novedades, supervisorMensual, desempeno, categorias] = await Promise.all([
     sel<any>(supabase.from('eval_vigilador_fuente').select('*').eq('vigilador_id', vigiladorId).order('periodo', { ascending: false }).limit(24)),
     sel<any>(supabase.from('eval_antecedentes').select('*').eq('vigilador_id', vigiladorId).order('fecha_hecho', { ascending: false })),
     sel<any>(supabase.from('eval_vigilador_restricciones').select('*, objetivos(nombre)').eq('vigilador_id', vigiladorId).order('creado_at', { ascending: false })),
@@ -121,11 +138,12 @@ export async function cargarFichaVigilador(vigiladorId: string) {
     sel<any>(supabase.from('supervision_novedad_atribucion').select('id, tipo, regla, falta_confirmada, sugiere_antecedente, supervision_id, supervisiones(id, created_at, observaciones, estado, supervisor_id, objetivos(nombre))').eq('vigilador_id', vigiladorId).order('calculado_at', { ascending: false }).limit(60)),
     sel<any>(supabase.from('evaluaciones_vigilador_supervisor').select('*').eq('vigilador_id', vigiladorId).order('periodo', { ascending: false }).limit(12)),
     sel<any>(supabase.from('evaluaciones_mensuales').select('periodo, nota_final, concepto, datos_insuficientes, estado').eq('empleado_id', vigiladorId).order('periodo', { ascending: false }).limit(6)),
+    sel<any>(supabase.from('eval_vigilador_categoria_asignada').select('*').eq('vigilador_id', vigiladorId).order('asignado_at', { ascending: false }).limit(20)),
   ])
   return {
     fuentes: fuentes.filas, antecedentes: antecedentes.filas, restricciones: restricciones.filas,
     disponibilidad: disponibilidad.filas[0] || null, novedades: novedades.filas,
-    supervisorMensual: supervisorMensual.filas, desempeno: desempeno.filas,
+    supervisorMensual: supervisorMensual.filas, desempeno: desempeno.filas, categorias: categorias.filas,
     migracionPendiente: [fuentes, antecedentes, restricciones].some(x => x.error === MSJ_MIGRACION),
   }
 }

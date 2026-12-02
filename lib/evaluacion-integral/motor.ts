@@ -12,7 +12,7 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CONFIG_INICIAL, normalizarConfig, type Categoria, type ConfigEvaluacionIntegral, type NivelRiesgo } from './config'
-import { evaluarVigilador, type Antecedente, type NotaFuente, type ResultadoIntegral } from './puntaje'
+import { evaluarVigilador, type Antecedente, type CategoriaAsignada, type NotaFuente, type ResultadoIntegral } from './puntaje'
 import { fuenteAplicacion, fuenteSupervision, type ValoracionRapida } from './fuentes'
 import { perfilObjetivo, franjaDeTurno, type EvaluacionObjetivo, type PerfilObjetivo } from './objetivos'
 import { riesgoAsignacion, ordenarAlternativas, type Disponibilidad, type Restriccion, type ResultadoRiesgo, type Candidato } from './compatibilidad'
@@ -91,6 +91,8 @@ export interface DatosMotor {
   aceptacionDocumentalHabilitada?: boolean
   /** Fecha del aviso «para confirmar» por documento (el plazo corre desde ahí). */
   avisosConformidad?: Record<string, string>
+  /** Categoría vigente fijada por Administración/Gerencia, por vigilador (limita, nunca sube). */
+  categoriasAsignadas?: Record<string, CategoriaAsignada>
 }
 
 // ── Lectura ────────────────────────────────────────────────────────────────
@@ -128,14 +130,14 @@ export async function cargarDatosMotor(cli: SupabaseClient, p: { periodo: string
   const desdePeriodo = periodoMenos(p.periodo, 2)
   const desdeRapidas = new Date(new Date(`${p.fechaIso}T12:00:00-03:00`).getTime() - 60 * 86400000).toISOString()
 
-  const [cfg, ao, sup, rap, des, ant, res, disp, cred, eo, dt, dd, ds, ht, hp, hab, avc] = await Promise.all([
+  const [cfg, ao, sup, rap, des, ant, res, disp, cred, eo, dt, dd, ds, ht, hp, hab, avc, cas] = await Promise.all([
     cli.rpc('eval_integral_config_vigente').then(r => r, e => ({ data: null, error: e })),
     leerTodo<FilaFuenteAO>((a, b) => cli.from('eval_vigilador_fuente').select('id, fuente, periodo, vigilador_id, evaluador_id, competencias, criterios, observaciones, estado, updated_at').gte('periodo', desdePeriodo).lte('periodo', p.periodo).range(a, b)),
     leerTodo<FilaSupervisionMensual>((a, b) => cli.from('evaluaciones_vigilador_supervisor').select('*').gte('periodo', desdePeriodo).lte('periodo', p.periodo).range(a, b)),
     leerTodo<FilaRapida>((a, b) => cli.from('supervision_valoraciones').select('supervision_id, vigilador_id, presencia, comunicacion, atencion, consignas, predisposicion, explicacion, created_at').gte('created_at', desdeRapidas).range(a, b)),
     leerTodo<FilaDesempeno>((a, b) => cli.from('evaluaciones_mensuales').select('empleado_id, periodo, nota_final, datos_insuficientes').gte('periodo', desdePeriodo).lte('periodo', p.periodo).range(a, b)),
     leerTodo<FilaAntecedente>((a, b) => cli.from('eval_antecedentes').select('id, vigilador_id, tipo, gravedad, estado, fecha_hecho, vigente_hasta, bajo_seguimiento, objetivo_id, descripcion').neq('estado', 'descartado').range(a, b)),
-    leerTodo<FilaRestriccion>((a, b) => cli.from('eval_vigilador_restricciones').select('id, vigilador_id, objetivo_id, puesto_id, franja, motivo, desde, hasta, expresa, anulada_at').is('anulada_at', null).range(a, b)),
+    leerTodo<FilaRestriccion>((a, b) => cli.from('eval_vigilador_restricciones').select('id, vigilador_id, objetivo_id, puesto_id, franja, categoria_objetivo, motivo, desde, hasta, expresa, anulada_at').is('anulada_at', null).range(a, b)),
     leerTodo<Disponibilidad & { vigilador_id: string }>((a, b) => cli.from('eval_vigilador_disponibilidad').select('*').range(a, b)),
     leerTodo<{ empleado_id: string; vence_el: string }>((a, b) => cli.from('habilitacion_credenciales').select('empleado_id, vence_el').is('anulada_at', null).range(a, b)),
     leerTodo<EvaluacionObjetivo & { estado: string }>((a, b) => cli.from('eval_objetivo').select('objetivo_id, puesto_id, franja, fuente, factores, necesidades, riesgo_critico_confirmado, habilitaciones, dotacion_simultanea, acompanamiento_posible, estado').range(a, b)),
@@ -149,6 +151,7 @@ export async function cargarDatosMotor(cli: SupabaseClient, p: { periodo: string
     Promise.resolve(cli.from('legajo_habilitacion').select('empleados').eq('modulo', 'documentacion').maybeSingle())
       .then(r => (r as { data: { empleados?: boolean } | null }).data?.empleados === true, () => false),
     leerTodo<{ documento_id: string; creada_at: string }>((a, b) => cli.from('documentacion_alertas').select('documento_id, creada_at').eq('motivo', 'para_confirmar').range(a, b)),
+    leerTodo<CategoriaAsignada & { vigilador_id: string }>((a, b) => cli.from('eval_vigilador_categoria_asignada').select('vigilador_id, categoria, motivo, hasta').is('anulada_at', null).range(a, b)),
   ])
 
   const disponibilidad: Record<string, Disponibilidad> = {}
@@ -183,6 +186,7 @@ export async function cargarDatosMotor(cli: SupabaseClient, p: { periodo: string
     tramites,
     credenciales: cred.filas,
     aceptacionDocumentalHabilitada: hab,
+    categoriasAsignadas: Object.fromEntries(cas.filas.map(x => [x.vigilador_id, { categoria: x.categoria, motivo: x.motivo, hasta: x.hasta }])),
     avisosConformidad: avc.faltante ? undefined : Object.fromEntries(avc.filas.map(x => [x.documento_id, x.creada_at])),
   }
 }
@@ -281,7 +285,7 @@ export function notasDeVigilador(i: IndiceMotor, vigiladorId: string): NotaFuent
 }
 
 export function integralDe(d: DatosMotor, i: IndiceMotor, vigiladorId: string, fechaIso: string): ResultadoIntegral {
-  return evaluarVigilador({ notas: notasDeVigilador(i, vigiladorId), antecedentes: i.ant[vigiladorId] || [], fechaIso, cfg: d.config })
+  return evaluarVigilador({ notas: notasDeVigilador(i, vigiladorId), antecedentes: i.ant[vigiladorId] || [], fechaIso, cfg: d.config, categoriaAsignada: d.categoriasAsignadas?.[vigiladorId] ?? null })
 }
 
 export function objetivoDe(d: DatosMotor, i: IndiceMotor, objetivoId: string, puestoId: string | null, horaInicio: string | null): PerfilObjetivo {
