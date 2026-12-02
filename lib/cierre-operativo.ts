@@ -15,13 +15,14 @@ import type {
   AsignacionZona, GuardiaOperativa, UsuarioBasico,
 } from '@/lib/responsables-operativos'
 
-export const CATEGORIAS_CIERRE = ['planillas', 'rondas', 'operacion', 'fotos_ia'] as const
+export const CATEGORIAS_CIERRE = ['planillas', 'rondas', 'operacion', 'salidas', 'fotos_ia'] as const
 export type CategoriaCierre = typeof CATEGORIAS_CIERRE[number]
 
 export const ETIQUETA_CATEGORIA_CIERRE: Record<CategoriaCierre, string> = {
   planillas: 'Planillas',
   rondas:    'Rondas',
   operacion: 'Operación',
+  salidas:   'Salidas anticipadas',
   fotos_ia:  'Fotos IA',
 }
 

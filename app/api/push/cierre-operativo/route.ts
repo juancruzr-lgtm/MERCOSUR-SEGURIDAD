@@ -43,7 +43,7 @@ import { requireAdminIA } from '../../ia/_lib/auth'
 import { enviarResumenCierre } from '../../_lib/push-notificaciones'
 import type { PushSubscriptionRow } from '../../_lib/web-push'
 import {
-  cargarItemsCierre, diaAnterior, fechaOperativaHoy, partirInstante,
+  cargarItemsCierre, diaAnterior, fechaOperativaHoy, inicioArrastreCierre, partirInstante,
 } from '@/lib/cierre-datos'
 import { cierreDeResponsable, detalleCierre, textoPushCierre } from '@/lib/cierre-operativo'
 import { responsablesQueCierran, zonasConGuardiaCargada } from '@/lib/cierre-aviso'
@@ -152,7 +152,8 @@ export async function GET(req: NextRequest) {
     client.from('usuarios').select('id, nombre, apellido, rol, estado').eq('estado', 'activo'),
     client.from('supervisores_guardia')
       .select('supervisor_id, zona, fecha, hora_inicio, hora_fin, estado, tipo_evento, rol_operativo')
-      .gte('fecha', rangoMes.desde).lt('fecha', rangoMes.hastaExclusivo),
+      // Desde el mes anterior, como el arrastre de salidas anticipadas.
+      .gte('fecha', inicioArrastreCierre(mes)).lt('fecha', rangoMes.hastaExclusivo),
     client.from('zonas_operativas').select('id, nombre'),
     client.from('supervisor_zonas').select('supervisor_id, zona_id'),
     client.from('push_subscriptions')

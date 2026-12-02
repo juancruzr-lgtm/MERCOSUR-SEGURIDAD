@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   alertasOperativasParaCierre, diaAnterior, esSaneada, estamparZonas, itemsDeFotosIA,
-  itemsDeOperacion, itemsDePlanillas, itemsDeRondas, partirInstante, rangoCierreDelDia,
+  itemsDeOperacion, itemsDePlanillas, itemsDeRondas, itemsDeSalidasAnticipadas, inicioArrastreCierre, partirInstante, rangoCierreDelDia,
 } from '@/lib/cierre-datos'
-import type { AlertaRondaCierre, EvidenciaIACierre } from '@/lib/cierre-datos'
+import type { AlertaRondaCierre, EvidenciaIACierre, SalidaAnticipadaCierre } from '@/lib/cierre-datos'
 import { construirCierreOperativo, resumirCierre } from '@/lib/cierre-operativo'
 import type { FilaBandejaMensual } from '@/lib/bandeja-planillas'
 
@@ -329,5 +329,70 @@ describe('rangoCierreDelDia: el límite superior es exclusivo', () => {
     // La cuenta va al mediodía UTC justamente para no rozarlo.
     expect(rangoCierreDelDia('2026-03-01')).toEqual({ desde: '2026-03-01', hasta: '2026-03-02' })
     expect(diaAnterior('2026-03-01')).toBe('2026-02-28')
+  })
+})
+
+// ── Salidas anticipadas ──────────────────────────────────────────────────────
+// Entran al cierre del supervisor de la zona mientras sigan 'detectada'. La
+// decisión se toma en Salidas anticipadas; cualquier decisión la saca.
+
+const salida = (over: Partial<SalidaAnticipadaCierre> = {}): SalidaAnticipadaCierre => ({
+  id: 's1', turno_id: 't1', objetivo_id: 'o1',
+  objetivo_nombre: 'CLUB', guardia_nombre: 'PEREZ, JUAN',
+  fecha: '2026-11-04', salida_registrada: '2026-11-04T22:45:00',
+  segundos_antes: 14 * 60, estado: 'detectada', turno_estado: 'cubierto',
+  ...over,
+})
+
+describe('itemsDeSalidasAnticipadas', () => {
+  it('una salida detectada es pendiente del supervisor, con la hora de la salida', () => {
+    const [i] = itemsDeSalidasAnticipadas([salida()])
+    expect(i.categoria).toBe('salidas')
+    expect(i.id).toBe('salida:s1')
+    expect(i.fecha).toBe('2026-11-04')
+    expect(i.hora).toBe('22:45')
+    expect(i.objetivoId).toBe('o1')
+    expect(i.etiqueta).toContain('14 min antes')
+    expect(i.resueltoPorSupervisor).toBe(false)
+  })
+
+  it('acepta el instante con espacio en lugar de T', () => {
+    expect(itemsDeSalidasAnticipadas([salida({ salida_registrada: '2026-11-04 07:20:00' })])[0].hora).toBe('07:20')
+  })
+
+  it('desde 1 minuto: menos de 60 segundos no entra', () => {
+    expect(itemsDeSalidasAnticipadas([salida({ segundos_antes: 59 })])).toHaveLength(0)
+    expect(itemsDeSalidasAnticipadas([salida({ segundos_antes: 60 })])).toHaveLength(1)
+  })
+
+  it('resuelta (autorizada, injustificada, descartada) ya no cuenta', () => {
+    for (const estado of ['autorizada', 'injustificada', 'abandono', 'descartada']) {
+      const items = itemsDeSalidasAnticipadas([salida({ estado })])
+      expect(resumirCierre(items).total).toBe(0)
+    }
+  })
+
+  it('sin efecto o en un turno sin obligación no entra', () => {
+    expect(itemsDeSalidasAnticipadas([salida({ estado: 'sin_efecto' })])).toHaveLength(0)
+    for (const turno_estado of ['anulado', 'reemplazado', 'cancelado']) {
+      expect(itemsDeSalidasAnticipadas([salida({ turno_estado })])).toHaveLength(0)
+    }
+  })
+
+  it('una salida de horas se describe en horas', () => {
+    expect(itemsDeSalidasAnticipadas([salida({ segundos_antes: 150 * 60 })])[0].etiqueta).toContain('2 h 30 min antes')
+  })
+
+  it('suma en el cierre del día como "salidas anticipadas"', () => {
+    const cierre = construirCierreOperativo(itemsDeSalidasAnticipadas([salida()]), '2026-11-04')
+    expect(cierre.hoy.porCategoria.salidas).toBe(1)
+    expect(cierre.hoy.total).toBe(1)
+  })
+})
+
+describe('inicioArrastreCierre', () => {
+  it('arrastra desde el 1° del mes anterior, también al cambiar de año', () => {
+    expect(inicioArrastreCierre('2026-12')).toBe('2026-11-01')
+    expect(inicioArrastreCierre('2027-01')).toBe('2026-12-01')
   })
 })

@@ -7,16 +7,17 @@
 // Fuentes, todas preexistentes:
 //   Planillas   cargarFilasBandeja + requiereRevision   (Revisión de planillas)
 //   Rondas      ronda_alertas estado = 'pendiente'
+//   Salidas     salidas_anticipadas estado = 'detectada' (Salidas anticipadas)
 //   Fotos IA    evidencia_analisis observadas sin decisión humana
 //   Operación   detectarAlertasOperativas               (Revisión Operativa)
 
 import { supabase } from '@/lib/supabase'
-import { inicioDiaArgentinaISO, sumarDias } from '@/lib/periodo-argentina'
+import { inicioDiaArgentinaISO, mesAnterior, sumarDias } from '@/lib/periodo-argentina'
 import { cargarFilasBandeja, limitesDelMesDesempeno } from '@/lib/bandeja-datos'
 import { requiereRevision } from '@/lib/bandeja-planillas'
 import type { FilaBandejaMensual } from '@/lib/bandeja-planillas'
 import {
-  alertaEstaIntervenida, claveOcurrenciaAlerta, detectarAlertasOperativas,
+  ESTADOS_SIN_OBLIGACION, alertaEstaIntervenida, claveOcurrenciaAlerta, detectarAlertasOperativas,
 } from '@/lib/revision-operativa'
 import type {
   AlertaOperativaDetectada, IntervencionOperativaBase, RegistroDetectorOperativo,
@@ -133,6 +134,74 @@ export function itemsDeFotosIA(evidencias: EvidenciaIACierre[], tz = 'America/Ar
         etiqueta: [tipo, e.objetivo_nombre, e.guardia_nombre].filter(Boolean).join(' · '),
         // Confirmar o descartar: cualquiera de las dos la saca del pendiente.
         resueltoPorSupervisor: e.revision_estado !== 'PENDIENTE',
+      }
+    })
+}
+
+// ── Salidas anticipadas ──────────────────────────────────────────────────────
+
+export interface SalidaAnticipadaCierre {
+  id: string
+  turno_id: string
+  objetivo_id: string | null
+  objetivo_nombre?: string | null
+  guardia_nombre?: string | null
+  /** Fecha del turno (YYYY-MM-DD). */
+  fecha: string
+  /** Instante local de la salida, sin zona ('YYYY-MM-DDTHH:MM:SS' o con espacio). */
+  salida_registrada: string
+  segundos_antes: number
+  estado: string
+  /** Estado del turno: uno sin obligación no deja nada para resolver. */
+  turno_estado?: string | null
+}
+
+/** Mismo corte que "Pendientes de 1 min o más" del panel de Salidas anticipadas. */
+export const SEGUNDOS_MINIMOS_SALIDA_CIERRE = 60
+
+/**
+ * Desde qué día se arrastran las salidas sin resolver: el 1° del mes ANTERIOR.
+ * Las demás fuentes arrastran sólo el mes en curso, pero una salida de fin de
+ * mes se resuelve casi siempre en los primeros días del siguiente: con el corte
+ * mensual, el 1° de cada mes desaparecían todas las pendientes. Quien muestre
+ * responsables tiene que cargar las guardias de supervisores desde esta fecha.
+ */
+export function inicioArrastreCierre(mes: string): string {
+  return `${mesAnterior(mes)}-01`
+}
+
+function textoMinutosAntes(segundos: number): string {
+  const min = Math.floor(segundos / 60)
+  if (min < 60) return `${min} min antes`
+  const h = Math.floor(min / 60), m = min % 60
+  return m ? `${h} h ${m} min antes` : `${h} h antes`
+}
+
+/**
+ * Salidas registradas antes del fin programado, todavía sin decisión.
+ *
+ * La detección es de la base (trigger) y no tiene efecto en la nota mientras
+ * esté 'detectada'. Entra al cierre como trabajo del supervisor de la zona:
+ * autorizar, confirmar injustificada o descartar se hace en Salidas
+ * anticipadas, y cualquiera de esas decisiones la saca del pendiente.
+ */
+export function itemsDeSalidasAnticipadas(salidas: SalidaAnticipadaCierre[]): ItemCierre[] {
+  return salidas
+    .filter(s => s.segundos_antes >= SEGUNDOS_MINIMOS_SALIDA_CIERRE)
+    .filter(s => !ESTADOS_SIN_OBLIGACION.has(String(s.turno_estado ?? '')))
+    .filter(s => s.estado !== 'sin_efecto')
+    .map(s => {
+      const hora = String(s.salida_registrada || '').replace(' ', 'T').slice(11, 16) || '00:00'
+      return {
+        id: `salida:${s.id}`,
+        categoria: 'salidas' as const,
+        fecha: String(s.fecha).slice(0, 10),
+        hora,
+        objetivoId: s.objetivo_id,
+        zonaId: null,
+        etiqueta: [s.guardia_nombre, s.objetivo_nombre, `salió ${hora} · ${textoMinutosAntes(s.segundos_antes)}`]
+          .filter(Boolean).join(' · '),
+        resueltoPorSupervisor: s.estado !== 'detectada',
       }
     })
 }
@@ -361,7 +430,7 @@ export async function cargarItemsCierre(p: CargaCierreParams): Promise<CargaCier
   // rondas_base por id.
   const [
     bandeja, objetivosR, rondasBaseR, rondasR, iaR,
-    turnosR, registrosR, intervencionesR, usuariosR,
+    turnosR, registrosR, intervencionesR, usuariosR, salidasR,
   ] = await Promise.all([
     cargarFilasBandeja({ mes: p.mes, esAdmin: p.esAdmin, usuarioId: p.usuarioId, client: db }),
     db.from('objetivos').select('id, nombre, zona_id, estado, es_prueba'),
@@ -392,6 +461,14 @@ export async function cargarItemsCierre(p: CargaCierreParams): Promise<CargaCier
       .select('id, turno_id, tipo_alerta, accion, registro_asistencia_id, created_at, secuencia_evento, turno:turnos!inner(fecha)')
       .gte('turno.fecha', diaDesde).lte('turno.fecha', p.fechaOperativa),
     db.from('usuarios').select('id, nombre, apellido'),
+    // El alcance por zona lo aplica la RLS de salidas_anticipadas. Un solo FK a
+    // turnos, así que el embed no es ambiguo.
+    db
+      .from('salidas_anticipadas')
+      .select('id, turno_id, empleado_id, objetivo_id, fecha, salida_registrada, segundos_antes, estado, turno:turnos!inner(estado)')
+      .gte('fecha', inicioArrastreCierre(p.mes)).lte('fecha', hasta)
+      .eq('estado', 'detectada')
+      .gte('segundos_antes', SEGUNDOS_MINIMOS_SALIDA_CIERRE),
   ])
 
   // Cualquier fuente que falle corta acá. Antes sólo se miraba la bandeja, y
@@ -402,6 +479,7 @@ export async function cargarItemsCierre(p: CargaCierreParams): Promise<CargaCier
       ['objetivos', objetivosR], ['rondas_base', rondasBaseR], ['ronda_alertas', rondasR],
       ['evidencia_analisis', iaR], ['turnos', turnosR], ['registros_asistencia', registrosR],
       ['supervisor_intervenciones', intervencionesR], ['usuarios', usuariosR],
+      ['salidas_anticipadas', salidasR],
     ])
   if (fallo) return { items: [], objetivos: [], error: fallo }
 
@@ -457,11 +535,27 @@ export async function cargarItemsCierre(p: CargaCierreParams): Promise<CargaCier
     nombrePorGuardia,
   })
 
+  const salidas: SalidaAnticipadaCierre[] = ((salidasR.data ?? []) as any[])
+    .filter(s => s.objetivo_id && idsReales.has(s.objetivo_id))
+    .map(s => ({
+      id: s.id,
+      turno_id: s.turno_id,
+      objetivo_id: s.objetivo_id,
+      objetivo_nombre: nombreObjetivo.get(s.objetivo_id) ?? null,
+      guardia_nombre: s.empleado_id ? nombrePorGuardia[s.empleado_id] ?? null : null,
+      fecha: s.fecha,
+      salida_registrada: s.salida_registrada,
+      segundos_antes: Number(s.segundos_antes) || 0,
+      estado: s.estado,
+      turno_estado: (Array.isArray(s.turno) ? s.turno[0]?.estado : s.turno?.estado) ?? null,
+    }))
+
   const items = estamparZonas([
     ...itemsDePlanillas(bandeja.filas),
     ...itemsDeRondas(alertas),
     ...itemsDeFotosIA(evidencias),
     ...itemsDeOperacion(operativas),
+    ...itemsDeSalidasAnticipadas(salidas),
   ], objetivosReales)
 
   return {

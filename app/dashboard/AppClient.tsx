@@ -7311,6 +7311,10 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
   const [turnoParaRelevo, setTurnoParaRelevo] = useState<Turno | null>(null)
   const [agregarRegistroContexto, setAgregarRegistroContexto] = useState<{ empleadoId?: string; objetivoId?: string } | null>(null)
   const empleados = guardias.filter((g: Usuario) => g.rol !== 'admin')
+  // Selector de la Planilla empleado: sin supervisores ni jefe de supervisores
+  // (por puesto, como el Resumen guardia). `empleados` sigue completo para
+  // los nombres de novedades y los saltos desde Diferencias.
+  const empleadosPlanilla = empleados.filter((g: Usuario) => grupoDeResumen(g as any) !== 'supervisores')
   const [tab, setTab] = useState('planilla_empleado')
   const [mes, setMes] = useState(mesActualArgentina())
   const [verTodos, setVerTodos] = useState(false)
@@ -7624,8 +7628,8 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
   }, [mes])
 
   useEffect(() => {
-    if (!empleadoId && empleados.length > 0) setEmpleadoId(empleados[0].id)
-  }, [empleadoId, empleados])
+    if (!empleadoId && empleadosPlanilla.length > 0) setEmpleadoId(empleadosPlanilla[0].id)
+  }, [empleadoId, empleadosPlanilla])
 
   useEffect(() => {
     if (!objetivoId && objetivos.length > 0) setObjetivoId(objetivos[0].id)
@@ -7747,12 +7751,32 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
     const [year, month, day] = fecha.slice(0, 10).split('-').map(Number)
     const [hours, minutes] = hora.split(':').map(Number)
     if (!year || !month || !day || !Number.isFinite(hours) || !Number.isFinite(minutes)) return null
-    return new Date(year, month - 1, day, hours, minutes).getTime()
+    // Hora de Argentina (UTC-3 fijo, sin horario de verano), no la del navegador.
+    return Date.UTC(year, month - 1, day, hours + 3, minutes)
   }
   const pasoVentanaFichaje = (turno: Turno) => {
     const inicio = fechaHoraMs(turno.fecha, turno.hora_inicio)
     return inicio === null ? false : Date.now() > inicio + 60 * 60000
   }
+  // "En curso" = fichaje vigente con entrada y sin NINGUNA salida. La salida
+  // puede estar en hora_salida_final (cierre automático o corrección), no sólo
+  // en hora_salida_real: mirar sólo la real dejaba "en curso" para siempre los
+  // turnos cerrados por el sistema. Un registro anulado o un turno sin
+  // obligación (reemplazado/anulado/cancelado) no está en curso.
+  const registroEnCurso = (turno: Turno | undefined, registro?: RegistroAsistencia | null) =>
+    Boolean(registro)
+    && !(registro as any).registro_anulado_at
+    && !ESTADOS_SIN_OBLIGACION.has(turno?.estado || '')
+    && Boolean(registro!.hora_entrada_final ?? registro!.hora_entrada_real)
+    && !(registro!.hora_salida_final ?? registro!.hora_salida_real)
+  // Turno sin registro que sigue pendiente de fichaje: con obligación, con
+  // vigilador, pasado el plazo y sin día clasificado. Un turno con registro
+  // (fichaje, carga manual con horas, confirmación) no es "sin fichar".
+  const turnoSinFicharPendiente = (turno: Turno, novedad: unknown) =>
+    !ESTADOS_SIN_OBLIGACION.has(turno.estado || '')
+    && Boolean(turno.guardia_id)
+    && pasoVentanaFichaje(turno)
+    && !novedad
   const registroPrincipal = (turno: Turno, guardiaId?: string | null) =>
     selectRegistroPrincipal(registrosPorTurno.get(turno.id) || [], guardiaId)
   const estadoPlanilla = (turno: Turno, registro?: RegistroAsistencia) => {
@@ -7779,8 +7803,8 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
     const obs: string[] = []
     if (!turno.guardia_id) obs.push('Descubierto')
     if (registro?.tipo_registro === 'carga_manual') obs.push((registro as any)?.origen === 'reporte' ? 'Carga manual (desde reporte)' : 'Carga manual')
-    if (turno.guardia_id && !registroTieneEntradaConfirmada(registro ?? {}) && pasoVentanaFichaje(turno)) obs.push('Sin fichar')
-    if (registro?.hora_entrada_real && !registro.hora_salida_real) obs.push('En curso')
+    if (registro?.tipo_registro !== 'carga_manual' && !registroTieneEntradaConfirmada(registro ?? {}) && turnoSinFicharPendiente(turno, null)) obs.push('Sin fichar')
+    if (registroEnCurso(turno, registro)) obs.push('En curso')
     if (turno && registro && calcularMinutosTardanzaRegistro(turno, registro) > 0) obs.push('Llegada tarde')
     if (registro?.alerta_entrada === 'anticipada') obs.push('Entrada anticipada')
     if (registro?.alerta_salida === 'anticipada') obs.push('Salida anticipada')
@@ -7856,8 +7880,8 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       // Un día ya clasificado no es un "sin fichar" pendiente: alguien de
       // Administración ya dijo qué pasó, y el contador del mes mide lo que
       // FALTA resolver antes de liquidar.
-      _sinFichar: !tieneEntrada && horasLiquidables === 0 && Boolean(turno.guardia_id) && pasoVentanaFichaje(turno) && !novedadDia,
-      _enCurso: Boolean(registro?.hora_entrada_real && !registro?.hora_salida_real),
+      _sinFichar: !tieneEntrada && horasLiquidables === 0 && turnoSinFicharPendiente(turno, novedadDia),
+      _enCurso: registroEnCurso(turno, registro),
       _tarde: tieneEntrada && calcularMinutosTardanzaRegistro(turno, registro) > 0,
       _estadoCalendario: 'trabajado' as string,
       // El día está clasificado y no se trabajó: la fila es una ausencia
@@ -7994,7 +8018,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       _cubierto: Boolean(registro.hora_entrada_real && (registro.hora_salida_final ?? registro.hora_salida_real)),
       _sinFichar: false,
       _descubierto: false,
-      _enCurso: Boolean(registro.hora_entrada_real && !(registro.hora_salida_final ?? registro.hora_salida_real)),
+      _enCurso: registroEnCurso(turno, registro),
     }
   }) as any[]
 
@@ -8041,7 +8065,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       _novedadDia: novedadTurno,
       _ausencia: Boolean(novedadTurno) && esAusencia(novedadTurno?.tipo || ''),
       // Clasificado = ya resuelto: deja de contar como "sin fichar" pendiente.
-      _sinFichar: !esTransicion && Boolean(turno.guardia_id) && pasoVentanaFichaje(turno) && !novedadTurno,
+      _sinFichar: !esTransicion && turnoSinFicharPendiente(turno, novedadTurno),
       // Un objetivo pausado no genera obligacion de cobertura: no hay puesto
       // descubierto que marcar en la planilla.
       _descubierto: !esTransicion && turnoSinCoberturaOperativa(turno)
@@ -8302,7 +8326,9 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
   const exportarPlanillaObjetivoXLSX = async () => {
     if (!objetivoSeleccionado || planillaObjetivo.length === 0) return
 
-    const columnas = ['Fecha', 'Guardia', 'Horario programado', 'Entrada efectiva', 'Salida efectiva', 'Horas reales', 'Horas liquidables', 'Estado', 'Origen', 'Feriado', 'GPS ingreso', 'Distancia ingreso', 'Estado GPS ingreso']
+    // Sólo horas liquidables: este Excel se usa para cobrar y pagar, y las
+    // horas reales (fichaje crudo) confundían esa lectura.
+    const columnas = ['Fecha', 'Guardia', 'Horario programado', 'Entrada efectiva', 'Salida efectiva', 'Horas liquidables', 'Estado', 'Origen', 'Feriado', 'GPS ingreso', 'Distancia ingreso', 'Estado GPS ingreso']
     const filas = [
       ['Planilla mensual por objetivo'],
       [`Mes/Año: ${mesLabel}`],
@@ -8315,7 +8341,6 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
         row['Horario programado'],
         row['Entrada efectiva'],
         row['Salida efectiva'],
-        Number(row._horasReales.toFixed(2)),
         Number(row._horasLiquidables.toFixed(2)),
         row.Estado,
         row.Origen,
@@ -8329,7 +8354,6 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       ['Turnos totales', totalesObjetivo.total],
       ['Turnos cubiertos', totalesObjetivo.cubiertos],
       ['Turnos descubiertos', totalesObjetivo.descubiertos],
-      ['Horas reales totales', Number(totalesObjetivo.horasReales.toFixed(2))],
       ['Horas liquidables totales', Number(totalesObjetivo.horasLiquidables.toFixed(2))],
       // Este Excel es el que puede terminar frente al cliente: si la columna
       // "Horas liquidables" suma más que el total, tiene que decir por qué.
@@ -8345,7 +8369,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
     ]
     const nombre = `objetivo_${archivoParte(objetivoSeleccionado.nombre)}_${mesArchivo()}.xlsx`
 
-    await descargarXLSX(nombre, filas, 4, planillaObjetivo.length, [5, 6, 1, 8])
+    await descargarXLSX(nombre, filas, 4, planillaObjetivo.length, [5, 1])
   }
 
   // Turnos que tienen algún registro de asistencia (de cualquier guardia)
@@ -8421,7 +8445,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
         'Horas Totales': horasReales.toFixed(2),
         'Horas Reales': horasReales.toFixed(2),
         'Horas Liquidables': horasLiquidables.toFixed(2),
-        'En Curso': regs.filter((r: RegistroAsistencia) => r.hora_entrada_real && !r.hora_salida_real).length,
+        'En Curso': regs.filter((r: RegistroAsistencia) => registroEnCurso(turnoPorId.get(r.turno_id), r)).length,
         Tardanzas: regs.filter((r: RegistroAsistencia) => r.alerta_entrada === 'tarde').length,
         'Salidas Anticipadas': regs.filter((r: RegistroAsistencia) => r.alerta_salida === 'anticipada').length,
         'Feriados Cubiertos': feriados.feriadosCubiertos,
@@ -8482,8 +8506,18 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       const horasLiquidablesSinReg = turnosSinRegObj.reduce((s: number, t: Turno) =>
         esCapacitacion(t.tipo_evento) ? s : s + resolverLineaLiquidacion(t, null).horasLiquidables, 0)
       const horasLiquidables = horasLiquidablesConReg + horasLiquidablesSinReg
-      const turnosEnCurso = regs.filter((r: RegistroAsistencia) => r.hora_entrada_real && !r.hora_salida_real).length
-      const turnosSinFichar = ts.filter((t: Turno) => t.guardia_id && !regs.some((r: RegistroAsistencia) => r.turno_id === t.id && r.hora_entrada_real)).length
+      // Mismo criterio que la Planilla objetivo (filasConRegistro / filasVacias):
+      // en curso = fichaje vigente sin ninguna salida; sin fichar = turno del
+      // objetivo sin registro, con obligación, pasado el plazo y sin día
+      // clasificado. Antes contaba turnos anulados, cargas manuales con horas
+      // y cierres automáticos, y un mes cerrado seguía con pendientes falsos.
+      const turnosEnCurso = regs.filter((r: RegistroAsistencia) => registroEnCurso(turnoPorId.get(r.turno_id), r)).length
+      const turnosSinFichar = ts.filter((t: Turno) => {
+        if (porTurnoO.has(t.id)) return false
+        if (t.estado === 'cubierto' && esPeriodoTransicion(t.fecha)) return false
+        const novedad = t.guardia_id ? novedadDelDia(novedadesLaborales as NovedadDia[], t.guardia_id, t.fecha) : null
+        return turnoSinFicharPendiente(t, novedad)
+      }).length
       // Mismo criterio que el resto: un objetivo pausado no acumula descubiertos.
       const turnosDescubiertos = objetivoEstaOperativo(o)
         ? ts.filter((t: Turno) => turnoSinCoberturaOperativa(t)).length
@@ -8630,7 +8664,6 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       row.Objetivo || '—',
       row.Cliente || '—',
       Number(row['Turnos con Asistencia']) || 0,
-      Number(row['Horas Reales Cubiertas']) || 0,
       Number(row['Horas Liquidables']) || 0,
       Number(row['Turnos en Curso']) || 0,
       Number(row['Turnos sin Fichar']) || 0,
@@ -8639,31 +8672,30 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
     const totales = {
       objetivos: filasObjetivos.length,
       conAsistencia: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[2], 0),
-      horasReales: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[3], 0),
-      horasLiquidables: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[4], 0),
-      enCurso: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[5], 0),
-      sinFichar: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[6], 0),
-      descubiertos: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[7], 0),
+      horasLiquidables: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[3], 0),
+      enCurso: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[4], 0),
+      sinFichar: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[5], 0),
+      descubiertos: filasObjetivos.reduce((sum: number, row: any[]) => sum + row[6], 0),
     }
     const filas = [
       ['Resumen objetivos'],
       [`Generado: ${formatFechaHora(new Date())}`],
       [filtrosReporte()],
       [],
-      ['Objetivo', 'Cliente', 'Turnos con asistencia', 'Horas reales', 'Horas liquidables', 'Turnos en curso', 'Turnos sin fichar', 'Turnos descubiertos'],
+      // Sólo horas liquidables: es lo que se cobra y se paga.
+      ['Objetivo', 'Cliente', 'Turnos con asistencia', 'Horas liquidables', 'Turnos en curso', 'Turnos sin fichar', 'Turnos descubiertos'],
       ...filasObjetivos,
       [],
       ['Totales'],
       ['Objetivos', totales.objetivos],
       ['Turnos con asistencia', totales.conAsistencia],
-      ['Horas reales totales', Number(totales.horasReales.toFixed(2))],
       ['Horas liquidables totales', Number(totales.horasLiquidables.toFixed(2))],
       ['Turnos en curso', totales.enCurso],
       ['Turnos sin fichar', totales.sinFichar],
       ['Turnos descubiertos', totales.descubiertos],
     ]
 
-    await descargarXLSX(`resumen_objetivos_${mesArchivo()}.xlsx`, filas, 4, filasObjetivos.length, [3, 4, 1])
+    await descargarXLSX(`resumen_objetivos_${mesArchivo()}.xlsx`, filas, 4, filasObjetivos.length, [3, 1])
   }
 
   const tabs = [
@@ -8792,7 +8824,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
             <div style={{ minWidth:260 }}>
               <label style={S.label}>Empleado</label>
               <select style={S.select} value={empleadoId} onChange={e => setEmpleadoId(e.target.value)}>
-                {empleados.map((g: Usuario) => <option key={g.id} value={g.id}>{g.apellido}, {g.nombre} · {g.legajo || 'sin legajo'}</option>)}
+                {empleadosPlanilla.map((g: Usuario) => <option key={g.id} value={g.id}>{g.apellido}, {g.nombre} · {g.legajo || 'sin legajo'}</option>)}
               </select>
             </div>
             <div style={{ display:'flex', gap:8, marginLeft:'auto' }}>
