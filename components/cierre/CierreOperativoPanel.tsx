@@ -22,7 +22,7 @@ import {
   detalleCierre, responsablesDeItem,
 } from '@/lib/cierre-operativo'
 import type { CategoriaCierre, CierreOperativo, ItemCierre } from '@/lib/cierre-operativo'
-import { cargarItemsCierre, fechaOperativaHoy, rangoCierreDelDia } from '@/lib/cierre-datos'
+import { cargarItemsCierre, fechaOperativaHoy, inicioArrastreCierre, rangoCierreDelDia } from '@/lib/cierre-datos'
 import {
   REGULARIZACION_MOTIVO_MINIMO, cerrarAlertasPendientes,
   resumenPrevioRegularizacion, validarMotivoRegularizacion,
@@ -112,9 +112,11 @@ export default function CierreOperativoPanel({ esAdmin, usuarioId, nombreUsuario
     const rangoMes = rangoFechasMes(mes)
     const [cierre, guardiasR, zonasR, supZonasR, usuariosR] = await Promise.all([
       cargarItemsCierre({ mes, fechaOperativa: fecha, esAdmin, usuarioId }),
+      // Desde el mes anterior: las salidas sin resolver se arrastran desde ahí
+      // y su responsable sale de la guardia de supervisores de ESE día.
       supabase.from('supervisores_guardia')
         .select('supervisor_id, zona, fecha, hora_inicio, hora_fin, estado, tipo_evento, rol_operativo')
-        .gte('fecha', rangoMes.desde).lt('fecha', rangoMes.hastaExclusivo),
+        .gte('fecha', inicioArrastreCierre(mes)).lt('fecha', rangoMes.hastaExclusivo),
       supabase.from('zonas_operativas').select('id, nombre'),
       supabase.from('supervisor_zonas').select('supervisor_id, zona_id'),
       supabase.from('usuarios').select('id, nombre, apellido, estado'),

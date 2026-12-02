@@ -12,7 +12,7 @@
 //   Operación   detectarAlertasOperativas               (Revisión Operativa)
 
 import { supabase } from '@/lib/supabase'
-import { inicioDiaArgentinaISO, sumarDias } from '@/lib/periodo-argentina'
+import { inicioDiaArgentinaISO, mesAnterior, sumarDias } from '@/lib/periodo-argentina'
 import { cargarFilasBandeja, limitesDelMesDesempeno } from '@/lib/bandeja-datos'
 import { requiereRevision } from '@/lib/bandeja-planillas'
 import type { FilaBandejaMensual } from '@/lib/bandeja-planillas'
@@ -158,6 +158,17 @@ export interface SalidaAnticipadaCierre {
 
 /** Mismo corte que "Pendientes de 1 min o más" del panel de Salidas anticipadas. */
 export const SEGUNDOS_MINIMOS_SALIDA_CIERRE = 60
+
+/**
+ * Desde qué día se arrastran las salidas sin resolver: el 1° del mes ANTERIOR.
+ * Las demás fuentes arrastran sólo el mes en curso, pero una salida de fin de
+ * mes se resuelve casi siempre en los primeros días del siguiente: con el corte
+ * mensual, el 1° de cada mes desaparecían todas las pendientes. Quien muestre
+ * responsables tiene que cargar las guardias de supervisores desde esta fecha.
+ */
+export function inicioArrastreCierre(mes: string): string {
+  return `${mesAnterior(mes)}-01`
+}
 
 function textoMinutosAntes(segundos: number): string {
   const min = Math.floor(segundos / 60)
@@ -455,7 +466,7 @@ export async function cargarItemsCierre(p: CargaCierreParams): Promise<CargaCier
     db
       .from('salidas_anticipadas')
       .select('id, turno_id, empleado_id, objetivo_id, fecha, salida_registrada, segundos_antes, estado, turno:turnos!inner(estado)')
-      .gte('fecha', desde).lte('fecha', hasta)
+      .gte('fecha', inicioArrastreCierre(p.mes)).lte('fecha', hasta)
       .eq('estado', 'detectada')
       .gte('segundos_antes', SEGUNDOS_MINIMOS_SALIDA_CIERRE),
   ])

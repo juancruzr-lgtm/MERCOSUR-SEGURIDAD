@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   alertasOperativasParaCierre, diaAnterior, esSaneada, estamparZonas, itemsDeFotosIA,
-  itemsDeOperacion, itemsDePlanillas, itemsDeRondas, itemsDeSalidasAnticipadas, partirInstante, rangoCierreDelDia,
+  itemsDeOperacion, itemsDePlanillas, itemsDeRondas, itemsDeSalidasAnticipadas, inicioArrastreCierre, partirInstante, rangoCierreDelDia,
 } from '@/lib/cierre-datos'
 import type { AlertaRondaCierre, EvidenciaIACierre, SalidaAnticipadaCierre } from '@/lib/cierre-datos'
 import { construirCierreOperativo, resumirCierre } from '@/lib/cierre-operativo'
@@ -387,5 +387,12 @@ describe('itemsDeSalidasAnticipadas', () => {
     const cierre = construirCierreOperativo(itemsDeSalidasAnticipadas([salida()]), '2026-11-04')
     expect(cierre.hoy.porCategoria.salidas).toBe(1)
     expect(cierre.hoy.total).toBe(1)
+  })
+})
+
+describe('inicioArrastreCierre', () => {
+  it('arrastra desde el 1° del mes anterior, también al cambiar de año', () => {
+    expect(inicioArrastreCierre('2026-12')).toBe('2026-11-01')
+    expect(inicioArrastreCierre('2027-01')).toBe('2026-12-01')
   })
 })
