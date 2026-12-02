@@ -98,6 +98,7 @@ import {
   filtroConfigurarCobertura,
 } from '@/lib/puestos'
 import type { PosicionOperativa, DependenciasPosicion, DependenciasEliminacion } from '@/lib/puestos'
+import AdvertenciaAsignacion, { ESTADO_LIBRE, registrarExcepcionAsignacion, type EstadoAdvertencia } from '@/components/evaluacion-integral/AdvertenciaAsignacion'
 
 const S = { btn, btnPrimary, btnSecondary }
 
@@ -403,6 +404,8 @@ function CentroOperativoObjetivo({ objetivoId, onVolver, onNavigate, esAdmin, ro
   const [celdaEditando, setCeldaEditando] = useState<TurnoGrilla | null>(null)
   const [modoCelda, setModoCelda] = useState<ModoCelda>('menu')
   const [guardiaCelda, setGuardiaCelda] = useState('')
+  // Evaluación integral (§15): advierte; sólo exige excepción o bloquea con las reglas activas.
+  const [estadoEval, setEstadoEval] = useState<EstadoAdvertencia>(ESTADO_LIBRE)
   const [horaInicioCelda, setHoraInicioCelda] = useState('')
   const [horaFinCelda, setHoraFinCelda] = useState('')
   const [motivoCelda, setMotivoCelda] = useState('')
@@ -719,6 +722,9 @@ function CentroOperativoObjetivo({ objetivoId, onVolver, onNavigate, esAdmin, ro
     if (!decisionConflicto.puedeGuardar) {
       setErrorCelda(decisionConflicto.bloqueo ?? 'Revisá el conflicto y confirmá con motivo.'); return
     }
+    if (!estadoEval.puedeGuardar) { setErrorCelda(estadoEval.bloqueo ?? 'La evaluación integral no permite esta asignación.'); return }
+    const excepcion = estadoEval.excepcion
+    const turnoId = celdaEditando.id
     const confirmacion = conflictosActuales.length > 0 ? { motivo: motivoConflicto.trim() } : undefined
 
     // Turno vacío: la RPC de asignación, que además valida superposiciones del
@@ -730,17 +736,23 @@ function CentroOperativoObjetivo({ objetivoId, onVolver, onNavigate, esAdmin, ro
       const res = await ejecutarAsignacion([celdaEditando.id], guardiaCelda, false, confirmacion)
       setAsignandoCelda(false)
       if (!res.ok) { setErrorCelda(res.error ?? 'No se pudo asignar.'); return }
+      const errExc = await registrarExcepcionAsignacion(turnoId, guardiaCelda, excepcion)
+      if (errExc) { setErrorCelda(`Asignado, pero la excepción no quedó registrada: ${errExc}`); return }
       cerrarCelda()
       return
     }
 
     const anterior = nombreVigiladorGrilla(celdaEditando.guardia_id) ?? 'sin asignar'
     const nuevo = nombreVigiladorGrilla(guardiaCelda) ?? guardiaCelda
-    await editarTurnoCelda(
+    const ok = await editarTurnoCelda(
       { guardia_id: guardiaCelda },
       `Cambio de vigilador desde la grilla: ${anterior} → ${nuevo}`,
       { guardia_id: celdaEditando.guardia_id },
     )
+    if (ok && excepcion) {
+      const errExc = await registrarExcepcionAsignacion(turnoId, guardiaCelda, excepcion)
+      if (errExc) setErrorCelda(`Cambio guardado, pero la excepción no quedó registrada: ${errExc}`)
+    }
   }
 
   /**
@@ -2687,6 +2699,10 @@ function CentroOperativoObjetivo({ objetivoId, onVolver, onNavigate, esAdmin, ro
                   </div>
                 )}
               </>
+            )}
+
+            {modoCelda === 'vigilador' && celdaEditando && guardiaCelda && guardiaCelda !== celdaEditando.guardia_id && (
+              <AdvertenciaAsignacion turnoId={celdaEditando.id} guardiaId={guardiaCelda} onEstado={setEstadoEval} onElegirAlternativa={setGuardiaCelda} />
             )}
 
             {errorCelda && <div style={{ fontSize:12, color:'#ef4444', marginBottom:8 }}>{errorCelda}</div>}

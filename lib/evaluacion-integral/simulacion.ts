@@ -17,6 +17,17 @@ import { indexar, integralDe, objetivoDe, riesgoDeTurno, type DatosMotor, type T
 export interface Persona { id: string; nombre: string }
 export interface ObjetivoSim { id: string; nombre: string; zona_id: string | null }
 
+export interface ObjetivoDetalleSim {
+  id: string
+  nombre: string
+  categoria: Categoria
+  puntaje: number | null
+  cobertura: number
+  provisional: boolean
+  necesidades: Record<string, number | null>
+  habilitaciones: string[]
+}
+
 export interface FilaVigiladorSim {
   id: string
   nombre: string
@@ -50,7 +61,7 @@ export interface ResultadoSimulacion {
     conDiferencias: number
     ajustadosPorAntecedentes: number
   }
-  objetivos: { total: number; distribucion: Record<Categoria, number> }
+  objetivos: { total: number; distribucion: Record<Categoria, number>; detalle: ObjetivoDetalleSim[] }
   asignaciones: {
     analizadas: number
     porNivel: Record<NivelRiesgo, number>
@@ -105,7 +116,12 @@ export function simular(p: {
   }
 
   const distO: Record<Categoria, number> = { A: 0, B: 0, C: 0, sin_evaluar: 0 }
-  for (const o of p.objetivos) distO[objetivoDe(d, i, o.id, null, null).categoria]++
+  const objetivosDetalle: ObjetivoDetalleSim[] = []
+  for (const o of p.objetivos) {
+    const po = objetivoDe(d, i, o.id, null, null)
+    distO[po.categoria]++
+    objetivosDetalle.push({ id: o.id, nombre: o.nombre, categoria: po.categoria, puntaje: po.puntaje, cobertura: po.cobertura, provisional: po.provisional, necesidades: po.necesidades, habilitaciones: po.habilitaciones })
+  }
 
   const porNivel = Object.fromEntries(ORDEN_RIESGO.map(n => [n, 0])) as Record<NivelRiesgo, number>
   const asign: AsignacionSim[] = []
@@ -172,7 +188,7 @@ export function simular(p: {
       conDiferencias: dif,
       ajustadosPorAntecedentes: aj,
     },
-    objetivos: { total: p.objetivos.length, distribucion: distO },
+    objetivos: { total: p.objetivos.length, distribucion: distO, detalle: objetivosDetalle.sort((a, b) => a.nombre.localeCompare(b.nombre)) },
     asignaciones: { analizadas: asign.length, porNivel, bloqueadas: bloq, requierenExcepcion: exc, noDefinitivas: nodef, top },
     controles: {
       estimados: obligaciones.length,

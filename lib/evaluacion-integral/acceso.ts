@@ -56,3 +56,12 @@ export function puedeConfigurar(rol: RolEvaluacion | null): boolean {
 export function puedeIntervenirControl(rol: RolEvaluacion | null): boolean {
   return rol === 'gerencia' || rol === 'operaciones'
 }
+
+/**
+ * Interruptor de la INTERFAZ (patrón de control-preventivo): hasta que
+ * Gerencia autorice la migración y la activación, las pantallas nuevas no se
+ * muestran. `NEXT_PUBLIC_EVAL_INTEGRAL=1` las habilita.
+ */
+export function evaluacionIntegralVisible(valor: string | undefined = process.env.NEXT_PUBLIC_EVAL_INTEGRAL): boolean {
+  return valor === '1'
+}

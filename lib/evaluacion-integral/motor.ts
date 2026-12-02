@@ -145,7 +145,7 @@ export async function cargarDatosMotor(cli: SupabaseClient, p: { periodo: string
   // Situaciones: es un registro; vale la última marca por persona y tipo («sin_efecto» la levanta).
   const ultimaMarca: Record<string, SituacionMarcada & { empleado_id: string; situacion: string }> = {}
   for (const x of ds.filas) ultimaMarca[`${x.empleado_id}|${x.tipo}`] = x
-  const docSituaciones = Object.values(ultimaMarca).filter(x => x.situacion !== 'sin_efecto') as Array<SituacionMarcada & { empleado_id: string }>
+  const docSituaciones = Object.values(ultimaMarca).filter(x => (x.situacion as string) !== 'sin_efecto') as Array<SituacionMarcada & { empleado_id: string }>
   const pasosPor = agrupar(hp.filas, x => x.tramite_id)
   const tramites = ht.filas.map(t => ({
     ...t,

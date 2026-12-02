@@ -17,13 +17,15 @@ import { evaluaComo, veTodo, type RolEvaluacion } from '@/lib/evaluacion-integra
 import {
   anularRestriccion, cargarFichaVigilador, guardarDisponibilidad, guardarFuente, guardarRestriccion, registrarAntecedente, revisarAntecedente,
 } from '@/lib/evaluacion-integral/cliente'
+import type { ResultadoDocumental } from '@/lib/evaluacion-integral/documental'
 import { C, Chip, ChipCategoria, Escala, Leyenda, Radar, btn, btnPrim, caja, h3, input, numero, sub } from './comun'
 
 const COLOR_FUENTE: Record<string, string> = { administracion: '#38bdf8', supervision: '#10b981', operaciones: '#a78bfa', aplicacion: '#f59e0b' }
 
-export default function FichaVigilador({ vigilador, integral, rol, usuarioId, onVolver, onCambio }: {
+export default function FichaVigilador({ vigilador, integral, documental, rol, usuarioId, onVolver, onCambio }: {
   vigilador: { id: string; nombre: string }
   integral: ResultadoIntegral | null
+  documental?: ResultadoDocumental | null
   rol: RolEvaluacion | null
   usuarioId: string | null
   onVolver: () => void
@@ -170,6 +172,7 @@ export default function FichaVigilador({ vigilador, integral, rol, usuarioId, on
         />
       )}
 
+      {veTodo(rol) && <Documental r={documental ?? null} />}
       {veTodo(rol) && ficha && <Disponibilidad vigiladorId={vigilador.id} actual={ficha.disponibilidad} onGuardado={() => refrescar('Disponibilidad guardada.')} />}
       {veTodo(rol) && ficha && <Restricciones vigiladorId={vigilador.id} lista={ficha.restricciones} onCambio={t => refrescar(t)} />}
       {ficha && <Antecedentes vigiladorId={vigilador.id} lista={ficha.antecedentes} rol={rol} onCambio={t => refrescar(t)} />}
@@ -372,6 +375,46 @@ function NovedadesVinculadas({ lista }: { lista: any[] }) {
           <a href={`/dashboard?page=supervisiones&id=${n.supervision_id}`} style={{ color: C.azul, fontSize: 12 }}>Ver registro original →</a>
         </div>
       ))}
+    </div>
+  )
+}
+
+const COLOR_EFECTO: Record<string, string> = { cumple: C.verde, incumple: C.rojo, neutral: C.ambar, no_cuenta: C.suave }
+const ETIQUETA_EFECTO: Record<string, string> = { cumple: 'En regla', incumple: 'Cuenta en contra', neutral: 'No cuenta en contra', no_cuenta: 'No corresponde' }
+const ETIQUETA_RESPONSABLE: Record<string, string> = { vigilador: 'Vigilador', administracion: 'Administración', organismo: 'Organismo externo' }
+
+/**
+ * Cumplimiento documental (8ª dimensión). Se lee de Documentación y
+ * Habilitaciones: nadie lo carga acá. Muestra el ESTADO de cada documento y
+ * QUIÉN tiene que moverse; sólo «cuenta en contra» lo que es del vigilador y
+ * pasó su plazo.
+ */
+function Documental({ r }: { r: ResultadoDocumental | null }) {
+  return (
+    <div style={caja}>
+      <h3 style={h3}>Cumplimiento documental</h3>
+      {!r ? <div style={sub}>Sin documentación registrada en el legajo.</div> : (
+        <>
+          <div style={{ ...sub, marginBottom: 8 }}>
+            Nota {r.nota === null ? 'sin evaluar (nada atribuible todavía)' : `${numero(r.nota, 1)} / 10`} · en regla {r.cumple} · en contra {r.incumple} · no cuentan {r.neutrales}
+            {' · '}credencial {r.credencialVigente ? `vigente hasta ${r.credencialVence}` : <b style={{ color: C.rojo }}>sin credencial vigente registrada</b>}
+          </div>
+          {r.alertas.length > 0 && <div style={{ fontSize: 12.5, color: C.ambar, marginBottom: 8 }}>{r.alertas.join(' · ')}</div>}
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+            <tbody>
+              {r.items.map(i => (
+                <tr key={i.tipo} style={{ borderTop: `1px solid ${C.borde}` }}>
+                  <td style={{ padding: '5px 4px' }}>{i.nombre}</td>
+                  <td style={{ padding: '5px 4px' }}><Chip color={COLOR_EFECTO[i.efecto]}>{ETIQUETA_EFECTO[i.efecto]}</Chip></td>
+                  <td style={{ padding: '5px 4px', color: C.suave }}>{i.responsable ? ETIQUETA_RESPONSABLE[i.responsable] : '—'}</td>
+                  <td style={{ padding: '5px 4px', color: C.suave }}>{i.motivo}{i.dias !== null ? ` (${i.dias} d)` : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div style={{ ...sub, marginTop: 6 }}>Lo que espera a Administración o a un organismo no le resta al vigilador. El detalle y las acciones están en Documentación del legajo.</div>
+        </>
+      )}
     </div>
   )
 }

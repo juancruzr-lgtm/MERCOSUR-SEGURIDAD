@@ -120,6 +120,9 @@ import ControlImagenesIAPanel from '@/components/ia/ControlImagenesIAPanel'
 import ControlSupervisionesPanel from '@/components/supervisiones/ControlSupervisionesPanel'
 import ControlPreventivoPanel from '@/components/control-preventivo/ControlPreventivoPanel'
 import { controlPreventivoVisible } from '@/lib/control-preventivo'
+import EvaluacionIntegralPanel from '@/components/evaluacion-integral/EvaluacionIntegralPanel'
+import ControlesPreventivos from '@/components/evaluacion-integral/ControlesPreventivos'
+import { evaluacionIntegralVisible, rolEvaluacionIntegral, veTodo as veTodoEvaluacion } from '@/lib/evaluacion-integral/acceso'
 import SalidasAnticipadasPanel from '@/components/supervisiones/SalidasAnticipadasPanel'
 import EvaluacionSupervisoresPanel from '@/components/supervisiones/EvaluacionSupervisoresPanel'
 import EvaluacionVigiladoresAvance from '@/components/desempeno/EvaluacionVigiladoresAvance'
@@ -1504,13 +1507,18 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
   const [busquedaGuardias, setBusquedaGuardias] = useState('')
   // Desempeno vive aca, dentro de Guardias/Empleados: es otra forma de mirar a
   // la misma gente, no una aplicacion aparte.
-  const [vista, setVista] = useState<'empleados' | 'desempeno' | 'gerencia' | 'evaluacion_supervisor'>('empleados')
+  const [vista, setVista] = useState<'empleados' | 'desempeno' | 'gerencia' | 'evaluacion_supervisor' | 'evaluacion_integral'>('empleados')
+  // Evaluación integral (orden de Gerencia 12/2026): detrás de NEXT_PUBLIC_EVAL_INTEGRAL.
+  const rolEvalIntegral = rolEvaluacionIntegral(user)
+  const veEvalIntegral = evaluacionIntegralVisible() && veTodoEvaluacion(rolEvalIntegral)
 
   // El Panel Principal entra directo al detalle de la evaluación. Sin esto, el
   // "Ver detalle →" dejaba al usuario en la lista de empleados teniendo que
   // adivinar cuál de las tres pestañas era la que había pedido.
   useEffect(() => {
     if (filtroActivo?.tipo === 'evaluacion') setVista('gerencia')
+    if (filtroActivo?.tipo === 'evaluacion_integral' && veEvalIntegral) setVista('evaluacion_integral')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtroActivo])
 
   // Cumplimiento Operativo en la tabla principal: verlo no puede exigir entrar
@@ -2137,6 +2145,7 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
         { id:'desempeno' as const, texto:'Cumplimiento operativo' },
         { id:'gerencia' as const, texto:'Tablero de Gerencia' },
         { id:'evaluacion_supervisor' as const, texto:'Evaluación por supervisor' },
+        ...(veEvalIntegral ? [{ id:'evaluacion_integral' as const, texto:'Evaluación integral' }] : []),
       ]).map(op => (
         <button
           key={op.id}
@@ -2157,6 +2166,19 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
 
   // Evaluación de vigiladores por supervisor (planilla R 6.2 (3)): avance para
   // Administración y Gerencia; Gerencia además evalúa desde acá.
+  if (vista === 'evaluacion_integral' && veEvalIntegral) {
+    return (
+      <div>
+        <div style={{ marginBottom:20 }}>
+          <div style={S.title}>Guardias / Empleados</div>
+          <div style={S.sub2}>Evaluación integral, compatibilidad y prevención de incumplimientos</div>
+        </div>
+        {conmutadorVista}
+        <EvaluacionIntegralPanel rol={rolEvalIntegral} usuarioId={usuarioId ?? null} />
+      </div>
+    )
+  }
+
   if (vista === 'evaluacion_supervisor') {
     return (
       <div>
@@ -13433,6 +13455,12 @@ function RevisionOperativa({ guardias, objetivos, turnos, registros, setTurnos, 
         <span style={{ color:'#f59e0b' }}>Filtro activo: {filtroActivo.label}</span>
         <button type="button" style={{ ...S.btn, ...S.btnSecondary }} onClick={limpiarFiltro}>Quitar filtro</button>
       </div>}
+
+      {/* Evaluación integral (§16-§17): controles preventivos obligatorios,
+          excepciones y asignaciones futuras con riesgo. Detrás de NEXT_PUBLIC_EVAL_INTEGRAL. */}
+      {evaluacionIntegralVisible() && veTodoEvaluacion(rolEvaluacionIntegral(user)) && (
+        <ControlesPreventivos modo="revision" rol={rolEvaluacionIntegral(user)} usuarioId={user?.id ?? null} />
+      )}
 
       {/* Una ronda pausada NO genera alerta: sin este bloque, la ausencia de
           alertas acá es indistinguible de una ronda cumplida. */}
