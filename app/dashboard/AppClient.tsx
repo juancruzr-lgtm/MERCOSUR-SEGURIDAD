@@ -155,6 +155,7 @@ import {
 import type { AccionIntervencionOperativa, TipoAlertaOperativa } from '@/lib/revision-operativa'
 import { formatCuil } from '@/lib/revision-operativa'
 import { filasHorasObjetivo, totalesHorasObjetivo } from '@/lib/planilla-objetivo'
+import { periodoConCorte } from '@/lib/periodo-planilla'
 import { CARACTERISTICAS_TURNO, ETIQUETA_CARACTERISTICA, MOTIVO_CAPACITACION, caracteristicaTurno, esCapacitacion, etiquetaCaracteristica, notaCapacitacionExcluida, notaCapacitacionIncluida } from '@/lib/caracteristica-turno'
 import { ETIQUETA_VINCULACION, sugerirVinculacion } from '@/lib/vinculacion-puestos'
 import { DETALLE_COBERTURA_EQUIVALENTE, ETIQUETA_PREVISION, MENSAJE_VACANTE_COMPATIBLE, clavePrevision, coberturaEquivalenteOtraPosicion, payloadCreacionParcial, previsualizarMes, resumenConfirmacion, vacantesCompatibles } from '@/lib/programacion'
@@ -7432,6 +7433,9 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
   const [verTodos, setVerTodos] = useState(false)
   const [empleadoId, setEmpleadoId] = useState('')
   const [objetivoId, setObjetivoId] = useState('')
+  // Planilla por objetivo: mes calendario o del 26 al 25 (como la factura de los contratos con corte).
+  const [periodoObjetivo, setPeriodoObjetivo] = useState<'mes' | 'corte26'>('mes')
+  const [datosCorte, setDatosCorte] = useState<{ clave: string; turnos: Turno[]; registros: RegistroAsistencia[]; novedades: any[] } | null>(null)
 
   const [turnosReportes, setTurnosReportes] = useState<Turno[]>([])
   const [registrosReportes, setRegistrosReportes] = useState<RegistroAsistencia[]>([])
@@ -7746,6 +7750,25 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
   useEffect(() => {
     if (!objetivoId && objetivos.length > 0) setObjetivoId(objetivos[0].id)
   }, [objetivoId, objetivos])
+
+  // Del 26 al 25: los datos del mes cargado no alcanzan (faltan los días del mes anterior); se traen
+  // sólo los del objetivo para ese rango. Mismas tablas y mismas reglas que el mes calendario.
+  useEffect(() => {
+    if (periodoObjetivo !== 'corte26' || !objetivoId) return
+    const { desde: d, hasta: h } = periodoConCorte(mes)
+    const clave = `${objetivoId}|${mes}`
+    let vigente = true
+    const fetchAll = (table: string, select: string, apply: (q: any) => any) =>
+      fetchPaginado((a, b) => apply(supabase.from(table).select(select)).range(a, b))
+    Promise.all([
+      fetchAll('turnos', '*', q => q.eq('objetivo_id', objetivoId).gte('fecha', d).lte('fecha', h).order('fecha', { ascending: true }).order('id')),
+      fetchAll('registros_asistencia', '*,turno:turnos!inner(fecha, objetivo_id)', q => q.eq('turno.objetivo_id', objetivoId).gte('turno.fecha', d).lte('turno.fecha', h).order('created_at', { ascending: false }).order('id')),
+      supabase.from('novedades_laborales').select('*').eq('estado', 'aprobada').lte('fecha_desde', h).gte('fecha_hasta', d),
+    ]).then(([turnos, registros, nl]) => {
+      if (vigente) setDatosCorte({ clave, turnos: turnos as Turno[], registros: registros as RegistroAsistencia[], novedades: (nl as any).data ?? [] })
+    }).catch((e: any) => { if (vigente) alert(e?.message || 'No se pudo traer la planilla del 26 al 25') })
+    return () => { vigente = false }
+  }, [periodoObjetivo, objetivoId, mes])
 
   const descargarXLSX = async (nombreArchivo: string, filas: any[][], headerRowIndex: number, dataRows: number, horasCols: number[]) => {
     const XLSX = await import('xlsx')
@@ -8092,7 +8115,14 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
   // Si dos guardias cubrieron el mismo turno, aparecen dos filas.
   // Los turnos sin registro (descubiertos / sin fichar) agregan una fila vacía.
   // Misma fuente que Facturación (lib/planilla-objetivo): no hay otro cálculo de horas por objetivo.
-  const filasHorasObj = objetivoId ? filasHorasObjetivo<Turno, RegistroAsistencia>(objetivoId, turnosMes, registrosMes, turnoPorId) : []
+  const corteObj = periodoObjetivo === 'corte26' ? periodoConCorte(mes) : null
+  const fuenteCorte = corteObj && datosCorte?.clave === `${objetivoId}|${mes}` ? datosCorte : null
+  const turnosObjFuente = corteObj ? [...(fuenteCorte?.turnos ?? [])].sort((a: Turno, b: Turno) => `${a.fecha} ${a.hora_inicio}`.localeCompare(`${b.fecha} ${b.hora_inicio}`)) : turnosMes
+  const turnoPorIdObj = corteObj ? new Map<string, Turno>(turnosObjFuente.map((t: Turno) => [t.id, t])) : turnoPorId
+  const registrosObjFuente = corteObj ? (fuenteCorte?.registros ?? []).filter((r: RegistroAsistencia) => turnoPorIdObj.has(r.turno_id)) : registrosMes
+  const novedadesObjFuente = corteObj ? (fuenteCorte?.novedades ?? []) : novedadesLaborales
+  const periodoObjTexto = corteObj ? `Del ${corteObj.etiqueta}` : mesLabel
+  const filasHorasObj = objetivoId ? filasHorasObjetivo<Turno, RegistroAsistencia>(objetivoId, turnosObjFuente, registrosObjFuente, turnoPorIdObj) : []
 
   const filasConRegistro = filasHorasObj.filter(f => f.registro && f.linea).map(f => {
     const turno = f.turno, registro = f.registro as RegistroAsistencia
@@ -8141,7 +8171,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
     // La ausencia del vigilador asignado también se lee acá: el objetivo tuvo
     // el puesto sin cubrir por una falta, no por un turno pendiente de resolver.
     const novedadTurno = turno.guardia_id
-      ? novedadDelDia(novedadesLaborales as NovedadDia[], turno.guardia_id, turno.fecha)
+      ? novedadDelDia(novedadesObjFuente as NovedadDia[], turno.guardia_id, turno.fecha)
       : null
     const estadoCrudo = esTransicion ? 'Cubierto' : estadoPlanilla(turno, undefined)
     const estado = esTransicion ? 'Cubierto' : estadoFilaClasificada(estadoCrudo, novedadTurno, false)
@@ -8443,7 +8473,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
     const columnas = ['Fecha', 'Guardia', 'Horario programado', 'Entrada efectiva', 'Salida efectiva', 'Horas liquidables', 'Estado', 'Origen', 'Feriado', 'GPS ingreso', 'Distancia ingreso', 'Estado GPS ingreso']
     const filas = [
       ['Planilla mensual por objetivo'],
-      [`Mes/Año: ${mesLabel}`],
+      [corteObj ? `Período: ${periodoObjTexto}` : `Mes/Año: ${mesLabel}`],
       [`Objetivo: ${objetivoSeleccionado.nombre}`],
       [],
       columnas,
@@ -8479,7 +8509,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
       ['Horas en feriados', Number(totalesObjetivo.feriados.horas.toFixed(2))],
       ['Los feriados se marcan por la fecha de inicio del turno. Hoy no modifican lo facturado.'],
     ]
-    const nombre = `objetivo_${archivoParte(objetivoSeleccionado.nombre)}_${mesArchivo()}.xlsx`
+    const nombre = `objetivo_${archivoParte(objetivoSeleccionado.nombre)}_${corteObj ? `${corteObj.desde}_al_${corteObj.hasta}` : mesArchivo()}.xlsx`
 
     await descargarXLSX(nombre, filas, 4, planillaObjetivo.length, [5, 1])
   }
@@ -9097,6 +9127,13 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
                 {objetivos.map((o: Objetivo) => <option key={o.id} value={o.id}>{o.nombre}</option>)}
               </select>
             </div>
+            <div style={{ minWidth:240 }}>
+              <label style={S.label}>Período</label>
+              <select style={S.select} value={periodoObjetivo} onChange={e => setPeriodoObjetivo(e.target.value as 'mes' | 'corte26')}>
+                <option value="mes">Mes calendario ({mesLabel})</option>
+                <option value="corte26">Del 26 al 25, como la factura ({periodoConCorte(mes).etiqueta})</option>
+              </select>
+            </div>
             <div style={{ display:'flex', gap:8, marginLeft:'auto' }}>
               <button style={{ ...S.btn, background:'#14532d', color:'#4ade80', border:'1px solid #166534' }} onClick={() => setAgregarRegistroContexto({ objetivoId: objetivoId })}>➕ Agregar registro</button>
               <button style={{ ...S.btn, ...S.btnSecondary }} onClick={exportarPlanillaObjetivoXLSX}>Exportar XLSX</button>
@@ -9104,10 +9141,10 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
           </div>
           <div style={{ marginBottom:16 }}>
             <div style={{ fontFamily:'Syne,sans-serif', fontSize:18, fontWeight:800 }}>Planilla mensual por objetivo</div>
-            <div style={{ color:'#94a3b8', fontSize:13 }}>Objetivo: <strong style={{ color:'#e2e8f0' }}>{objetivoSeleccionado?.nombre || '—'}</strong> · Mes: <strong style={{ color:'#e2e8f0' }}>{mesLabel}</strong></div>
+            <div style={{ color:'#94a3b8', fontSize:13 }}>Objetivo: <strong style={{ color:'#e2e8f0' }}>{objetivoSeleccionado?.nombre || '—'}</strong> · {corteObj ? 'Período' : 'Mes'}: <strong style={{ color:'#e2e8f0' }}>{periodoObjTexto}</strong></div>
           </div>
           <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(130px, 1fr))', gap:8, marginBottom:16 }}>
-            {totalBox('Turnos del mes', totalesObjetivo.total)}
+            {totalBox(corteObj ? 'Turnos del período' : 'Turnos del mes', totalesObjetivo.total)}
             {totalBox('Cubiertos', totalesObjetivo.cubiertos)}
             {totalBox('Sin fichar', totalesObjetivo.sinFichar)}
             {totalBox('Descubiertos', totalesObjetivo.descubiertos)}
@@ -9168,7 +9205,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
                       <button
                         style={{ ...S.btn, ...S.btnSecondary, padding:'6px 10px', fontSize:12, marginLeft:4 }}
                         title="Relevo o tramos: el mismo «Cerrar turno» de Revisión Operativa"
-                        onClick={() => setTurnoParaRelevo(turnosMes.find((t: Turno) => t.id === row._turno_id) || null)}
+                        onClick={() => setTurnoParaRelevo(turnosObjFuente.find((t: Turno) => t.id === row._turno_id) || null)}
                       >
                         Relevo
                       </button>
@@ -9176,7 +9213,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
                     {!row._registro && row._sinFichar && (
                       <button
                         style={{ ...S.btn, background:'#78350f', color:'#fbbf24', border:'1px solid #92400e', padding:'6px 10px', fontSize:12 }}
-                        onClick={() => setTurnoParaCargaManual(turnosMes.find((t: Turno) => t.id === row._turno_id) || null)}
+                        onClick={() => setTurnoParaCargaManual(turnosObjFuente.find((t: Turno) => t.id === row._turno_id) || null)}
                       >
                         Cargar manual
                       </button>
@@ -9202,7 +9239,7 @@ function Reportes({ registros, setRegistros, turnos, setTurnos, guardias, objeti
               ))}
             </tbody>
           </table>
-          {planillaObjetivo.length === 0 && renderEmpty('No hay turnos para este objetivo en el mes seleccionado.')}
+          {planillaObjetivo.length === 0 && renderEmpty(corteObj && !fuenteCorte ? 'Cargando el período del 26 al 25…' : `No hay turnos para este objetivo en el período (${periodoObjTexto}).`)}
         </div>
       )}
 
