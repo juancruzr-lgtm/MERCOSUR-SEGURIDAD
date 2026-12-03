@@ -9,6 +9,7 @@ import { fechaArgentina } from '@/lib/periodo-argentina'
 import { conVencimiento } from '@/lib/facturacion/estado-cobro'
 import { cargarCondicionesPago } from '@/lib/facturacion/condiciones-pago'
 import { S, fecha, pesos, useAccion } from './comun'
+import HorasFacturadas from './HorasFacturadas'
 
 function Indicador({ t, v, sub, color }: { t: string; v: string; sub?: string; color?: string }) {
   return <div style={{ background: '#0a0e1a', border: '1px solid #1e293b', borderRadius: 8, padding: 12, minWidth: 170 }}>
@@ -106,6 +107,8 @@ export default function TableroFinanciero({ mes, cliente }: { mes: string; clien
         {serie.map(x => <div key={x.mes} style={{ ...S.sub, textAlign: 'center', fontSize: 11 }}>{x.mes.slice(5)}/{x.mes.slice(2, 4)}<br />{x.facturado ? `${Math.round(x.cobrado / x.facturado * 100)} %` : '—'}</div>)}
       </div>
       <div style={{ ...S.sub, marginTop: 4 }}><span style={{ color: '#3b82f6' }}>■</span> facturado (fecha de emisión) · <span style={{ color: '#22c55e' }}>■</span> cobrado (fecha de cobro) · el % es cobrado sobre facturado de ese mes</div>
+
+      <HorasFacturadas mes={mes} />
 
       <h4 style={{ ...S.sub, marginTop: 14 }}>VENCEN EN LOS PRÓXIMOS 30 DÍAS ({pesos(proximos.reduce((s, f) => s + Number(f.saldo_c), 0))})</h4>
       {proximos.length ? proximos.map(f => <div key={f.comprobante_id} style={{ fontSize: 13 }}>
