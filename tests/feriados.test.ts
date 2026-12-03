@@ -222,14 +222,16 @@ describe('el calendario 2026 coincide con el oficial', () => {
   const del2026 = (cat: string) =>
     CALENDARIO_NACIONAL.filter(d => d.fecha.startsWith('2026') && d.categoria === cat)
 
-  it('son 16 feriados nacionales', () => {
-    expect(del2026('feriado_nacional')).toHaveLength(16)
+  it('son 17 feriados nacionales', () => {
+    expect(del2026('feriado_nacional')).toHaveLength(17)
   })
 
-  it('son 12 fijos y 4 trasladables', () => {
+  it('son 12 fijos, 4 trasladables y 1 por decreto', () => {
     const nac = del2026('feriado_nacional')
     expect(nac.filter(f => f.tipo === 'trasladable')).toHaveLength(4)
     expect(nac.filter(f => f.tipo === 'inamovible' || f.tipo === 'movil')).toHaveLength(12)
+    // 09/11: feriado por decreto (visita del papa León XIV).
+    expect(nac.filter(f => f.tipo === 'decreto')).toHaveLength(1)
   })
 
   it('los cuatro trasladables están en su fecha corrida', () => {
