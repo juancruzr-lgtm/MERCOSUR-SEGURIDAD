@@ -807,11 +807,24 @@ export function filasConsolidadasDePlantilla(plantilla: PlantillaLiquidacion): F
     const legajoVisual = String(porRef.get(`A${r}`) ?? '') || null
     const cuil = String(porRef.get(`B${r}`) ?? '') || null
     const nombre = String(porRef.get(`D${r}`) ?? '') || null
-    // Haberes (política 'valor'): Cantidad=1 + Importe=total (práctica confirmada
-    // contra las planillas históricas de Visual). El 000 DÍAS TRABAJADAS NO se
-    // deriva acá: es un dato mensual editable por persona (liquidacion_dias).
+    // FERIADO: Visual multiplica Cantidad × Importe unitario. El código del feriado
+    // sale de la columna AT (= nº de feriados × día) y su CANTIDAD está en la columna
+    // K ('FERIADOS'). Por eso el feriado se manda con Cantidad = nº de feriados e
+    // Importe = UNITARIO (= día = total/cantidad): así el recibo muestra "N × $día"
+    // y queda bien con 1 o 2 feriados. El resto de los haberes ('valor') van como
+    // siempre: Cantidad=1 + Importe=total (práctica confirmada contra las planillas
+    // históricas de Visual). El 000 DÍAS TRABAJADAS NO se deriva acá: es un dato
+    // mensual editable por persona (liquidacion_dias).
+    const codigoFeriado = codigoDeCol['AT'] || null
+    const feriadosCount = Number(porRef.get(`K${r}`) ?? 0)
     for (const [codigo, importe] of Array.from(porCodigo.entries())) {
-      filas.push({ empleado_id: empleadoId, legajo_visual: legajoVisual, cuil, nombre, codigo, cantidad: 1, importe: Math.round(importe * 100) / 100 })
+      const total = Math.round(importe * 100) / 100
+      if (codigo && codigo === codigoFeriado && feriadosCount > 0) {
+        const unitario = Math.round((total / feriadosCount) * 100) / 100
+        filas.push({ empleado_id: empleadoId, legajo_visual: legajoVisual, cuil, nombre, codigo, cantidad: feriadosCount, importe: unitario })
+      } else {
+        filas.push({ empleado_id: empleadoId, legajo_visual: legajoVisual, cuil, nombre, codigo, cantidad: 1, importe: total })
+      }
     }
   }
   return filas
