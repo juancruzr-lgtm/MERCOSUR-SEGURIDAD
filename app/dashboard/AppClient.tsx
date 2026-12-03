@@ -175,6 +175,7 @@ import ExcepcionAsistenciaPaso from '@/components/asistencia/ExcepcionAsistencia
 import { esConfirmacionSinEvidencia } from '@/lib/excepcion-asistencia'
 import { COLUMNAS_USUARIO, cargarCuentasBancarias, cargarDatosPersonales, conDatosPersonales } from '@/lib/usuarios-columnas'
 import { fusionarFila, fusionarLista, cambiosDeFormulario } from '@/lib/usuarios-edicion'
+import { rehabilitarAcceso } from '@/lib/baja-laboral'
 import { leerSeccionDeUrl } from '@/lib/navegacion-seccion-url'
 import SeccionEnUrl from '@/components/navegacion/SeccionEnUrl'
 
@@ -1957,6 +1958,42 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
       .single()
 
     if (error) {
+      // REINGRESO: una baja confirmada deja el acceso bloqueado y el trigger impide
+      // reactivar hasta rehabilitarlo. En vez de frenar a Administración con un
+      // mensaje que nombra a Gerencia, cerramos el circuito en un paso: pedimos el
+      // motivo, rehabilitamos el acceso (RPC auditada) y reintentamos la reactivación.
+      const esBloqueoBaja = nuevoEstado === 'activo'
+        && (error.code === '42501' || /rehabilitar el acceso/i.test(error.message || ''))
+      if (esBloqueoBaja) {
+        const motivo = (typeof window !== 'undefined'
+          ? window.prompt('Reingreso: tiene una baja con el acceso bloqueado. Indicá el motivo para rehabilitarlo y reactivarlo (queda en el historial de la baja).', 'Reingreso')
+          : null)
+        if (!motivo || motivo.trim().length < 3) {
+          setMensaje({ tipo:'error', texto:'Hace falta un motivo (mín. 3 caracteres) para rehabilitar el acceso y reactivar.' })
+          setAccionLoading(null)
+          return
+        }
+        const reh = await rehabilitarAcceso(g.id, motivo.trim())
+        if (reh.error) {
+          setMensaje({ tipo:'error', texto:`No se pudo rehabilitar el acceso: ${reh.error}` })
+          setAccionLoading(null)
+          return
+        }
+        const reintento = await supabase
+          .from('usuarios')
+          .update({ estado: nuevoEstado })
+          .eq('id', g.id)
+          .select(COLUMNAS_USUARIO)
+          .single()
+        if (reintento.error) {
+          setMensaje({ tipo:'error', texto:`Se rehabilitó el acceso pero no se pudo reactivar: ${reintento.error.message}` })
+        } else if (reintento.data) {
+          setGuardias((prev: any[]) => prev.map(x => x.id === g.id ? { ...x, ...reintento.data } : x))
+          setMensaje({ tipo:'ok', texto:'Empleado reactivado (acceso rehabilitado).' })
+        }
+        setAccionLoading(null)
+        return
+      }
       setMensaje({ tipo:'error', texto:error.message })
     } else if (data) {
       setGuardias((prev: any[]) => prev.map(x => x.id === g.id ? { ...x, ...data } : x))
