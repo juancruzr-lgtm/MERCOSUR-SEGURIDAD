@@ -131,6 +131,20 @@ export type EntradaPrefactura = {
   textoRenglon?: string | null
   /** Mes de prestación AAAA-MM para {mes}/{año} del texto del renglón (por defecto, el de periodo.desde). */
   mes?: string
+  /**
+   * Factura anticipada (C&E, contrato con factura_anticipada_desde): el mes se factura DURANTE el mes, con
+   * (1) las horas PROGRAMADAS del período, a su tarifa, y (2) el ajuste de los meses anteriores ya facturados
+   * por adelantado cuyas horas reales están aprobadas: reales − facturadas, a la tarifa de aquel mes.
+   */
+  anticipada?: {
+    programadas: { minutos: number; minutosFeriado: number }
+    ajustes: Array<{
+      mes: string
+      reales: { minutos: number; minutosFeriado?: number }
+      facturado: { minutos: number; minutosFeriado: number }
+      tarifas: TarifaVigente[]
+    }>
+  }
 }
 
 /**
@@ -143,6 +157,40 @@ export function minutosAFacturar(a: { minutos_aprobados?: number | string | null
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 const ddmmaaaa = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`
+const diaAntes = (iso: string) => new Date(Date.parse(`${iso}T00:00:00Z`) - 86400000).toISOString().slice(0, 10)
+
+/**
+ * Fecha con la que se elige la tarifa: el primer día del mes de facturación si cae dentro del período
+ * (corte 26–25: el período 26/10–25/11 es noviembre y lleva la tarifa de noviembre); si no, el inicio.
+ */
+export function fechaTarifa(periodo: { desde: string; hastaExclusivo: string }, mes: string): string {
+  const primero = `${mes}-01`
+  return primero > periodo.desde && primero < periodo.hastaExclusivo ? primero : periodo.desde
+}
+
+type PeriodoTexto = { mes: string; desde: string; hastaExclusivo: string }
+/**
+ * Texto libre copiado de la factura de otro período: cambia sus fechas (dd/mm/aaaa), "octubre 2026",
+ * "octubre" y "10/2026" por las del período nuevo. Lo que no reconoce queda igual.
+ */
+export function textoAlPeriodo(texto: string, ant: PeriodoTexto, nuevo: PeriodoTexto): string {
+  if (!texto || ant.mes === nuevo.mes && ant.desde === nuevo.desde) return texto
+  let t = texto
+  const fecha = (iso: string) => new RegExp(`(?<!\\d)0?${Number(iso.slice(8, 10))}/0?${Number(iso.slice(5, 7))}/${iso.slice(0, 4)}(?!\\d)`, 'g')
+  // Primero a marcadores, para que una fecha nueva no se vuelva a reemplazar.
+  t = t.replace(fecha(ant.desde), '\u0001').replace(fecha(diaAntes(ant.hastaExclusivo)), '\u0002')
+  if (ant.mes !== nuevo.mes) {
+    const [aA, mA] = ant.mes.split('-'), [aN, mN] = nuevo.mes.split('-')
+    const viejo = Number(mA) === 9 ? '(?:septiembre|setiembre)' : MESES[Number(mA) - 1]
+    const nombre = MESES[Number(mN) - 1]
+    t = t.replace(new RegExp(`\\b${viejo}(\\s+(?:de\\s+|del\\s+)?|\\s*[/-]\\s*)${aA}\\b`, 'gi'), (m, sep) => conMayus(m, nombre) + sep + aN)
+    t = t.replace(new RegExp(`\\b${viejo}\\b`, 'gi'), m => conMayus(m, nombre))
+    t = t.replace(new RegExp(`(?<![\\d/])0?${Number(mA)}/${aA}(?!\\d)`, 'g'), `${mN}/${aN}`)
+  }
+  return t.replace(/\u0001/g, ddmmaaaa(nuevo.desde)).replace(/\u0002/g, ddmmaaaa(diaAntes(nuevo.hastaExclusivo)))
+}
+const conMayus = (modelo: string, palabra: string) =>
+  modelo === modelo.toUpperCase() ? palabra.toUpperCase() : modelo[0] === modelo[0].toUpperCase() ? palabra[0].toUpperCase() + palabra.slice(1) : palabra
 
 /**
  * Texto de un renglón de factura cargado en el contrato (fact_contrato_objetivos.texto_renglon), con
@@ -168,6 +216,12 @@ export type LineaCalculada = {
   precio: string
   tarifaId: string | null
   importes: Importes
+  /** Factura anticipada: mes de servicio que este renglón cobra por adelantado, y sus minutos. */
+  anticipoMes?: string
+  /** Factura anticipada: mes cuyo ajuste (reales − facturadas por adelantado) cobra este renglón. */
+  ajusteMes?: string
+  minutos?: number
+  feriado?: boolean
 }
 
 export type ResultadoPrefactura = {
@@ -178,6 +232,27 @@ export type ResultadoPrefactura = {
 }
 
 const horasDeMinutos = (m: number) => (m / 60).toFixed(2).replace(/\.?0+$/, '') || '0'
+
+const MESES_TEXTO = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
+/** '2026-12' → 'diciembre 2026'. */
+export function nombreMesTexto(mes: string): string {
+  const [a, m] = mes.split('-')
+  return `${MESES_TEXTO[Number(m) - 1] ?? m} ${a}`
+}
+
+/**
+ * Factura anticipada: cuánto de un mes ya se facturó por adelantado, según los renglones marcados de las
+ * prefacturas anteriores (vivas, no descartadas). null si ese mes no se anticipó.
+ */
+export function facturadoPorAdelantado(prefacturas: Array<{ lineas?: unknown }>, mes: string): { minutos: number; minutosFeriado: number } | null {
+  let hay = false, minutos = 0, minutosFeriado = 0
+  for (const p of prefacturas) for (const l of (Array.isArray(p.lineas) ? p.lineas : []) as LineaCalculada[]) {
+    if (l?.anticipoMes !== mes) continue
+    hay = true
+    if (l.feriado) minutosFeriado += Number(l.minutos) || 0; else minutos += Number(l.minutos) || 0
+  }
+  return hay ? { minutos, minutosFeriado } : null
+}
 
 function tarifa(tarifas: TarifaVigente[], concepto: TarifaVigente['concepto']) {
   return tarifas.find(t => t.concepto === concepto) ?? null
@@ -199,6 +274,16 @@ export function calcularPrefactura(e: EntradaPrefactura): ResultadoPrefactura {
     if ('motivo' in r) { calculable = false; requisitos.push({ tipo: 'iva_definido', detalle: `${concepto}: ${r.motivo}` }); return }
     lineas.push({ concepto, cantidad, precio: t.precio, tarifaId: t.id, importes: r.importes })
   }
+  // Renglón con signo (ajuste de la factura anticipada) y datos extra para el mes siguiente.
+  const agregarLineaFirmada = (concepto: string, minutos: number, t: TarifaVigente | null, extra: Partial<LineaCalculada> = {}) => {
+    if (!minutos) return
+    if (!t) { calculable = false; requisitos.push({ tipo: 'tarifa_definida', detalle: `No hay tarifa vigente para ${concepto}.` }); return }
+    const abs = Math.abs(minutos), sg = minutos < 0 ? -1 : 1
+    const r = desglosarIva(importePorMinutos(abs, t.precio), t.tratamientoIva, t.alicuotaIva)
+    if ('motivo' in r) { calculable = false; requisitos.push({ tipo: 'iva_definido', detalle: `${concepto}: ${r.motivo}` }); return }
+    lineas.push({ concepto, cantidad: (sg < 0 ? '-' : '') + horasDeMinutos(abs), precio: t.precio, tarifaId: t.id,
+      importes: { neto: sg * r.importes.neto, iva: sg * r.importes.iva, total: sg * r.importes.total }, ...extra })
+  }
 
   const items = e.porObjetivo?.length ? e.porObjetivo : [{ nombre: '', horas: e.horas, tarifas: e.tarifas, texto: e.textoRenglon ?? null }]
   const mes = e.mes ?? e.periodo.desde.slice(0, 7)
@@ -212,6 +297,36 @@ export function calcularPrefactura(e: EntradaPrefactura): ResultadoPrefactura {
 
   if (e.modalidad === 'abono') {
     for (const it of items) agregarLinea(de('Abono mensual', it), null, tarifa(it.tarifas, 'abono'))
+  } else if (e.anticipada) {
+    // Factura anticipada: se cobran las horas programadas del mes (no hacen falta horas aprobadas) y,
+    // aparte, el ajuste de los meses anteriores contra sus horas reales.
+    const it = items[0]
+    const nombreMes = nombreMesTexto(mes)
+    const p = e.anticipada.programadas
+    if (p.minutos <= 0) {
+      calculable = false
+      requisitos.push({ tipo: 'horas_aprobadas', detalle: `Factura anticipada: ${nombreMes} no tiene turnos programados. Cargá la programación del mes para facturarlo.` })
+    } else {
+      const tf = tarifa(it.tarifas, 'hora_feriado')
+      const mf = tf ? Math.min(p.minutosFeriado, p.minutos) : 0
+      agregarLineaFirmada(de(`Horas de vigilancia ${nombreMes} (por adelantado, programadas)`, it, 'por adelantado, horas programadas'), p.minutos - mf, tarifa(it.tarifas, 'hora'), { anticipoMes: mes, minutos: p.minutos - mf })
+      agregarLineaFirmada(de(`Horas en feriado ${nombreMes} (por adelantado, programadas)`, it, 'por adelantado, horas en feriado programadas'), mf, tf, { anticipoMes: mes, minutos: mf, feriado: true })
+    }
+    for (const aj of e.anticipada.ajustes) {
+      const nm = nombreMesTexto(aj.mes)
+      const tfa = tarifa(aj.tarifas, 'hora_feriado')
+      if (aj.reales.minutosFeriado === undefined && aj.facturado.minutosFeriado > 0) avisos.push(`Ajuste ${nm}: las horas reales son según planilla (sin detalle por turno); revisá a mano la parte de feriado.`)
+      const mfr = tfa ? Math.min(aj.reales.minutosFeriado ?? 0, aj.reales.minutos) : 0
+      const dn = aj.reales.minutos - mfr - aj.facturado.minutos, df = mfr - aj.facturado.minutosFeriado
+      agregarLineaFirmada(`Ajuste horas ${nm} (reales − facturadas por adelantado)`, dn, tarifa(aj.tarifas, 'hora'), { ajusteMes: aj.mes, minutos: dn })
+      agregarLineaFirmada(`Ajuste horas en feriado ${nm} (reales − facturadas por adelantado)`, df, tfa ?? tarifa(aj.tarifas, 'hora'), { ajusteMes: aj.mes, minutos: df, feriado: true })
+      const fac = aj.facturado.minutos + aj.facturado.minutosFeriado
+      avisos.push(dn || df
+        ? `Factura anticipada: ${nm} se facturó con ${horasDeMinutos(fac)} h programadas y se hicieron ${horasDeMinutos(aj.reales.minutos)} h → ajuste de ${horasDeMinutos(dn + df)} h.`
+        : `Factura anticipada: ${nm} se hicieron las mismas ${horasDeMinutos(fac)} h que se facturaron por adelantado; no hay ajuste.`)
+    }
+    const tx = tarifa(it.tarifas, 'extra_mensual')
+    if (tx) agregarLinea(de('Servicio adicional mensual', it, 'servicio adicional'), null, tx)
   } else {
     const h = e.horas
     if (!h || h.minutosTotales <= 0) {

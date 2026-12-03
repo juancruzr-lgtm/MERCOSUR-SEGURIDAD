@@ -88,8 +88,8 @@ export async function POST(req: NextRequest) {
   if (!emisionId) {
     if (!['produccion', 'homologacion'].includes(b.ambiente)) return responder({ error: 'Ambiente inválido' }, 400)
     // Seguro de períodos: no se emite una prefactura del mes en curso o futuro.
-    const { data: pf } = await c.usuario.from('fact_prefacturas').select('periodo_mes').eq('id', b.prefactura_id).maybeSingle()
-    if (pf?.periodo_mes) { const rechazo = await rechazoPorPeriodo(c.usuario, pf.periodo_mes); if (rechazo) return rechazo }
+    const { data: pf } = await c.usuario.from('fact_prefacturas').select('periodo_mes, contrato_id').eq('id', b.prefactura_id).maybeSingle()
+    if (pf?.periodo_mes) { const rechazo = await rechazoPorPeriodo(c.usuario, pf.periodo_mes, pf.contrato_id); if (rechazo) return rechazo }
     // Emisión REAL: confirmación de Gerencia sobre este comprobante y controles de duplicado ANTES de preparar
     // nada (y por lo tanto antes de pedir CAE). Homologación no factura: no los necesita.
     if (b.ambiente === 'produccion') {

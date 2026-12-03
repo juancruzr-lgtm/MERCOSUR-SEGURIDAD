@@ -24,7 +24,8 @@ export async function POST(req: NextRequest) {
   if (!esMesValido(mes)) return responder({ error: 'Mes inválido (YYYY-MM)' }, 400)
   const contratoId = typeof contrato_id === 'string' && contrato_id ? contrato_id : undefined
 
-  const rechazo = await rechazoPorPeriodo(c.usuario, mes)
+  // Con contrato: el mes en curso se admite si el contrato factura por adelantado.
+  const rechazo = await rechazoPorPeriodo(c.usuario, mes, contratoId)
   if (rechazo) return rechazo
 
   // Operación en curso: una sola por período (o por contrato del período).

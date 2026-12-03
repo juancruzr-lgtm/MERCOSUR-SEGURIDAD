@@ -31,13 +31,21 @@ export const faltaFuncion = (error: { message?: string; code?: string } | null |
  * esto da un 403 claro antes de empezar. Sin la migración aplicada se usa la misma regla, sin excepciones.
  * Devuelve la respuesta de rechazo, o null si se puede escribir.
  */
-export async function rechazoPorPeriodo(db: SupabaseClient, mes: string) {
+/**
+ * Seguro de períodos. Con contratoId, el mes en curso también se habilita si ese contrato factura por
+ * adelantado (factura_anticipada_desde; la base lo vuelve a exigir en el trigger de prefacturas).
+ */
+export async function rechazoPorPeriodo(db: SupabaseClient, mes: string, contratoId?: string | null) {
   const { data, error } = await db.rpc('fact_periodo_estado', { p_mes: mes })
   let habilitado: boolean
   if (error && faltaFuncion(error, 'fact_periodo_estado')) habilitado = estadoDelPeriodo(mes) === 'vencido'
   else if (error) return errorRpc(error)
   else habilitado = Boolean((data as any)?.habilitado)
   if (habilitado) return null
+  if (contratoId) {
+    const { data: ant, error: e2 } = await db.rpc('fact_periodo_escritura_habilitada_contrato', { p_mes: mes, p_contrato_id: contratoId })
+    if (!e2 && ant === true) return null
+  }
   return responder({ error: motivoBloqueo(mes, null) ?? 'Período protegido', codigo: 'periodo_protegido', mes }, 403)
 }
 

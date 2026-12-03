@@ -59,7 +59,11 @@ export function guardasEmisionReal(o: {
     out.push({ codigo: 'periodo_superpuesto', excepcionable: true, error: `Este servicio ya está facturado en un período superpuesto (${e.desde} a ${e.hastaExcl}).` })
   }
   const lim = new Date(o.ahora.getTime() - DIAS_IMPORTACION * 86400000).toISOString()
-  if (!o.ultimaImportacionAt || o.ultimaImportacionAt < lim || o.ultimaImportacionAt.slice(0, 10) < p.periodo_hasta_excl) {
+  // La importación tiene que ser posterior al fin del período; en una factura anticipada (período todavía en
+  // curso) alcanza con que sea de hoy (Argentina).
+  const hoyAr = new Date(o.ahora.getTime() - 3 * 3600000).toISOString().slice(0, 10)
+  const corte = p.periodo_hasta_excl < hoyAr ? p.periodo_hasta_excl : hoyAr
+  if (!o.ultimaImportacionAt || o.ultimaImportacionAt < lim || o.ultimaImportacionAt.slice(0, 10) < corte) {
     out.push({ codigo: 'importacion_vieja', excepcionable: true,
       error: `Antes de emitir, importá "Mis Comprobantes – Emitidos" actualizado (la última importación es ${o.ultimaImportacionAt ? o.ultimaImportacionAt.slice(0, 16).replace('T', ' ') : 'inexistente'}): así se ve lo emitido por fuera de la app.` })
   }

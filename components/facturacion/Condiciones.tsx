@@ -33,6 +33,7 @@ export function CondicionesContrato({ contrato, alGuardar }: { contrato: any; al
     mora_tasa_tipo: contrato.mora_tasa_tipo ?? '', mora_tasa_factor: contrato.mora_tasa_factor != null ? coma(Number(contrato.mora_tasa_factor)) : '',
     mora_tasa: contrato.mora_tasa != null ? coma(Number(contrato.mora_tasa)) : '', mora_tasa_periodo: contrato.mora_tasa_periodo ?? 'mensual',
     mora_gracia_dias: contrato.mora_gracia_dias ?? 0, mora_condiciones: contrato.mora_condiciones ?? '',
+    factura_anticipada_desde: contrato.factura_anticipada_desde ?? '',
   })
   // La tasa general, para mostrarla en la opción "Tasa general".
   const [general, setGeneral] = useState<TasaMora | null>(null)
@@ -70,11 +71,16 @@ export function CondicionesContrato({ contrato, alGuardar }: { contrato: any; al
         <input style={{ ...S.input, flex: 1 }} placeholder="Cláusula / respaldo (p. ej. cláusula 8 del contrato)" value={c.mora_condiciones} onChange={e => setC({ ...c, mora_condiciones: e.target.value })} />
       </div>
       <div style={{ ...S.fila, marginTop: 6 }}>
+        <label style={S.sub}>Factura anticipada desde <input style={S.input} type="month" value={c.factura_anticipada_desde} onChange={e => setC({ ...c, factura_anticipada_desde: e.target.value })} /></label>
+        <span style={S.sub}>Primer mes que se factura por adelantado. Desde ese mes, la factura se hace durante el mes con las horas programadas (botón «Generar factura anticipada» en Prefacturas) y la siguiente lleva el ajuste contra las horas reales. Vacío = se factura como siempre.</span>
+      </div>
+      <div style={{ ...S.fila, marginTop: 6 }}>
         <button style={S.btn2} disabled={ocupado} onClick={() => correr(async () => {
           const datos: Record<string, unknown> = {
             pago_evento: c.pago_evento, dias_vencimiento: c.dias_vencimiento, pago_dia_mes: c.pago_dia_mes,
             mora_gracia_dias: c.mora_gracia_dias, mora_condiciones: c.mora_condiciones, mora_tasa_tipo: c.mora_tasa_tipo,
             mora_tasa_factor: '', mora_tasa: '', mora_tasa_periodo: '', mora_metodo: '',
+            factura_anticipada_desde: c.factura_anticipada_desde,
           }
           if (c.mora_tasa_tipo === 'badlar') {
             const f = numero(c.mora_tasa_factor)

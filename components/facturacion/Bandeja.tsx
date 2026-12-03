@@ -18,6 +18,16 @@ import {
 import { COLOR_ESTADO, Etiqueta, FechaAlSalir, S, centavosDe, fecha, horas, pesos, useAccion } from './comun'
 import DetalleHoras from './DetalleHoras'
 import CambiosHoras from './CambiosHoras'
+
+/**
+ * Factura anticipada (C&E): el contrato factura el mes EN CURSO con las horas programadas, así que su
+ * prefactura se genera, aprueba y emite aunque el período esté protegido. Las horas reales siguen protegidas.
+ * (La base lo vuelve a controlar: fact_periodo_escritura_habilitada_contrato.)
+ */
+function anticipadaHabilita(k: any, mes: string | null | undefined): boolean {
+  const d = k?.factura_anticipada_desde
+  return Boolean(d && mes && d <= mes && mes === fechaArgentina().slice(0, 7))
+}
 import { recalcular, useOperacion, type Periodo } from './periodo'
 import { nombreDelMes } from '@/lib/facturacion/periodo-seguro'
 import { fechaArgentina, rangoFechasMes } from '@/lib/periodo-argentina'
@@ -88,8 +98,8 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
     const { desde: inicioMes, ultimoDia: finMes } = rangoFechasMes(mes)
     const [pref, contratos, vincs, tarifas, aps, desc] = await Promise.all([
       leer('fact_prefacturas', q => q.eq('periodo_mes', mes).neq('estado', 'descartada').order('created_at'),
-        '*, cliente:fact_clientes(razon_social, cuit, condicion_iva), objetivo:objetivos(nombre), oc:fact_ordenes_compra(numero, tipo), contrato:fact_contratos(nombre, modalidad, agrupacion, requiere_portal, envio_conjunto_planilla, requisitos, dias_vencimiento)'),
-      leer('fact_contratos', q => q.eq('estado', 'vigente'), 'id, nombre, modalidad, agrupacion, separar_diurna_nocturna, regla_periodo, dia_corte, cliente:fact_clientes(razon_social, cuit)'),
+        '*, cliente:fact_clientes(razon_social, cuit, condicion_iva), objetivo:objetivos(nombre), oc:fact_ordenes_compra(numero, tipo), contrato:fact_contratos(nombre, modalidad, agrupacion, requiere_portal, envio_conjunto_planilla, requisitos, dias_vencimiento, factura_anticipada_desde)'),
+      leer('fact_contratos', q => q.eq('estado', 'vigente'), 'id, nombre, modalidad, agrupacion, separar_diurna_nocturna, regla_periodo, dia_corte, factura_anticipada_desde, cliente:fact_clientes(razon_social, cuit)'),
       leer('fact_contrato_objetivos', q => q.is('anulado_at', null), '*, objetivo:objetivos(nombre)'),
       leer('fact_tarifas', q => q.lte('vigencia_desde', finMes).or(`vigencia_hasta.is.null,vigencia_hasta.gte.${inicioMes}`).order('vigencia_desde', { ascending: false })),
       leer('fact_horas_aprobaciones', q => q.eq('estado', 'aprobada').order('aprobado_at', { ascending: false }).limit(1000)),
@@ -215,6 +225,8 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
               // Lo que se factura: las horas cargadas según planilla, si las hay; si no, las aceptadas.
               const aFacturar = f.objetivos.reduce((a, o) => a + (o.aprobada ? (o.aprobada.minutos_facturar ?? o.aprobada.minutos_aprobados ?? 0) : 0), 0)
               const ev = estadoVisible(p)
+              // Factura anticipada en el mes en curso: se genera con las horas programadas, sin aceptar horas.
+              const anticipa = !periodo.habilitado && !enCurso && anticipadaHabilita(f.contrato, mes)
               return (
                 <Fragment key={f.clave}>
                   <tr style={{ background: verTurnos === f.clave || sel === p?.id ? '#111c35' : undefined }}>
@@ -262,6 +274,12 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
                           await recalcular(mes, f.contratoId, setEsperando); await cargar()
                         }, 'El período vuelve a facturarse')
                       }}>Volver a facturar</button>
+                      : anticipa ? <button style={CHICO} disabled={ocupado} title="Factura anticipada: se factura el mes en curso con las horas programadas; el ajuste con las reales va en la factura siguiente" onClick={() => {
+                        correr(async () => {
+                          const r = await recalcular(mes, f.contratoId, setEsperando); await cargar()
+                          if (r.errores?.length) throw new Error(`Revisar: ${r.errores.join(' · ')}`)
+                        }, 'Factura anticipada generada con las horas programadas')
+                      }}>Generar factura anticipada</button>
                       : <span style={S.sub}>sin generar</span>}</td>
                   </tr>
                   {verTurnos === f.clave && (
@@ -462,7 +480,9 @@ function addDias(f: string, d: number) {
   const x = new Date(`${f}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + d); return x.toISOString().slice(0, 10)
 }
 
-function Detalle({ p, usuarios, config, periodo, alCambiar }: { p: any; usuarios: Array<{ id: string; nombre: string }>; config: Config; periodo: Periodo; alCambiar: () => void }) {
+function Detalle({ p, usuarios, config, periodo: periodoMes, alCambiar }: { p: any; usuarios: Array<{ id: string; nombre: string }>; config: Config; periodo: Periodo; alCambiar: () => void }) {
+  // Factura anticipada del mes en curso: se aprueba y emite como si el período estuviera vencido.
+  const periodo: Periodo = !periodoMes.habilitado && anticipadaHabilita(p.contrato, p.periodo_mes) ? { ...periodoMes, habilitado: true } : periodoMes
   const [texto, setTexto] = useState(p.texto_factura ?? '')
   const [extra, setExtra] = useState<{ ajustes: any[]; envios: any[]; conformidades: any[]; contactos: any[]; docs: any[]; emisiones: any[]; historial: any[] }>({ ajustes: [], envios: [], conformidades: [], contactos: [], docs: [], emisiones: [], historial: [] })
   const [aj, setAj] = useState({ descripcion: '', importe: '', motivo: '' })

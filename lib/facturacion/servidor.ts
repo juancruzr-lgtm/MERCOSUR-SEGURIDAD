@@ -8,12 +8,12 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fetchPaginado } from '@/lib/fetch-paginado'
-import { fechaArgentina, sumarDias } from '@/lib/periodo-argentina'
+import { fechaArgentina, mesAnterior, sumarDias } from '@/lib/periodo-argentina'
 import { periodoFacturacion, servicioActivoEnPeriodo, type ReglaPeriodo } from './periodos'
 import { plazoPagoDias } from './vto-arca'
 import { horasDelObjetivo, minutosAprobables, type RegistroFacturable, type TurnoFacturable } from './horas'
 import {
-  agruparObjetivos, calcularPrefactura, clavePrestacion, estadoSugerido, minutosAFacturar, objetivosEnOtraPrefactura, renglonesPorObjetivo, tarifasParaObjetivo, textoPrecargado,
+  agruparObjetivos, calcularPrefactura, clavePrestacion, facturadoPorAdelantado, fechaTarifa, textoAlPeriodo, estadoSugerido, minutosAFacturar, objetivosEnOtraPrefactura, renglonesPorObjetivo, tarifasParaObjetivo, textoPrecargado,
   type EntradaPrefactura, type HorasAprobadas, type Modalidad, type OrdenCompraEstado, type TarifaVigente, type TipoRequisito,
 } from './prefacturacion'
 import { proponerAsociaciones, type ClienteIdentidad, type ComprobanteAbierto, type RetencionDisponible } from './conciliacion'
@@ -236,9 +236,11 @@ export async function generarPrefacturas(db: SupabaseClient, mes: string, hoy = 
       const grupos = agruparObjetivos<any>(k, objetivos)
       if (k.modalidad !== 'abono' && !objetivos.length) { resumen.errores.push(`${k.cliente?.razon_social}: contrato sin objetivos vinculados en el período`); continue }
 
+      // Tarifa del mes de facturación (en corte 26–25, la del mes en que termina el período).
+      const fTar = fechaTarifa(periodo, mes)
       const { data: tarifasAll } = await db.from('fact_tarifas').select('*').eq('contrato_id', k.id)
-        .lte('vigencia_desde', periodo.desde).or(`vigencia_hasta.is.null,vigencia_hasta.gte.${periodo.desde}`)
-      const { data: cambios } = await db.from('fact_tarifas').select('id').eq('contrato_id', k.id).gt('vigencia_desde', periodo.desde).lt('vigencia_desde', periodo.hastaExclusivo)
+        .lte('vigencia_desde', fTar).or(`vigencia_hasta.is.null,vigencia_hasta.gte.${fTar}`)
+      const { data: cambios } = await db.from('fact_tarifas').select('id').eq('contrato_id', k.id).gt('vigencia_desde', fTar).lt('vigencia_desde', periodo.hastaExclusivo)
       const { data: delPeriodoTodas } = await db.from('fact_prefacturas').select('*').eq('contrato_id', k.id)
         .eq('periodo_desde', periodo.desde).eq('periodo_hasta_excl', periodo.hastaExclusivo).neq('estado', 'descartada')
       // Reagrupado: una prefactura EN PREPARACIÓN cuya agrupación ya no existe (sus objetivos pasaron a
@@ -276,6 +278,7 @@ export async function generarPrefacturas(db: SupabaseClient, mes: string, hoy = 
         let porObjetivo: EntradaPrefactura['porObjetivo']
         const faltanAprobar: string[] = []
         const avisosHoras: string[] = []
+        const avisos0: string[] = []
         // Texto del renglón cuando el comprobante es de un solo objetivo (en los de varios va por objetivo).
         const textoUnico = g.objs.length === 1 ? (g.objs[0].texto_renglon ?? null) : null
         if (objIds.length) {
@@ -345,6 +348,37 @@ export async function generarPrefacturas(db: SupabaseClient, mes: string, hoy = 
         }
 
         let modalidad: Modalidad = k.modalidad
+        // Factura anticipada (C&E): el mes se factura durante el mes con sus horas programadas, más el
+        // ajuste (reales − facturadas) de los meses anteriores ya anticipados cuyas horas reales están aprobadas.
+        let anticipada: EntradaPrefactura['anticipada']
+        const antDesde: string | null = k.factura_anticipada_desde ?? null
+        if (antDesde && k.modalidad === 'por_hora' && antDesde <= mes) {
+          if (k.separar_diurna_nocturna || g.objs.length !== 1) {
+            avisos0.push('Factura anticipada: sólo funciona con un objetivo por factura y sin separar diurnas/nocturnas. Se factura como siempre.')
+          } else {
+            const objetivoId = g.objs[0].objetivo_id
+            const prop = await proponerHoras(db, { contratoId: k.id, objetivoId, mes })
+            const minutosFeriado = (prop.horas.detalle ?? []).filter((d: any) => esFeriadoNacional(d.fecha)).reduce((a: number, d: any) => a + (Number(d.programados) || 0), 0)
+            const { data: previas } = await db.from('fact_prefacturas').select('id, periodo_mes, lineas').eq('contrato_id', k.id).neq('estado', 'descartada')
+            const otras = (previas ?? []).filter((x: any) => x.id !== existente?.id)
+            const yaAjustado = (m: string) => otras.some((x: any) => (Array.isArray(x.lineas) ? x.lineas : []).some((l: any) => l?.ajusteMes === m))
+            const ajustes: NonNullable<EntradaPrefactura['anticipada']>['ajustes'] = []
+            // Hasta 3 meses atrás: si las horas reales se aprueban tarde, el ajuste entra en la factura siguiente.
+            for (let i = 0, x = mesAnterior(mes); i < 3 && x >= antDesde; i++, x = mesAnterior(x)) {
+              const fac = facturadoPorAdelantado(otras, x)
+              if (!fac || yaAjustado(x)) continue
+              const perX = periodoFacturacion(reglaDe(k), x)
+              const { data: apsX } = await db.from('fact_horas_aprobaciones').select('*').eq('objetivo_id', objetivoId)
+                .eq('periodo_desde', perX.desde).eq('periodo_hasta_excl', perX.hastaExclusivo).eq('estado', 'aprobada')
+              if (!apsX?.length) { avisos0.push(`Factura anticipada: faltan aprobar las horas reales de ${x}; su ajuste va en la próxima factura.`); continue }
+              const fh = fotoHoras(apsX)
+              const { data: tarX } = await db.from('fact_tarifas').select('*').eq('contrato_id', k.id)
+                .lte('vigencia_desde', fechaTarifa(perX, x)).or(`vigencia_hasta.is.null,vigencia_hasta.gte.${fechaTarifa(perX, x)}`)
+              ajustes.push({ mes: x, reales: { minutos: fh.minutosTotales, minutosFeriado: fh.minutosFeriado }, facturado: fac, tarifas: tarifasParaObjetivo(tarX ?? [], g.objetivoId) })
+            }
+            anticipada = { programadas: { minutos: Number(prop.horas.minutosProgramados) || 0, minutosFeriado }, ajustes }
+          }
+        }
         let tarifasCalc = tarifas
         if (k.modalidad === 'presupuesto_anticipado') {
           // Factura anticipada por el presupuesto aceptado; el saldo de la OC impide volver a facturarlo.
@@ -356,10 +390,10 @@ export async function generarPrefacturas(db: SupabaseClient, mes: string, hoy = 
         const r = calcularPrefactura({
           modalidad, cuitReceptor: k.cliente?.cuit ?? null, periodo, horas, tarifas: tarifasCalc,
           ajustes: [], separarDiurnaNocturna: !!k.separar_diurna_nocturna, requiere: k.requisitos ?? [], cumplidos, oc, anticipoNeto: 0,
-          pendientesComerciales: k.pendientes_comerciales ?? [], porObjetivo, textoRenglon: textoUnico, mes,
+          pendientesComerciales: k.pendientes_comerciales ?? [], porObjetivo, textoRenglon: textoUnico, mes, anticipada,
         })
-        r.avisos.push(...avisosHoras)
-        if (faltanAprobar.length && modalidad !== 'abono') r.requisitos.push({ tipo: 'horas_aprobadas', detalle: `Faltan aprobar horas de: ${faltanAprobar.join(', ')}` })
+        r.avisos.push(...avisosHoras, ...avisos0)
+        if (faltanAprobar.length && modalidad !== 'abono' && !anticipada) r.requisitos.push({ tipo: 'horas_aprobadas', detalle: `Faltan aprobar horas de: ${faltanAprobar.join(', ')}` })
         if (cambios?.length) r.avisos.push('Hay un cambio de tarifa dentro del período: revisar el precio aplicado.')
         if (!puntoVenta) r.avisos.push('Falta configurar el punto de venta Web Service: se puede aprobar, pero no emitir por ARCA.')
         // Ajustes comerciales aprobados de la prefactura existente.
@@ -369,7 +403,7 @@ export async function generarPrefacturas(db: SupabaseClient, mes: string, hoy = 
             const r2 = calcularPrefactura({
               modalidad, cuitReceptor: k.cliente?.cuit ?? null, periodo, horas, tarifas: tarifasCalc, separarDiurnaNocturna: !!k.separar_diurna_nocturna,
               requiere: k.requisitos ?? [], cumplidos, oc, anticipoNeto: 0, pendientesComerciales: k.pendientes_comerciales ?? [], porObjetivo,
-              textoRenglon: textoUnico, mes,
+              textoRenglon: textoUnico, mes, anticipada,
               ajustes: ajs.map((a: any) => ({ id: a.id, descripcion: a.descripcion, importeNeto: Number(a.importe_neto_c), motivo: a.motivo, responsableId: a.creado_por, aprobado: !!a.aprobado_at })),
             })
             Object.assign(r, { lineas: r2.lineas, importes: r2.importes, avisos: [...r.avisos, ...r2.avisos.filter(x => !r.avisos.includes(x))] })
@@ -395,12 +429,19 @@ export async function generarPrefacturas(db: SupabaseClient, mes: string, hoy = 
           // agrupación; si no hay, la última del cliente). Sólo sin antecedente se arma uno.
           const previo = await textoComparable(db, k.cliente_id, g.clave)
           if (previo) {
-            datos.texto_factura = previo.texto
-            r.avisos.push(`Texto tomado de la factura del período ${previo.periodo}: revisá fechas y cantidades.`)
+            // Con las fechas y el mes de ESTE período, no los de la factura copiada.
+            datos.texto_factura = textoAlPeriodo(previo.texto, previo.periodo, { mes, ...periodo })
+            r.avisos.push(`Texto tomado de la factura del período ${previo.periodo.mes}, con las fechas de este período: revisalo.`)
             datos.avisos = r.avisos
           } else {
             datos.texto_factura = textoPrecargado({ objetivos: g.objs.map((v: any) => v.objetivo?.nombre).filter(Boolean), periodo, lineas: r.lineas, oc: ocCubre?.numero })
           }
+        }
+        else if (existente.texto_factura && EN_PREPARACION.includes(existente.estado)) {
+          // Texto que quedó con el período de la factura anterior (copiado antes de este arreglo): se actualiza.
+          const ant = periodoFacturacion(reglaDe(k), mesAnterior(mes))
+          const t2 = textoAlPeriodo(existente.texto_factura, { mes: mesAnterior(mes), ...ant }, { mes, ...periodo })
+          if (t2 !== existente.texto_factura) { datos.texto_factura = t2; r.avisos.push('Texto de la factura: se cambiaron las fechas del mes anterior por las de este período; revisalo.'); datos.avisos = r.avisos }
         }
         if (aDescartar.length) { lote.push({ id: existente?.id ?? null, version: existente?.version ?? null, datos }); continue }
         const { error } = await db.rpc('fact_prefactura_guardar', { p_id: existente?.id ?? null, p_datos: datos, p_version: existente?.version ?? null })
@@ -444,13 +485,13 @@ export async function generarPrefacturas(db: SupabaseClient, mes: string, hoy = 
 }
 
 /** Texto de la última factura EMITIDA comparable: misma agrupación primero, luego cualquiera del cliente. */
-export async function textoComparable(db: SupabaseClient, clienteId: string, agrupacion: string): Promise<{ texto: string; periodo: string } | null> {
+export async function textoComparable(db: SupabaseClient, clienteId: string, agrupacion: string): Promise<{ texto: string; periodo: { mes: string; desde: string; hastaExclusivo: string } } | null> {
   for (const filtro of [agrupacion, null]) {
-    let q = db.from('fact_prefacturas').select('texto_factura, periodo_mes').eq('cliente_id', clienteId).eq('estado', 'emitida').not('texto_factura', 'is', null)
+    let q = db.from('fact_prefacturas').select('texto_factura, periodo_mes, periodo_desde, periodo_hasta_excl').eq('cliente_id', clienteId).eq('estado', 'emitida').not('texto_factura', 'is', null)
     if (filtro) q = q.eq('agrupacion_clave', filtro)
     const { data } = await q.order('periodo_desde', { ascending: false }).limit(1)
     const t = data?.[0]
-    if (t?.texto_factura?.trim()) return { texto: t.texto_factura, periodo: t.periodo_mes }
+    if (t?.texto_factura?.trim()) return { texto: t.texto_factura, periodo: { mes: t.periodo_mes, desde: t.periodo_desde, hastaExclusivo: t.periodo_hasta_excl } }
   }
   return null
 }
