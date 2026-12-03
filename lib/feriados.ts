@@ -81,8 +81,9 @@ export type Feriado = DiaCalendario
  * `movil`, `trasladable` y `decreto` hay que copiarlos del calendario oficial
  * publicado para ese año. No inventarlos ni derivarlos.
  *
- * 2026 contrastado contra el calendario oficial: **16 feriados nacionales**
- * —12 fijos más 4 trasladables— y **3 días no laborables con fines turísticos**.
+ * 2026 contrastado contra el calendario oficial: **17 feriados nacionales**
+ * —12 fijos, 4 trasladables y 1 por decreto (visita del papa León XIV, 09/11,
+ * decreto 1103/2026)— y **3 días no laborables con fines turísticos**.
  */
 export const CALENDARIO_NACIONAL: readonly DiaCalendario[] = [
   // ── 2026 · feriados nacionales ────────────────────────────────────────────
@@ -99,6 +100,7 @@ export const CALENDARIO_NACIONAL: readonly DiaCalendario[] = [
   { fecha: '2026-07-09', nombre: 'Día de la Independencia', categoria: 'feriado_nacional', tipo: 'inamovible' },
   { fecha: '2026-08-17', nombre: 'Paso a la Inmortalidad del Gral. José de San Martín', categoria: 'feriado_nacional', tipo: 'trasladable' },
   { fecha: '2026-10-12', nombre: 'Día del Respeto a la Diversidad Cultural', categoria: 'feriado_nacional', tipo: 'trasladable' },
+  { fecha: '2026-11-09', nombre: 'Feriado nacional por la visita del papa León XIV', categoria: 'feriado_nacional', tipo: 'decreto' },
   { fecha: '2026-11-23', nombre: 'Día de la Soberanía Nacional', categoria: 'feriado_nacional', tipo: 'trasladable' },
   { fecha: '2026-12-08', nombre: 'Inmaculada Concepción de María', categoria: 'feriado_nacional', tipo: 'inamovible' },
   { fecha: '2026-12-25', nombre: 'Navidad', categoria: 'feriado_nacional', tipo: 'inamovible' },
