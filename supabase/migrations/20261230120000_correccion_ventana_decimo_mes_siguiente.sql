@@ -7,8 +7,12 @@
 -- corregir, con motivo. El candado aplica por igual a la corrección de Reportes
 -- y a la del supervisor, porque ambas usan esta misma RPC.
 --
--- Única diferencia con la versión anterior: el bloque "Ventana de corrección"
--- agregado después del control de alcance. El resto es idéntico.
+-- Implementa la decisión de Gerencia que 20261220163000_asistencia_rpc_alcance_y_periodo
+-- dejó pendiente: esa migración agregó el control de alcance y el helper
+-- periodo_liquidacion_cerrado, pero NO bloqueaba por período (decisión del 20/11).
+-- Acá JC define la regla: no es por período consolidado sino por FECHA (el 10 del
+-- mes siguiente). Única diferencia con 20261220163000: el bloque "Ventana de
+-- corrección" después del control de alcance. El resto del cuerpo es idéntico.
 
 CREATE OR REPLACE FUNCTION public.corregir_registro_asistencia(p_registro_id uuid, p_payload jsonb, p_comentario text, p_reconocer_fuera_de_turno boolean DEFAULT false)
  RETURNS void
