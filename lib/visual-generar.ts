@@ -323,6 +323,90 @@ export async function lineasVisualEnVivo(
   return { lineas, error: null }
 }
 
+// ── EXPORTAR SÓLO LOS CAMBIOS (delta a Visual) ───────────────────────────────
+export interface ExportarCambiosResultado {
+  bytes: Uint8Array | null
+  lineasCambio: number                         // líneas incluidas (agregadas + modificadas)
+  personas: number                             // CUIL afectados por esas líneas
+  quitados: { cuil: string; codigo: string }[] // enviados que hoy ya NO corresponden
+  error: string | null
+}
+
+/**
+ * Archivo .xls de Visual con SÓLO los conceptos que cambiaron respecto de lo ya
+ * enviado (liquidacion_enviado_visual): las líneas AGREGADAS y MODIFICADAS, con
+ * su valor ACTUAL (recomputado en vivo con la misma preparación única que la
+ * exportación completa). Sirve para no reimportar todo el mes cuando sólo cambió
+ * un concepto para unas pocas personas (p.ej. un feriado agregado, código 006, o
+ * una corrección de horas). Como Visual importa POR (legajo, concepto) y
+ * "Recalc. Todos" recalcula los derivados, alcanza con mandar esas líneas.
+ *
+ * READ-ONLY: igual que el banner de cambios y la re-descarga, NO reabre, NO
+ * reconsolida, NO toca liquidacion_enviado_visual. Sólo genera el archivo.
+ *
+ * Los conceptos QUITADOS (estaban enviados y hoy ya no corresponden) NO se
+ * incluyen: no se pueden quitar por importación (mandarlos en 0 rompería la regla
+ * del 133, que se OMITE y no se manda en cero). Se devuelven aparte para avisar
+ * que se revisen a mano en Visual.
+ */
+/** Línea Visual en vivo (lo que se enviaría hoy), forma de lineasVisualEnVivo. */
+export interface LineaVivoVisual { cuil: string; cod_interno: string; codigo: string; cantidad: number | null; importe: number | null }
+
+/**
+ * Selección PURA del delta: dadas las líneas ENVIADAS y las que se enviarían HOY,
+ * devuelve las filas Visual a reimportar (sólo las AGREGADAS o MODIFICADAS, con su
+ * valor ACTUAL) y los conceptos QUITADOS (para avisar; no se exportan). Determinística
+ * y sin IO, para testear sin mocks. La clave es (CUIL dígitos, código) en ambos
+ * lados, así el pareo no depende del formato del CUIL.
+ */
+export function seleccionarLineasCambio(
+  enviado: { cuil: string; codigo: string; cantidad: number | null; importe: number | null }[],
+  vivo: LineaVivoVisual[],
+  compararFn: (e: typeof enviado, a: { cuil: string; codigo: string; cantidad: number | null; importe: number | null }[]) => { hayCambios: boolean; detalle: { cuil: string; codigo: string; tipo: 'agregado' | 'quitado' | 'modificado' }[] },
+): { filas: FilaVisual[]; quitados: { cuil: string; codigo: string }[] } {
+  const soloDig = (v: any) => String(v ?? '').replace(/\D/g, '')
+  const clave = (cuil: any, codigo: any) => `${soloDig(cuil)}|${String(codigo ?? '').trim()}`
+  const diff = compararFn(enviado, vivo.map(l => ({ cuil: l.cuil, codigo: l.codigo, cantidad: l.cantidad, importe: l.importe })))
+  const aExportar = new Set<string>()
+  const quitados: { cuil: string; codigo: string }[] = []
+  for (const d of diff.detalle) {
+    if (d.tipo === 'quitado') { if (!quitados.some(q => clave(q.cuil, q.codigo) === clave(d.cuil, d.codigo))) quitados.push({ cuil: d.cuil, codigo: d.codigo }) }
+    else aExportar.add(clave(d.cuil, d.codigo))
+  }
+  const filas: FilaVisual[] = vivo
+    .filter(l => aExportar.has(clave(l.cuil, l.codigo)))
+    .map(l => ({ legajo: String(l.cod_interno ?? ''), cuil: String(l.cuil ?? ''), codigo: String(l.codigo), cantidad: l.cantidad ?? null, importe: l.importe ?? null, nombre: '' }))
+  return { filas, quitados }
+}
+
+export async function exportarCambiosVisual(
+  client: any,
+  periodo: { id: string; mes: string },
+): Promise<ExportarCambiosResultado> {
+  const vacio: ExportarCambiosResultado = { bytes: null, lineasCambio: 0, personas: 0, quitados: [], error: null }
+  const soloDig = (v: any) => String(v ?? '').replace(/\D/g, '')
+
+  const envR = await client.from('liquidacion_enviado_visual')
+    .select('cuil, codigo, cantidad, importe').eq('periodo_id', periodo.id)
+  if (envR.error) return { ...vacio, error: envR.error.message }
+  const enviado = ((envR.data ?? []) as any[]).map(x => ({
+    cuil: String(x.cuil ?? ''), codigo: String(x.codigo),
+    cantidad: x.cantidad == null ? null : Number(x.cantidad),
+    importe: x.importe == null ? null : Number(x.importe),
+  }))
+
+  const vivo = await lineasVisualEnVivo(client, periodo)
+  if (vivo.error) return { ...vacio, error: vivo.error }
+
+  const { compararEnviadoVsActual } = await import('@/lib/liquidacion-cambios')
+  const { filas, quitados } = seleccionarLineasCambio(enviado, vivo.lineas, compararEnviadoVsActual as any)
+
+  if (filas.length === 0) return { ...vacio, quitados, error: null }
+  const personas = new Set(filas.map(f => soloDig(f.cuil))).size
+  const bytes = await escribirLibroVisualXls(filas)
+  return { bytes, lineasCambio: filas.length, personas, quitados, error: null }
+}
+
 // ── PREVALIDACIÓN (ETAPA 1) ──────────────────────────────────────────────────
 export interface Prevalidacion {
   listo: boolean                 // sin críticos y sin bloqueados por persona
