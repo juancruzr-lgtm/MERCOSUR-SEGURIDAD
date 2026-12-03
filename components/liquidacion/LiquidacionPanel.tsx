@@ -108,6 +108,7 @@ export default function LiquidacionPanel({ user, empleados }: { user: any; emple
   const [prevalidando, setPrevalidando] = useState(false)
   // Export a Visual + validación pre-export
   const [genVisual, setGenVisual] = useState(false)
+  const [genCambios, setGenCambios] = useState(false)
   const [validacion, setValidacion] = useState<any>(null)
   const [genBanco, setGenBanco] = useState<'' | 'sueldos' | 'extras' | 'completo' | 'general'>('')
   const [msgBanco, setMsgBanco] = useState<{ ok: boolean; t: string } | null>(null)
@@ -413,6 +414,30 @@ export default function LiquidacionPanel({ user, empleados }: { user: any; emple
     } finally { setGenVisual(false) }
   }
 
+  // Descarga un .xls de Visual con SÓLO los conceptos que cambiaron desde lo
+  // enviado (agregados/modificados, con su valor actual). READ-ONLY: no reabre ni
+  // regenera el período; sólo arma el archivo delta para no reimportar todo el mes.
+  async function descargarCambiosVisual() {
+    if (!sel) return
+    setGenCambios(true); setMsg(null)
+    try {
+      const { exportarCambiosVisual } = await import('@/lib/visual-generar')
+      const r = await exportarCambiosVisual(supabase, { id: sel.id, mes: sel.mes })
+      if (r.error) { setMsg({ ok: false, t: 'No se pudieron calcular los cambios: ' + r.error }); return }
+      const avisoQ = r.quitados.length
+        ? ` ATENCIÓN: ${r.quitados.length} concepto(s) figuran como enviados pero hoy ya no corresponden; no se pueden quitar importando, revisalos a mano en Visual (${r.quitados.slice(0, 5).map(q => `CUIL ${q.cuil}/cód ${q.codigo}`).join(', ')}${r.quitados.length > 5 ? '…' : ''}).`
+        : ''
+      if (!r.bytes) {
+        setMsg({ ok: false, t: `No hay conceptos agregados ni modificados para exportar.${avisoQ}` })
+        return
+      }
+      descargarArchivo(r.bytes as BlobPart, `visual_cambios_${sel.mes}.xls`, 'application/vnd.ms-excel')
+      setMsg({ ok: true, t: `Archivo de CAMBIOS generado: ${r.lineasCambio} línea(s) en ${r.personas} persona(s), sólo los conceptos agregados o modificados (valor actual). Importalo a Visual y corré "Recalc. Todos".${avisoQ}` })
+    } catch (e: any) {
+      setMsg({ ok: false, t: 'No se pudo generar el archivo de cambios: ' + (e?.message || e) })
+    } finally { setGenCambios(false) }
+  }
+
   async function agregarConcepto() {
     setMsg(null)
     if (!cForm.nombre.trim()) { setMsg({ ok: false, t: 'Nombre requerido.' }); return }
@@ -618,6 +643,14 @@ export default function LiquidacionPanel({ user, empleados }: { user: any; emple
                       <div key={i} style={{ color: '#fcd34d' }}>• CUIL {d.cuil} · cód {d.codigo} · {d.tipo}{d.campo ? ` (${d.campo}: ${d.antes ?? '—'} → ${d.ahora ?? '—'})` : ''}</div>
                     ))}
                     {cambiosPost.detalle?.length > 8 && <div style={{ color: '#64748b' }}>… y {cambiosPost.detalle.length - 8} más</div>}
+                    <div style={{ marginTop: 8, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <button style={{ ...S.btn, background: '#b45309', padding: '6px 12px', fontSize: 12, opacity: genCambios ? 0.6 : 1 }} disabled={genCambios} onClick={() => void descargarCambiosVisual()}>
+                        {genCambios ? 'Generando…' : 'Descargar sólo los cambios (.xls Visual)'}
+                      </button>
+                      <span style={{ color: '#fcd34d', fontSize: 11 }}>
+                        Archivo con <b>sólo los conceptos agregados o modificados</b> (valor actual), para reimportar a Visual sin rehacer todo el mes. No reabre ni regenera el período.
+                      </span>
+                    </div>
                   </div>
                 )}
                 {ANTES_VISUAL(sel.estado) ? (
