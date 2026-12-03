@@ -1,9 +1,12 @@
 'use client'
-// Tablero → horas facturadas mes a mes (gráfico de líneas). Historia desde la planilla de facturas
-// correlativas (fact_horas_historicas) y, después, las prefacturas emitidas en la app.
+// Tablero → horas trabajadas mes a mes (gráfico de líneas). Historia desde la planilla de facturas
+// correlativas (fact_horas_historicas) y, en los meses cerrados posteriores, las horas de Reportes.
 import { useEffect, useMemo, useState } from 'react'
 import { leer } from '@/lib/facturacion/datos'
-import { serieHorasFacturadas, type PuntoHoras } from '@/lib/facturacion/horas-facturadas'
+import { supabase } from '@/lib/supabase'
+import { fetchPaginado } from '@/lib/fetch-paginado'
+import { fechaArgentina } from '@/lib/periodo-argentina'
+import { horasReportesDelMes, mesPrevio, mesSiguiente, mesesDeReportes, serieHorasTrabajadas, type PuntoHoras } from '@/lib/facturacion/horas-facturadas'
 import { S, useAccion } from './comun'
 
 const RANGOS = [['12', 'Últimos 12 meses'], ['24', '24 meses'], ['60', '5 años'], ['todo', 'Desde el inicio']] as const
@@ -13,26 +16,42 @@ const horasTxt = (h: number) => h.toLocaleString('es-AR', { maximumFractionDigit
 
 export default function HorasFacturadas({ mes }: { mes: string }) {
   const [hist, setHist] = useState<any[]>([])
-  const [pfs, setPfs] = useState<any[]>([])
+  const [reportes, setReportes] = useState<Record<string, number>>({})
+  const [calculando, setCalculando] = useState<string | null>(null)
   const [rango, setRango] = useState<(typeof RANGOS)[number][0]>('12')
   const [sobre, setSobre] = useState<PuntoHoras | null>(null)
   const { correr, Mensaje } = useAccion()
   useEffect(() => { correr(async () => {
-    const [h, p] = await Promise.all([
+    const [h] = await Promise.all([
       leer('fact_horas_historicas', q => q.order('mes').limit(2000), 'mes, horas_total').catch(() => []),
-      leer('fact_prefacturas', q => q.neq('estado', 'descartada').limit(10000), 'periodo_mes, estado, minutos_aprobados, lineas'),
     ])
-    setHist(h); setPfs(p)
+    setHist(h)
+    // Meses cerrados posteriores a la planilla: horas de Reportes (turnos y fichajes), un mes a la vez.
+    const ultimo = h.map((x: any) => x.mes).sort().pop() ?? null
+    for (const m of mesesDeReportes(ultimo, fechaArgentina().slice(0, 7))) {
+      setCalculando(m)
+      const desde = `${m}-01`, hasta = `${mesSiguiente(m)}-01`
+      const [turnos, registros] = await Promise.all([
+        fetchPaginado<any>((a, b) => supabase.from('turnos').select('*').gte('fecha', desde).lt('fecha', hasta).order('fecha').order('id').range(a, b)),
+        fetchPaginado<any>((a, b) => supabase.from('registros_asistencia').select('*,turno:turnos!inner(fecha)').gte('turno.fecha', desde).lt('turno.fecha', hasta).order('id').range(a, b)),
+      ])
+      const horas = horasReportesDelMes(turnos, registros)
+      setReportes(prev => ({ ...prev, [m]: horas }))
+    }
+    setCalculando(null)
   }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const todo = useMemo(() => serieHorasFacturadas(hist, pfs, mes), [hist, pfs, mes])
+  const todo = useMemo(() => serieHorasTrabajadas(hist, reportes, mes < fechaArgentina().slice(0, 7) ? mes : mesPrevio(fechaArgentina().slice(0, 7))), [hist, reportes, mes])
   const serie = rango === 'todo' ? todo : todo.slice(-Number(rango))
   const con = serie.filter(p => p.horas != null) as Array<PuntoHoras & { horas: number }>
 
   const W = 900, H = 260, L = 56, R = 12, T = 12, B = 34
   const max = Math.max(1, ...con.map(p => p.horas))
-  const paso = Math.pow(10, Math.floor(Math.log10(max))) * (max / Math.pow(10, Math.floor(Math.log10(max))) > 5 ? 2 : 1)
+  // Escala redonda (1, 2, 2,5 o 5 × 10ⁿ) con unas 4 divisiones.
+  const p10 = Math.pow(10, Math.floor(Math.log10(max / 4)))
+  const paso = ([1, 2, 2.5, 5, 10].find(k => k * p10 * 4 >= max) ?? 10) * p10
   const tope = Math.ceil(max / paso) * paso
+  const marcas = Array.from({ length: Math.round(tope / paso) + 1 }, (_, i) => i * paso)
   const x = (i: number) => L + (serie.length <= 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (serie.length - 1))
   const y = (h: number) => T + (H - T - B) * (1 - h / tope)
   // Tramos continuos (un mes sin dato corta la línea).
@@ -47,35 +66,36 @@ export default function HorasFacturadas({ mes }: { mes: string }) {
   return (
     <div>
       <div style={{ ...S.fila, marginTop: 14 }}>
-        <h4 style={{ ...S.sub, margin: 0 }}>HORAS FACTURADAS POR MES (toda la empresa)</h4>
+        <h4 style={{ ...S.sub, margin: 0 }}>HORAS TRABAJADAS POR MES (toda la empresa)</h4>
         {RANGOS.map(([k, t]) => <button key={k} style={{ ...(rango === k ? S.btn : S.btn2), padding: '3px 10px', fontSize: 12 }} onClick={() => setRango(k)}>{t}</button>)}
+        {calculando && <span style={S.sub}>Calculando {etiquetaMes(calculando)} con Reportes…</span>}
         <Mensaje />
       </div>
       {ultimo && <div style={{ ...S.sub, marginTop: 4 }}>
-        Último mes facturado: <b style={{ color: '#e2e8f0' }}>{etiquetaMes(ultimo.mes)} · {horasTxt(ultimo.horas)} h</b>{ultimo.parcial ? ' (parcial: quedan prefacturas sin emitir)' : ''}
+        Último mes: <b style={{ color: '#e2e8f0' }}>{etiquetaMes(ultimo.mes)} · {horasTxt(ultimo.horas)} h</b>{ultimo.fuente === 'reportes' ? ' (Reportes)' : ''}
         {anioAntes?.horas != null ? ` · un año antes ${horasTxt(anioAntes.horas)} h (${ultimo.horas >= anioAntes.horas ? '+' : ''}${Math.round((ultimo.horas / anioAntes.horas - 1) * 100)} %)` : ''}
       </div>}
       {serie.length === 0 ? <div style={S.sub}>Todavía no hay horas facturadas para mostrar.</div> :
       <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', marginTop: 6, background: '#0a0e1a', border: '1px solid #1e293b', borderRadius: 8 }}
         onMouseLeave={() => setSobre(null)}>
-        {[0, 0.25, 0.5, 0.75, 1].map(f => <g key={f}>
-          <line x1={L} x2={W - R} y1={y(tope * f)} y2={y(tope * f)} stroke="#1e293b" />
-          <text x={L - 6} y={y(tope * f) + 4} fill="#64748b" fontSize="11" textAnchor="end">{horasTxt(tope * f)}</text>
+        {marcas.map(v => <g key={v}>
+          <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="#1e293b" />
+          <text x={L - 6} y={y(v) + 4} fill="#64748b" fontSize="11" textAnchor="end">{horasTxt(v)}</text>
         </g>)}
         {serie.map((p, i) => i % cadaEtiqueta === 0 || i === serie.length - 1
           ? <text key={p.mes} x={x(i)} y={H - 12} fill="#64748b" fontSize="11" textAnchor="middle">{etiquetaMes(p.mes)}</text> : null)}
         {tramos.map((pts, i) => <polyline key={i} points={pts} fill="none" stroke="#3b82f6" strokeWidth="2.2" strokeLinejoin="round" />)}
         {serie.map((p, i) => p.horas == null ? null : <circle key={p.mes} cx={x(i)} cy={y(p.horas)} r={serie.length > 40 ? 2.5 : 4}
-          fill={p.parcial ? '#0a0e1a' : p.fuente === 'app' ? '#22c55e' : '#3b82f6'} stroke={p.fuente === 'app' ? '#22c55e' : '#3b82f6'} strokeWidth="2"
+          fill={p.fuente === 'reportes' ? '#22c55e' : '#3b82f6'} stroke={p.fuente === 'reportes' ? '#22c55e' : '#3b82f6'} strokeWidth="2"
           onMouseEnter={() => setSobre(p)}><title>{`${etiquetaMes(p.mes)}: ${horasTxt(p.horas)} h`}</title></circle>)}
         {sobre?.horas != null && (() => { const i = serie.indexOf(sobre); const tx = Math.min(Math.max(x(i), L + 70), W - R - 70)
           return <g pointerEvents="none"><rect x={tx - 70} y={T} width={140} height={34} rx={6} fill="#111c35" stroke="#334155" />
             <text x={tx} y={T + 14} fill="#e2e8f0" fontSize="12" textAnchor="middle">{etiquetaMes(sobre.mes)} · {horasTxt(sobre.horas)} h</text>
-            <text x={tx} y={T + 28} fill="#94a3b8" fontSize="10" textAnchor="middle">{sobre.fuente === 'app' ? `app${sobre.parcial ? ', parcial' : ''}` : 'planilla de facturas'}</text></g> })()}
+            <text x={tx} y={T + 28} fill="#94a3b8" fontSize="10" textAnchor="middle">{sobre.fuente === 'reportes' ? 'Reportes (turnos y fichajes)' : 'planilla de facturas'}</text></g> })()}
       </svg>}
       <div style={{ ...S.sub, marginTop: 4 }}>
-        <span style={{ color: '#3b82f6' }}>●</span> planilla de facturas correlativas · <span style={{ color: '#22c55e' }}>●</span> prefacturas emitidas en la app · ○ mes parcial.
-        Mes de servicio (no de emisión). Las horas son las facturadas, abonos incluidos como figuran en la planilla.
+        <span style={{ color: '#3b82f6' }}>●</span> hasta sep 2026, horas de la planilla de facturas correlativas · <span style={{ color: '#22c55e' }}>●</span> después, horas liquidables de Reportes de cada mes cerrado, aceptadas o no.
+        El mes en curso no se muestra hasta que cierra.
       </div>
     </div>
   )
