@@ -17,6 +17,7 @@ import { SELECT_TURNO_PANTALLA, cargarTurnosVentana, ventanaTurnosPantalla } fro
 import {
   ETIQUETA_ESTADO_REVISION, REVISION_SIN_TOCAR, claveRevision,
   construirRevisionPorClave, esPendienteDeAccion, estadoRevision,
+  planCorreccionHorario, etiquetaDiferencia,
 } from '@/lib/bandeja-planillas'
 import type { EstadoRevision, EstadoRevisionClave } from '@/lib/bandeja-planillas'
 import type { Usuario, Objetivo, Turno, RegistroAsistencia, Novedad } from '@/lib/supabase'
@@ -6027,6 +6028,8 @@ function CorregirRegistroModal({ registro, onClose, turnos, guardias, objetivos,
   })
   const [errorEdicion, setErrorEdicion] = useState('')
   const [loadingEdicion, setLoadingEdicion] = useState(false)
+  // Reconocer horas por encima del turno: se pagan y se facturan (sin tope).
+  const [reconocerFuera, setReconocerFuera] = useState(false)
 
   useEffect(() => {
     if (!registro) return
@@ -6039,6 +6042,7 @@ function CorregirRegistroModal({ registro, onClose, turnos, guardias, objetivos,
       comentario_final: registro.comentario_final || '',
     })
     setErrorEdicion('')
+    setReconocerFuera(false)
   }, [registro])
 
   if (!registro) return null
@@ -6049,7 +6053,7 @@ function CorregirRegistroModal({ registro, onClose, turnos, guardias, objetivos,
     hora_entrada_final: string | null
     hora_salida_final: string | null
     comentario_final: string | null
-  }, comentarioAuditoria: string | null) => {
+  }, comentarioAuditoria: string | null, reconocer: boolean = false) => {
     setErrorEdicion('')
 
     // Detectar si hay cambios reales antes de llamar a la RPC.
@@ -6076,6 +6080,7 @@ function CorregirRegistroModal({ registro, onClose, turnos, guardias, objetivos,
       p_registro_id: registro.id,
       p_payload:     payload,
       p_comentario:  comentarioAuditoria,
+      p_reconocer_fuera_de_turno: reconocer,
     })
 
     if (rpcError) {
@@ -6098,7 +6103,7 @@ function CorregirRegistroModal({ registro, onClose, turnos, guardias, objetivos,
       hora_salida_final: formCorreccion.hora_salida_final || null,
       comentario_final: formCorreccion.comentario_final.trim() || null,
     }
-    await compararYGuardar(payload, formCorreccion.comentario_final.trim() || null)
+    await compararYGuardar(payload, formCorreccion.comentario_final.trim() || null, reconocerFuera && excedeTurno)
   }
 
   const restablecerDatosFinales = async () => {
@@ -6120,6 +6125,19 @@ function CorregirRegistroModal({ registro, onClose, turnos, guardias, objetivos,
   const horasFinales = formCorreccion.hora_entrada_final && formCorreccion.hora_salida_final
     ? calcHorasTrabajadas(formCorreccion.hora_entrada_final, formCorreccion.hora_salida_final)
     : 0
+
+  // ¿El horario corregido excede lo programado? Entonces se ofrece reconocer las
+  // horas de más (se pagan y se facturan). Misma lógica que el modal del supervisor.
+  const planCorr = turnoOriginal && formCorreccion.hora_entrada_final && formCorreccion.hora_salida_final
+    ? planCorreccionHorario({
+        horaInicioProg: turnoOriginal.hora_inicio,
+        horaFinProg: turnoOriginal.hora_fin,
+        entradaReconocida: formCorreccion.hora_entrada_final,
+        salidaReconocida: formCorreccion.hora_salida_final,
+        motivo: formCorreccion.comentario_final,
+      })
+    : null
+  const excedeTurno = !!planCorr?.excedeTurno
 
   return (
     <Modal
@@ -6234,6 +6252,26 @@ function CorregirRegistroModal({ registro, onClose, turnos, guardias, objetivos,
           />
         </div>
       </div>
+
+      {excedeTurno && planCorr && (
+        <div style={{ marginBottom:16, padding:16, borderRadius:8, background:'rgba(234,179,8,.08)', border:'1px solid rgba(234,179,8,.35)' }}>
+          <label style={{ display:'flex', gap:10, alignItems:'flex-start', cursor:'pointer' }}>
+            <input
+              type="checkbox"
+              checked={reconocerFuera}
+              onChange={e => setReconocerFuera(e.target.checked)}
+              style={{ marginTop:3, width:16, height:16, flexShrink:0 }}
+            />
+            <span style={{ fontSize:13, color:'#fde68a', lineHeight:1.5 }}>
+              <strong>Reconocer las horas por encima del turno</strong> ({etiquetaDiferencia(planCorr.diferencia)}).
+              Se pagan al vigilador y se facturan al cliente.{' '}
+              {reconocerFuera
+                ? <>Se liquidarán <strong>{formatHoras(planCorr.horasReconocidas)}</strong>. Cargá el motivo en el comentario.</>
+                : <>Sin tildar, se liquida topado a lo programado (<strong>{formatHoras(planCorr.horasProgramadas)}</strong>).</>}
+            </span>
+          </label>
+        </div>
+      )}
 
       <div style={{ padding:16, borderRadius:8, background:'rgba(34,197,94,.06)', border:'1px solid rgba(34,197,94,.2)' }}>
         <div style={{ fontFamily:'Syne,sans-serif', fontWeight:700, fontSize:13, marginBottom:12, color:'#86efac' }}>RESULTADO FINAL</div>
