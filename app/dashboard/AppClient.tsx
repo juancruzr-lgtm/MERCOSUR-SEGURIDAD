@@ -6066,7 +6066,10 @@ function CorregirRegistroModal({ registro, onClose, turnos, guardias, objetivos,
     const hayCambios = campos.some(campo =>
       (registro[campo] ?? null) !== payload[campo]
     )
-    if (!hayCambios) {
+    // Reconocer horas fuera de turno recalcula `horas_liquidables` aunque los
+    // campos _final no cambien (el horario corregido ya puede estar cargado y
+    // sólo falta quitar el tope): en ese caso NO se corta por "sin cambios".
+    if (!hayCambios && !reconocer) {
       onClose()
       return
     }
