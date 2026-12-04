@@ -637,10 +637,11 @@ export default function LiquidacionPanel({ user, empleados }: { user: any; emple
                   <div style={{ padding: 10, background: '#2a1206', border: '1px solid #b45309', borderRadius: 8, marginBottom: 10, fontSize: 12 }}>
                     <b style={{ color: '#fbbf24' }}>⚠ HAY CAMBIOS OPERATIVOS POSTERIORES AL ARCHIVO ENVIADO A VISUAL</b>
                     <div style={{ color: '#fcd34d', marginTop: 4 }}>
-                      {cambiosPost.cantidad} diferencia(s) en {cambiosPost.personas} persona(s). Sólo aviso: NO se reabre ni se regenera; la re-descarga sigue saliendo de lo enviado.
+                      {cambiosPost.cantidad} diferencia(s) en {cambiosPost.personas} persona(s) que todavía no están en Visual. Sólo aviso: NO se reabre ni se regenera; la re-descarga sigue saliendo de lo enviado.
+                      {cambiosPost.yaEnVisual > 0 && <> Ya no se cuentan {cambiosPost.yaEnVisual} cambio(s) que volvieron en el resultado importado de Visual.</>}
                     </div>
                     {cambiosPost.detalle?.slice(0, 8).map((d: any, i: number) => (
-                      <div key={i} style={{ color: '#fcd34d' }}>• CUIL {d.cuil} · cód {d.codigo} · {d.tipo}{d.campo ? ` (${d.campo}: ${d.antes ?? '—'} → ${d.ahora ?? '—'})` : ''}</div>
+                      <div key={i} style={{ color: '#fcd34d' }}>• {d.nombre ? <b>{d.nombre}</b> : null}{d.nombre ? ` (CUIL ${d.cuil})` : `CUIL ${d.cuil}`} · cód {d.codigo} · {d.tipo}{d.campo ? ` (${d.campo}: ${d.antes ?? '—'} → ${d.ahora ?? '—'})` : ''}</div>
                     ))}
                     {cambiosPost.detalle?.length > 8 && <div style={{ color: '#64748b' }}>… y {cambiosPost.detalle.length - 8} más</div>}
                     <div style={{ marginTop: 8, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>

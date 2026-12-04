@@ -61,6 +61,10 @@ export default function ImportarResultadoVisual({ periodo }: { periodo: Periodo 
   const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null)
   const [versiones, setVersiones] = useState<Version[]>([])
   const [conc, setConc] = useState<FilaConciliacion[] | null>(null)
+  // Quién es cada CUIL y qué es cada código, para que la conciliación se entienda.
+  const [nombreConc, setNombreConc] = useState<Map<string, string>>(new Map())
+  const [conceptoConc, setConceptoConc] = useState<Map<string, string>>(new Map())
+  const [buscarConc, setBuscarConc] = useState('')
   const [cargandoConc, setCargandoConc] = useState(false)
   const [filtroConc, setFiltroConc] = useState<EstadoConciliacion | 'TODOS'>('TODOS')
 
@@ -133,9 +137,23 @@ export default function ImportarResultadoVisual({ periodo }: { periodo: Periodo 
         .select('id').eq('periodo_id', periodo.id).eq('vigente', true).maybeSingle()
       if (!ver) { setMsg({ ok: false, t: 'No hay resultado vigente para conciliar. Importá primero el resultado de Visual.' }); return }
       const { data: res } = await supabase.from('liquidacion_resultado_concepto')
-        .select('cuil, codigo, importe').eq('resultado_id', (ver as any).id)
+        .select('cuil, codigo, importe, nombre').eq('resultado_id', (ver as any).id)
+      const { data: filasRes } = await supabase.from('liquidacion_resultado_fila')
+        .select('cuil, nombre').eq('resultado_id', (ver as any).id)
       if (!env || env.length === 0) { setMsg({ ok: false, t: 'No hay registro de lo enviado a Visual en este período (generá el .xls de Visual para registrarlo).' }); return }
       const filasConc = conciliarResultado(env as any, (res as any) ?? [])
+      const dig = (v: any) => String(v ?? '').replace(/D/g, '')
+      const nombres = new Map<string, string>()
+      for (const f of (filasRes ?? []) as any[]) if (f.nombre) nombres.set(dig(f.cuil), String(f.nombre))
+      // Quien no volvió en la planilla de Visual: nombre desde el legajo.
+      const faltan = Array.from(new Set(filasConc.map(f => dig(f.cuil)))).filter(c => c && !nombres.has(c))
+      if (faltan.length) {
+        const { data: us } = await supabase.from('usuarios').select('cuil, apellido, nombre').in('cuil', faltan)
+        for (const u of (us ?? []) as any[]) nombres.set(dig(u.cuil), [u.apellido, u.nombre].filter(Boolean).join(', '))
+      }
+      const conceptosNom = new Map<string, string>()
+      for (const c of (res ?? []) as any[]) if (c.nombre && !conceptosNom.has(String(c.codigo))) conceptosNom.set(String(c.codigo), String(c.nombre))
+      setNombreConc(nombres); setConceptoConc(conceptosNom)
       setConc(filasConc)
     } catch (e: any) {
       setMsg({ ok: false, t: 'No se pudo conciliar: ' + (e?.message || e) })
@@ -143,7 +161,17 @@ export default function ImportarResultadoVisual({ periodo }: { periodo: Periodo 
   }
 
   const resumen = conc ? resumenConciliacion(conc) : null
-  const concVisible = conc ? (filtroConc === 'TODOS' ? conc : conc.filter(f => f.estado === filtroConc)) : []
+  const textoBuscar = buscarConc.trim().toLowerCase()
+  const concVisible = conc
+    ? conc
+      .filter(f => filtroConc === 'TODOS' || f.estado === filtroConc)
+      .filter(f => !textoBuscar
+        || (nombreConc.get(f.cuil) ?? '').toLowerCase().includes(textoBuscar)
+        || f.cuil.includes(textoBuscar.replace(/D/g, '') || ' ')
+        || f.codigo === textoBuscar
+        || (conceptoConc.get(f.codigo) ?? '').toLowerCase().includes(textoBuscar))
+      .sort((a, b) => (nombreConc.get(a.cuil) ?? a.cuil).localeCompare(nombreConc.get(b.cuil) ?? b.cuil, 'es') || a.codigo.localeCompare(b.codigo))
+    : []
   const netoNoCierra = filas.filter(f => !f.cierra).length
 
   return (
@@ -226,18 +254,21 @@ export default function ImportarResultadoVisual({ periodo }: { periodo: Periodo 
                   )
                 })}
               </div>
+              <input value={buscarConc} onChange={e => setBuscarConc(e.target.value)} placeholder="Buscar por apellido, CUIL o concepto (ej.: ludueña, 205, feriado)"
+                style={{ width: '100%', maxWidth: 420, padding: '6px 10px', background: '#0a0e1a', border: '1px solid #334155', borderRadius: 6, color: '#e2e8f0', fontSize: 13, marginBottom: 8 }} />
               <div style={{ fontSize: 11, color: '#64748b', marginBottom: 6 }}>
                 Los conceptos que MERCOSUR envía en 0/0 y vuelven con importe son <b>Calculado por Visual</b> (correcto, no un error). <b>Requiere revisión</b> = Visual anuló un valor que se había enviado.
               </div>
               <div style={{ maxHeight: 340, overflow: 'auto', border: '1px solid #1e293b', borderRadius: 8 }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                   <thead><tr>
-                    <th style={S.th}>CUIL</th><th style={S.th}>Código</th><th style={S.th}>Enviado</th><th style={S.th}>Resultado</th><th style={S.th}>Dif.</th><th style={S.th}>Estado</th>
+                    <th style={S.th}>Empleado</th><th style={S.th}>Concepto</th><th style={S.th}>Enviado</th><th style={S.th}>Resultado</th><th style={S.th}>Dif.</th><th style={S.th}>Estado</th>
                   </tr></thead>
                   <tbody>
                     {concVisible.slice(0, 500).map((f, i) => (
                       <tr key={i}>
-                        <td style={S.td}>{f.cuil}</td><td style={S.td}>{f.codigo}</td>
+                        <td style={S.td}><div>{nombreConc.get(f.cuil) || '—'}</div><div style={{ fontSize: 11, color: '#64748b' }}>{f.cuil}</div></td>
+                        <td style={S.td}>{f.codigo}{conceptoConc.get(f.codigo) ? <span style={{ color: '#94a3b8' }}> · {conceptoConc.get(f.codigo)}</span> : null}</td>
                         <td style={S.td}>{money(f.enviado)}</td><td style={S.td}>{money(f.resultado)}</td>
                         <td style={S.td}>{money(f.diferencia)}</td>
                         <td style={{ ...S.td, color: COLOR[f.estado] }}>{ETIQUETA[f.estado]}</td>

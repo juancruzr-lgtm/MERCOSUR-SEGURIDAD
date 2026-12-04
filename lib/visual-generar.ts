@@ -398,8 +398,12 @@ export async function exportarCambiosVisual(
   const vivo = await lineasVisualEnVivo(client, periodo)
   if (vivo.error) return { ...vacio, error: vivo.error }
 
-  const { compararEnviadoVsActual } = await import('@/lib/liquidacion-cambios')
-  const { filas, quitados } = seleccionarLineasCambio(enviado, vivo.lineas, compararEnviadoVsActual as any)
+  const { compararEnviadoVsActual, descartarYaEnVisual, cargarResultadoVigente } = await import('@/lib/liquidacion-cambios')
+  // Lo que ya volvió en el resultado vigente de Visual (p.ej. un archivo de cambios
+  // anterior ya importado) no se vuelve a mandar.
+  const resultadoVisual = await cargarResultadoVigente(client, periodo.id)
+  const comparar = (e: typeof enviado, a: typeof enviado) => descartarYaEnVisual(compararEnviadoVsActual(e, a), a, resultadoVisual)
+  const { filas, quitados } = seleccionarLineasCambio(enviado, vivo.lineas, comparar as any)
 
   if (filas.length === 0) return { ...vacio, quitados, error: null }
   const personas = new Set(filas.map(f => soloDig(f.cuil))).size

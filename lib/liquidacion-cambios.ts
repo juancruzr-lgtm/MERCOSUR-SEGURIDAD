@@ -23,6 +23,8 @@ export interface DiferenciaLinea {
   campo?: 'cantidad' | 'importe'
   antes?: number | null
   ahora?: number | null
+  /** Apellido y nombre (sólo para mostrar; el pareo es por CUIL). */
+  nombre?: string | null
 }
 
 export interface DiffCambios {
@@ -90,16 +92,92 @@ export function compararEnviadoVsActual(enviado: LineaComparable[], actual: Line
   return { hayCambios: detalle.length > 0, cantidad: detalle.length, personas: personas.size, detalle }
 }
 
+const soloDig = (v: unknown) => String(v ?? '').replace(/\D/g, '')
+
+/**
+ * ¿El valor que hoy se enviaría YA está en el resultado de Visual? Compara por
+ * TOTAL: Visual devuelve el importe total, mientras que el feriado (006) se manda
+ * como Cantidad × Importe UNITARIO. Sin importe (000 DÍAS) se compara la cantidad.
+ */
+function coincideConVisual(
+  actual: { cantidad: number; importe: number },
+  visual: { cantidad: number; importe: number },
+): boolean {
+  if (casiIgual(actual.importe, 0)) return casiIgual(actual.cantidad, visual.cantidad)
+  // Cantidad > 1 (feriados): la cantidad tiene que coincidir; el importe, como
+  // unitario o como total. Si no, 1 × $día viejo pasaría por 2 × $día nuevo.
+  if (actual.cantidad > 1) {
+    return casiIgual(actual.cantidad, visual.cantidad)
+      && (casiIgual(actual.importe, visual.importe) || casiIgual(actual.cantidad * actual.importe, visual.importe))
+  }
+  return casiIgual(actual.importe, visual.importe)
+}
+
+/**
+ * Saca del diff lo que ya está en el resultado VIGENTE de Visual: un cambio que se
+ * bajó con "sólo los cambios", se importó a Visual y volvió en la planilla ya no es
+ * un pendiente. Sin resultado importado (null) el diff queda igual. PURO.
+ *   · agregado/modificado → pendiente sólo si Visual no tiene ese valor.
+ *   · quitado             → pendiente sólo si Visual todavía lo tiene con importe.
+ */
+export function descartarYaEnVisual(
+  diff: DiffCambios,
+  actual: LineaComparable[],
+  resultadoVisual: LineaComparable[] | null,
+): DiffCambios & { yaEnVisual: number } {
+  if (!resultadoVisual) return { ...diff, yaEnVisual: 0 }
+  const norm = (ls: LineaComparable[]) => agrupar(ls.map(l => ({ ...l, cuil: soloDig(l.cuil) })))
+  const A = norm(actual)
+  const R = norm(resultadoVisual)
+  const detalle = diff.detalle.filter(d => {
+    const k = clave(soloDig(d.cuil), d.codigo)
+    const r = R.get(k)
+    if (d.tipo === 'quitado') return Boolean(r) && !casiIgual(r!.importe, 0)
+    const a = A.get(k)
+    return !(a && r && coincideConVisual(a, r))
+  })
+  const personas = new Set(detalle.map(d => soloDig(d.cuil))).size
+  return { hayCambios: detalle.length > 0, cantidad: detalle.length, personas, detalle, yaEnVisual: diff.detalle.length - detalle.length }
+}
+
+/** Líneas del resultado de Visual VIGENTE del período; null si todavía no se importó. */
+export async function cargarResultadoVigente(client: any, periodoId: string): Promise<LineaComparable[] | null> {
+  const { data: ver } = await client.from('liquidacion_resultado_visual')
+    .select('id').eq('periodo_id', periodoId).eq('vigente', true).maybeSingle()
+  if (!ver) return null
+  const { data, error } = await client.from('liquidacion_resultado_concepto')
+    .select('cuil, codigo, cantidad, importe').eq('resultado_id', (ver as any).id)
+  if (error) return null
+  return ((data ?? []) as any[]).map(x => ({
+    cuil: String(x.cuil ?? ''), codigo: String(x.codigo ?? '').trim(),
+    cantidad: x.cantidad == null ? null : Number(x.cantidad), importe: x.importe == null ? null : Number(x.importe),
+  }))
+}
+
+/** CUIL (sólo dígitos) → "APELLIDO, Nombre", para mostrar quién es cada cambio. */
+export async function nombresPorCuil(client: any, cuils: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>()
+  const unicos = Array.from(new Set(cuils.map(soloDig).filter(Boolean)))
+  if (unicos.length === 0) return out
+  const { data } = await client.from('usuarios').select('cuil, apellido, nombre').in('cuil', unicos)
+  for (const u of (data ?? []) as any[]) {
+    const nom = [u.apellido, u.nombre].filter(Boolean).join(', ')
+    if (nom) out.set(soloDig(u.cuil), nom)
+  }
+  return out
+}
+
 /**
  * Orquesta la detección (sólo lectura): lee lo enviado y recomputa lo actual, y
  * devuelve el diff. No escribe nada. Pensada para el banner de un período ya
- * exportado/liquidado.
+ * exportado/liquidado. Lo que ya volvió en el resultado vigente de Visual no se
+ * cuenta como pendiente (yaEnVisual dice cuántos se descartaron por eso).
  */
 export async function detectarCambiosPosteriores(
   client: any,
   periodo: { id: string; mes: string },
-): Promise<DiffCambios & { error: string | null }> {
-  const vacio: DiffCambios & { error: string | null } = { hayCambios: false, cantidad: 0, personas: 0, detalle: [], error: null }
+): Promise<DiffCambios & { yaEnVisual: number; error: string | null }> {
+  const vacio: DiffCambios & { yaEnVisual: number; error: string | null } = { hayCambios: false, cantidad: 0, personas: 0, detalle: [], yaEnVisual: 0, error: null }
   const envR = await client.from('liquidacion_enviado_visual')
     .select('cuil, codigo, cantidad, importe').eq('periodo_id', periodo.id)
   if (envR.error) return { ...vacio, error: envR.error.message }
@@ -112,5 +190,8 @@ export async function detectarCambiosPosteriores(
   if (vivo.error) return { ...vacio, error: vivo.error }
   const actual: LineaComparable[] = vivo.lineas.map(l => ({ cuil: l.cuil, codigo: l.codigo, cantidad: l.cantidad, importe: l.importe }))
 
-  return { ...compararEnviadoVsActual(enviado, actual), error: null }
+  const pendientes = descartarYaEnVisual(compararEnviadoVsActual(enviado, actual), actual, await cargarResultadoVigente(client, periodo.id))
+  const nombres = await nombresPorCuil(client, pendientes.detalle.map(d => d.cuil))
+  const detalle = pendientes.detalle.map(d => ({ ...d, nombre: nombres.get(soloDig(d.cuil)) ?? null }))
+  return { ...pendientes, detalle, error: null }
 }
