@@ -2652,7 +2652,14 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
               <div style={{ marginBottom:16 }}>
                 <label style={S.label}>Cuenta bancaria</label>
                 {/* Texto a propósito: el número de cuenta/CBU conserva ceros a la izquierda */}
-                <input style={S.input} inputMode="numeric" value={form.cuenta_bancaria} onChange={e => setForm({...form, cuenta_bancaria:e.target.value})} />
+                {puedeEconomicoForm
+                  ? <input style={S.input} inputMode="numeric" value={form.cuenta_bancaria} onChange={e => setForm({...form, cuenta_bancaria:e.target.value})} />
+                  : <>
+                      {/* Sólo Gerencia (o delegación) escribe el CBU: antes el campo se podía
+                          llenar y al guardar se descartaba sin aviso. */}
+                      <input style={{ ...S.input, opacity: 0.6, cursor: 'not-allowed' }} value="" placeholder="La carga Gerencia" disabled readOnly />
+                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>La cuenta bancaria o CBU la carga Gerencia (o quien tenga delegación). Pasale el dato a Gerencia.</div>
+                    </>}
               </div>
             )}
 

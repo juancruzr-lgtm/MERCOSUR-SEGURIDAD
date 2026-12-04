@@ -70,7 +70,12 @@ function armarPayload(
     // cuenta_bancaria es ECONÓMICO (columna CUENTA del export de sueldos): sólo
     // lo escribe quien tiene capacidad económica (gerencia). Administración
     // gestiona el resto del personal, no lo bancario/salarial (ROLES 4).
-    if (campo === 'cuenta_bancaria' && !puedeEconomico) continue
+    // Si llega un CBU de quien no puede cargarlo, se rechaza con el motivo en vez
+    // de descartarlo en silencio (parecía guardado y no salía en los pagos).
+    if (campo === 'cuenta_bancaria' && !puedeEconomico) {
+      if (String(body[campo] ?? '').trim()) return { error: 'Sólo Gerencia (o quien tenga delegación) puede cargar la cuenta bancaria o CBU.' }
+      continue
+    }
     if (body[campo] !== undefined) {
       const valor = String(body[campo] ?? '').trim()
       payload[campo] = valor || null
