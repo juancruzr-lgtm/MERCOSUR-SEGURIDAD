@@ -148,8 +148,8 @@ export default function ImportarResultadoVisual({ periodo }: { periodo: Periodo 
       // Quien no volvió en la planilla de Visual: nombre desde el legajo.
       const faltan = Array.from(new Set(filasConc.map(f => dig(f.cuil)))).filter(c => c && !nombres.has(c))
       if (faltan.length) {
-        const { data: us } = await supabase.from('usuarios').select('cuil, apellido, nombre').in('cuil', faltan)
-        for (const u of (us ?? []) as any[]) nombres.set(dig(u.cuil), [u.apellido, u.nombre].filter(Boolean).join(', '))
+        const { nombresPorCuil } = await import('@/lib/liquidacion-cambios')
+        ;(await nombresPorCuil(supabase, faltan)).forEach((n, c) => nombres.set(c, n))
       }
       const conceptosNom = new Map<string, string>()
       for (const c of (res ?? []) as any[]) if (c.nombre && !conceptosNom.has(String(c.codigo))) conceptosNom.set(String(c.codigo), String(c.nombre))

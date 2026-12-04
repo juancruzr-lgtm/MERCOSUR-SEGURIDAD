@@ -154,16 +154,25 @@ export async function cargarResultadoVigente(client: any, periodoId: string): Pr
   }))
 }
 
-/** CUIL (sólo dígitos) → "APELLIDO, Nombre", para mostrar quién es cada cambio. */
+/**
+ * CUIL (sólo dígitos) → "APELLIDO, Nombre", para mostrar quién es cada cambio.
+ * El CUIL no se lee de `usuarios` desde el navegador (F-06): sale de la RPC con
+ * permiso `usuarios_datos_personales`; el nombre, de `usuarios` por id.
+ */
 export async function nombresPorCuil(client: any, cuils: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>()
-  const unicos = Array.from(new Set(cuils.map(soloDig).filter(Boolean)))
-  if (unicos.length === 0) return out
-  const { data } = await client.from('usuarios').select('cuil, apellido, nombre').in('cuil', unicos)
-  for (const u of (data ?? []) as any[]) {
-    const nom = [u.apellido, u.nombre].filter(Boolean).join(', ')
-    if (nom) out.set(soloDig(u.cuil), nom)
-  }
+  const buscados = new Set(cuils.map(soloDig).filter(Boolean))
+  if (buscados.size === 0) return out
+  const { cargarDatosPersonales } = await import('@/lib/usuarios-columnas')
+  const { porId } = await cargarDatosPersonales(client, null)
+  const idPorCuil = new Map<string, string>()
+  porId.forEach((d, id) => { const c = soloDig(d.cuil); if (c && buscados.has(c)) idPorCuil.set(c, id) })
+  const ids = Array.from(idPorCuil.values())
+  if (ids.length === 0) return out
+  const { data } = await client.from('usuarios').select('id, apellido, nombre').in('id', ids)
+  const nombrePorId = new Map<string, string>()
+  for (const u of (data ?? []) as any[]) nombrePorId.set(String(u.id), [u.apellido, u.nombre].filter(Boolean).join(', '))
+  idPorCuil.forEach((id, c) => { const n = nombrePorId.get(id); if (n) out.set(c, n) })
   return out
 }
 
