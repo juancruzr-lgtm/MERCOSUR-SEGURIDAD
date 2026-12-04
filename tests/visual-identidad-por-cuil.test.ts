@@ -15,23 +15,25 @@ const correr = (padron: PersonaPadron[], haberes: Map<string, any[]>) => constru
 const h = (importe: number) => [{ codigo: '001', cantidad: null, importe }]
 
 describe('COD_INTERNO repetido entre CUIL distintos', () => {
-  it('frena a los dos con el motivo y no manda sus líneas', () => {
+  // JC 04/12/2026: "si dos cuil tienen el mismo legajo se genera igual".
+  it('se genera igual con los dos CUIL y queda una advertencia con los nombres (no frena)', () => {
     const r = correr([
       { persona_id: 'a', cod_interno: '002 Bis', cuil: '20111111112', nombre: 'UNO' },
       { persona_id: 'b', cod_interno: '002 bis ', cuil: '20222222223', nombre: 'DOS' },
       { persona_id: 'c', cod_interno: 'TRES', cuil: '20333333334', nombre: 'TRES' },
     ], new Map([['a', h(10)], ['b', h(20)], ['c', h(30)]]))
-    const rep = r.bloqueados.filter(b => b.tipo === 'cod_interno_repetido')
-    expect(rep.map(b => b.cuil).sort()).toEqual(['20111111112', '20222222223'])
-    expect(rep[0].detalle).toMatch(/COD_INTERNO "002 BIS" lo tiene también/)
-    expect(clasificarBloqueados(r.bloqueados).identidadFaltante).toHaveLength(2)
-    expect(Array.from(new Set(r.lineas.map(l => l.cuil)))).toEqual(['20333333334'])
-    expect(r.padron.find(x => x.persona_id === 'a')?.estado).toBe('falta_info')
+    expect(r.bloqueados).toEqual([])
+    expect(clasificarBloqueados(r.bloqueados).identidadFaltante).toEqual([])
+    expect(Array.from(new Set(r.lineas.map(l => l.cuil))).sort()).toEqual(['20111111112', '20222222223', '20333333334'])
+    const rep = r.advertencias.filter(a => a.tipo === 'cod_interno_repetido')
+    expect(rep).toHaveLength(1)
+    expect(rep[0].detalle).toMatch(/COD_INTERNO "002 BIS" repetido: UNO \(CUIL 20111111112\), DOS \(CUIL 20222222223\)\. Se exportan todos/)
+    expect(r.padron.filter(x => x.estado === 'exporta')).toHaveLength(3)
   })
   it('el mismo CUIL con varias líneas no es repetido', () => {
     const r = correr([{ persona_id: 'a', cod_interno: 'X', cuil: '20111111112', nombre: 'UNO' }],
       new Map([['a', [...h(10), { codigo: '001', cantidad: null, importe: 5 }]]]))
-    expect(r.bloqueados).toEqual([])
+    expect(r.advertencias.filter(a => a.tipo === 'cod_interno_repetido')).toEqual([])
   })
 })
 
