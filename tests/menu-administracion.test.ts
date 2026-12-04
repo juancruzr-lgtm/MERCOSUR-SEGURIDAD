@@ -9,7 +9,7 @@ const app = readFileSync(join(__dirname, '..', 'app', 'dashboard', 'AppClient.ts
 const TODO: PermisosMenuAdmin = {
   supervisarZona: true, supervisarTodasZonas: true, verDashboardGerencial: true, gestionarPersonal: true,
   prepararLiquidacion: true, gestionarFacturacion: true, gestionaDatosSensibles: true, esAdminPleno: true,
-  veLegajoSupervisores: true, tableroGerenciaVisible: true, configuracionGuiadaVisible: true, gestionAdministracionVisible: true,
+  veLegajoSupervisores: true, tableroGerenciaVisible: true, configuracionGuiadaVisible: true, gestionAdministracionVisible: true, veCostosSupervision: true,
 }
 const NADA = Object.fromEntries(Object.keys(TODO).map(k => [k, false])) as PermisosMenuAdmin
 const idsMenu = (p: PermisosMenuAdmin) => construirNavAdmin(p).flatMap(s => s.items.map(i => i.id))
