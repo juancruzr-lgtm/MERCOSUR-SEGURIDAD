@@ -14,7 +14,8 @@ const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 's
 const etiquetaMes = (m: string) => `${MESES_CORTOS[Number(m.slice(5, 7)) - 1]} ${m.slice(2, 4)}`
 const horasTxt = (h: number) => h.toLocaleString('es-AR', { maximumFractionDigits: 1 })
 
-export default function HorasFacturadas({ mes }: { mes: string }) {
+export default function HorasFacturadas(_props: { mes?: string }) {
+  // Siempre hasta el mes en curso (con sus programadas), sin importar el mes elegido en el Tablero.
   const [hist, setHist] = useState<any[]>([])
   const [reportes, setReportes] = useState<Record<string, number>>({})
   const [calculando, setCalculando] = useState<string | null>(null)
@@ -48,7 +49,7 @@ export default function HorasFacturadas({ mes }: { mes: string }) {
     setCalculando(null)
   }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const todo = useMemo(() => serieHorasTrabajadas(hist, reportes, mes < mesActual ? mes : mesActual, enCurso), [hist, reportes, mes, mesActual, enCurso])
+  const todo = useMemo(() => serieHorasTrabajadas(hist, reportes, mesActual, enCurso), [hist, reportes, mesActual, enCurso])
   const serie = rango === 'todo' ? todo : todo.slice(-Number(rango))
   const con = serie.filter(p => p.horas != null) as Array<PuntoHoras & { horas: number }>
 
@@ -67,7 +68,9 @@ export default function HorasFacturadas({ mes }: { mes: string }) {
   serie.forEach((p, i) => { if (p.horas == null) { if (actual.length) tramos.push(actual.join(' ')); actual = [] } else actual.push(`${x(i).toFixed(1)},${y(p.horas).toFixed(1)}`) })
   if (actual.length) tramos.push(actual.join(' '))
   const cadaEtiqueta = Math.max(1, Math.ceil(serie.length / 14))
-  const ultimo = con[con.length - 1]
+  // Último mes CERRADO (el mes en curso, con programadas, va aparte).
+  const ultimo = con.filter(p => p.fuente !== 'programadas').pop()
+  const curso = con.find(p => p.fuente === 'programadas')
   const anioAntes = ultimo ? todo.find(p => p.mes === `${Number(ultimo.mes.slice(0, 4)) - 1}${ultimo.mes.slice(4)}`) : undefined
 
   return (
@@ -79,8 +82,9 @@ export default function HorasFacturadas({ mes }: { mes: string }) {
         <Mensaje />
       </div>
       {ultimo && <div style={{ ...S.sub, marginTop: 4 }}>
-        Último mes: <b style={{ color: '#e2e8f0' }}>{etiquetaMes(ultimo.mes)} · {horasTxt(ultimo.horas)} h</b>{ultimo.fuente === 'reportes' ? ' (Reportes)' : ultimo.fuente === 'programadas' ? ' programadas (mes en curso)' : ''}
+        Último mes: <b style={{ color: '#e2e8f0' }}>{etiquetaMes(ultimo.mes)} · {horasTxt(ultimo.horas)} h</b>{ultimo.fuente === 'reportes' ? ' (Reportes)' : ''}
         {anioAntes?.horas != null ? ` · un año antes ${horasTxt(anioAntes.horas)} h (${ultimo.horas >= anioAntes.horas ? '+' : ''}${Math.round((ultimo.horas / anioAntes.horas - 1) * 100)} %)` : ''}
+        {curso ? <> · <span style={{ color: '#fbbf24' }}>{etiquetaMes(curso.mes)} en curso: {horasTxt(curso.horas)} h programadas</span></> : ''}
       </div>}
       {serie.length === 0 ? <div style={S.sub}>Todavía no hay horas facturadas para mostrar.</div> :
       <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', marginTop: 6, background: '#0a0e1a', border: '1px solid #1e293b', borderRadius: 8 }}
