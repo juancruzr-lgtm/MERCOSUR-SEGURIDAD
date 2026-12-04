@@ -29,7 +29,66 @@ const vigente = (desde: string | null, hasta: string | null, dDesde: string, dHa
   (!desde || String(desde) <= dHasta) && (!hasta || String(hasta) >= dDesde)
 
 /** Fila de haber (código/cantidad/importe) keyed por usuario (empleado_id). */
-export interface HaberRow { empleado_id: string; codigo: string; cantidad: number | null; importe: number | null }
+export interface HaberRow {
+  empleado_id: string; codigo: string; cantidad: number | null; importe: number | null
+  /** Identidad de la planilla (columnas A/B/D): para incluir por CUIL a quien no está en el padrón. */
+  cuil?: string | null; legajo_visual?: string | null; nombre?: string | null
+}
+
+/** Haberes de la planilla con la identidad de cada fila (fuente única para las 4 llamadas). */
+export function haberesDeSnapshot(filas: FilaConsolidada[]): HaberRow[] {
+  return filas.map(f => ({
+    empleado_id: f.empleado_id, codigo: String(f.codigo), cantidad: f.cantidad, importe: f.importe,
+    cuil: f.cuil, legajo_visual: f.legajo_visual, nombre: f.nombre,
+  }))
+}
+
+/**
+ * REGLA (JC 04/12/2026): cuenta el CUIL; nadie con haberes en la planilla queda
+ * afuera de Visual por no estar en el padrón (liquidacion_persona). Antes, quien
+ * entraba a trabajar y no tenía fila en el padrón se descartaba EN SILENCIO
+ * (noviembre 2026: cuatro personas con turnos no se mandaron). Ahora, a cada
+ * usuario con haberes y sin vínculo al padrón:
+ *   - si su CUIL ya está en el padrón, se lo vincula a esa persona (cuenta el CUIL);
+ *   - si no, entra con la identidad de la planilla (CUIL + legajo) y se avisa para
+ *     darlo de alta en el padrón. Si le falta legajo o el CUIL es inválido, la
+ *     validación de identidad lo FRENA con el motivo (no se lo saltea).
+ * PURO: no escribe nada. Devuelve las personas agregadas y los avisos.
+ */
+export function completarPadronPorCuil(
+  personas: any[],
+  personaPorUsuario: Map<string, any>,
+  haberRows: HaberRow[],
+): { agregadas: any[]; avisos: Hallazgo[] } {
+  const dig = (v: any) => String(v ?? '').replace(/\D/g, '')
+  const personaPorCuil = new Map<string, any>()
+  for (const p of personas) { const c = dig(p.cuil); if (c.length === 11 && !personaPorCuil.has(c)) personaPorCuil.set(c, p) }
+  const agregadas: any[] = []
+  const avisos: Hallazgo[] = []
+  const vistos = new Set<string>()
+  for (const r of haberRows) {
+    const uid = r.empleado_id
+    if (!uid || personaPorUsuario.has(uid) || vistos.has(uid)) continue
+    vistos.add(uid)
+    const cuil = dig(r.cuil)
+    const nombre = String(r.nombre ?? '').trim() || uid
+    const existente = cuil.length === 11 ? personaPorCuil.get(cuil) : undefined
+    if (existente) {
+      personaPorUsuario.set(uid, existente)
+      avisos.push({ persona_id: existente.id, cuil, tipo: 'vinculado_por_cuil', detalle: `${nombre}: se tomó por CUIL la persona del padrón "${existente.nombre}" (el usuario no estaba vinculado).` })
+      continue
+    }
+    const nueva = {
+      id: `usuario:${uid}`, usuario_id: uid, cuil: cuil || (r.cuil ?? null), nombre,
+      cod_interno: String(r.legajo_visual ?? '').trim() || null, estado_liquidable: 'activo', motivo: null,
+    }
+    agregadas.push(nueva)
+    personaPorUsuario.set(uid, nueva)
+    if (cuil.length === 11) personaPorCuil.set(cuil, nueva)
+    avisos.push({ persona_id: nueva.id, cuil: cuil || null, tipo: 'fuera_del_padron', detalle: `${nombre}: tiene horas en la planilla y no estaba en el padrón de Visual; se incluye por CUIL. Darlo de alta en el padrón.` })
+  }
+  return { agregadas, avisos }
+}
 
 export interface GenerarVisualResultado { bytes: Uint8Array | null; resultado: ResultadoLineas | null; error: string | null }
 
@@ -61,6 +120,9 @@ async function cargarYConstruirVisual(
 
   const personaPorUsuario = new Map<string, any>()
   for (const p of personas) if (p.usuario_id) personaPorUsuario.set(p.usuario_id, p)
+  // Cuenta el CUIL: quien tiene haberes y no está en el padrón entra igual (ver completarPadronPorCuil).
+  const { agregadas, avisos: avisosPadron } = completarPadronPorCuil(personas, personaPorUsuario, haberRows)
+  personas.push(...agregadas)
 
   // Mensualizado por usuario (regla 000, caso D): supervisor/jefe/dir.operativa/
   // administración/gerencia. Operativo (vigilador) o persona sin usuario = false.
@@ -141,6 +203,7 @@ async function cargarYConstruirVisual(
   const basicoLiquidacion = (await cargarParametrosDelMes(client, periodo.mes)).basico
 
   const resultado = construirLineasVisual({ padron, catalogo, haberes, dias, permanentes, expedientes, lineaCero, basicoLiquidacion })
+  resultado.advertencias.push(...avisosPadron)
   return { resultado, personas: personas.length, error: null }
 }
 
@@ -178,9 +241,7 @@ export async function exportarVisualCompleto(
   const prep = await prepararLiquidacionDelMes(client, periodo)
   if (prep.error || !prep.plantilla) return { ...vacio, error: prep.error || 'sin preparación' }
 
-  const haberRows: HaberRow[] = prep.snapshotFilas.map(f => ({
-    empleado_id: f.empleado_id, codigo: String(f.codigo), cantidad: f.cantidad, importe: f.importe,
-  }))
+  const haberRows: HaberRow[] = haberesDeSnapshot(prep.snapshotFilas)
   const { resultado, error } = await cargarYConstruirVisual(client, periodo, haberRows, prep.jornadas)
   if (error || !resultado) return { ...vacio, error: error || 'sin resultado' }
 
@@ -232,9 +293,7 @@ export async function exportarVisualDeEmpleado(
 
   const prep = await prepararLiquidacionDelMes(client, periodo)
   if (prep.error || !prep.plantilla) return { ...vacio, error: prep.error || 'sin preparación' }
-  const haberRows: HaberRow[] = prep.snapshotFilas.map(f => ({
-    empleado_id: f.empleado_id, codigo: String(f.codigo), cantidad: f.cantidad, importe: f.importe,
-  }))
+  const haberRows: HaberRow[] = haberesDeSnapshot(prep.snapshotFilas)
   const { resultado, error } = await cargarYConstruirVisual(client, periodo, haberRows, prep.jornadas)
   if (error || !resultado) return { ...vacio, error: error || 'sin resultado' }
   // Críticos = configuración del catálogo mal: el archivo saldría mal para
@@ -313,7 +372,7 @@ export async function lineasVisualEnVivo(
 ): Promise<{ lineas: { cuil: string; cod_interno: string; codigo: string; cantidad: number | null; importe: number | null }[]; error: string | null }> {
   const prep = await prepararLiquidacionDelMes(client, periodo)
   if (prep.error || !prep.plantilla) return { lineas: [], error: prep.error || 'sin preparación' }
-  const haberRows: HaberRow[] = prep.snapshotFilas.map(f => ({ empleado_id: f.empleado_id, codigo: String(f.codigo), cantidad: f.cantidad, importe: f.importe }))
+  const haberRows: HaberRow[] = haberesDeSnapshot(prep.snapshotFilas)
   const { resultado, error } = await cargarYConstruirVisual(client, periodo, haberRows, prep.jornadas)
   if (error || !resultado) return { lineas: [], error: error || 'sin resultado' }
   const lineas = resultado.lineas.map(l => ({
@@ -440,7 +499,7 @@ export async function prevalidarVisual(
   // jornadas del mismo resumen (sin releer operativo).
   const prep = await prepararLiquidacionDelMes(client, periodo)
   if (prep.error) return { ...vacio, error: prep.error }
-  const haberRows: HaberRow[] = prep.snapshotFilas.map(f => ({ empleado_id: f.empleado_id, codigo: String(f.codigo), cantidad: f.cantidad, importe: f.importe }))
+  const haberRows: HaberRow[] = haberesDeSnapshot(prep.snapshotFilas)
 
   const { resultado, personas, error } = await cargarYConstruirVisual(client, periodo, haberRows, prep.jornadas)
   if (error || !resultado) return { ...vacio, error: error || 'sin resultado' }

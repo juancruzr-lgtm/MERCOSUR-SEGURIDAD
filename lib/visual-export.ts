@@ -117,7 +117,7 @@ export function clasificarBloqueados(bloqueados: Hallazgo[]): BloqueosClasificad
   const diasRequerido: Hallazgo[] = []
   const otros: Hallazgo[] = []
   for (const b of bloqueados) {
-    if (b.tipo === 'falta_cod_interno' || b.tipo === 'cuil_invalido') identidadFaltante.push(b)
+    if (b.tipo === 'falta_cod_interno' || b.tipo === 'cuil_invalido' || b.tipo === 'cod_interno_repetido') identidadFaltante.push(b)
     else if (b.tipo === 'dias_pendiente') diasRequerido.push(b)
     else otros.push(b)
   }
@@ -260,7 +260,35 @@ export function construirLineasVisual(p: {
     if (errsEmp.length === 0) lineas.push(...filasEmp)
   }
 
-  return { lineas, criticos, bloqueados, advertencias, padron }
+  // REGLA (JC 04/12/2026): la persona se identifica por CUIL y nadie queda afuera
+  // por el legajo. Visual importa por COD_INTERNO: si dos CUIL distintos salen con
+  // el mismo legajo, uno pisa o se mezcla con el otro. Se frena a los dos con el
+  // motivo (bloqueo de identidad) en vez de mandar el archivo así.
+  const lineasOk = sinLegajosRepetidos(lineas, bloqueados, padron)
+  return { lineas: lineasOk, criticos, bloqueados, advertencias, padron }
+}
+
+/** Saca las líneas de los CUIL que comparten COD_INTERNO con otro CUIL y los reporta como bloqueados. */
+function sinLegajosRepetidos(lineas: FilaVisual[], bloqueados: Hallazgo[], padron: PadronEstado[]): FilaVisual[] {
+  const norm = (l: string) => String(l ?? '').trim().toUpperCase()
+  const porLegajo = new Map<string, Map<string, string>>()   // legajo → cuil → nombre
+  for (const l of lineas) {
+    const m = porLegajo.get(norm(l.legajo)) ?? new Map<string, string>()
+    if (!m.has(l.cuil)) m.set(l.cuil, l.nombre)
+    porLegajo.set(norm(l.legajo), m)
+  }
+  const fuera = new Set<string>()
+  for (const [legajo, cuils] of Array.from(porLegajo.entries())) {
+    if (cuils.size < 2) continue
+    for (const [cuil, nombre] of Array.from(cuils.entries())) {
+      const otros = Array.from(cuils.entries()).filter(([c]) => c !== cuil).map(([c, n]) => `${n} (CUIL ${c})`).join(', ')
+      const pe = padron.find(x => x.cuil === cuil && x.estado === 'exporta')
+      bloqueados.push({ persona_id: pe?.persona_id ?? null, cuil, tipo: 'cod_interno_repetido', detalle: `${nombre} (CUIL ${cuil}): el COD_INTERNO "${legajo}" lo tiene también ${otros}. Visual importa por legajo: corregí el legajo antes de exportar.` })
+      if (pe) { pe.estado = 'falta_info'; pe.motivo = `COD_INTERNO "${legajo}" repetido` }
+      fuera.add(cuil)
+    }
+  }
+  return fuera.size ? lineas.filter(l => !fuera.has(l.cuil)) : lineas
 }
 
 /**
