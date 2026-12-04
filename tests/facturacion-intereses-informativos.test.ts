@@ -200,7 +200,9 @@ describe('sólo de vista: no registra intereses ni factura', () => {
     expect(fc).toMatch(/useIntereses\(filas, cond, hoy, recarga\)/)
     expect(fc).toMatch(/<CeldaInteres /)
     expect(fc).toMatch(/<DetalleInteres /)
-    expect(fc).toMatch(/Intereses por mora \(informativo\)/)
+    // Desde 10c56f6 (25/11) el interés va sólo en el listado: columna y aclaración, sin tarjeta KPI.
+    expect(fc).toMatch(/'Interés por mora'\]/)
+    expect(fc).toMatch(/Interés por mora: informativo, para avisarle al cliente/)
     const cu = leer('components/facturacion/Cobranzas.tsx')
     expect(cu).toMatch(/useIntereses\(d\.saldos, d\.cond, hoy, recarga\)/)
     expect(cu).toMatch(/Copiar detalle para el cliente/)
