@@ -22,7 +22,9 @@ import {
   detalleCierre, responsablesDeItem,
 } from '@/lib/cierre-operativo'
 import type { CategoriaCierre, CierreOperativo, ItemCierre } from '@/lib/cierre-operativo'
-import { cargarItemsCierre, fechaOperativaHoy, inicioArrastreCierre, rangoCierreDelDia } from '@/lib/cierre-datos'
+import {
+  cargarItemsCierre, fechaOperativaHoy, inicioArrastreCierre, rangoCierreDelDia, salidaIdDeItem,
+} from '@/lib/cierre-datos'
 import {
   REGULARIZACION_MOTIVO_MINIMO, cerrarAlertasPendientes,
   resumenPrevioRegularizacion, validarMotivoRegularizacion,
@@ -30,6 +32,12 @@ import {
 import type { ResumenRegularizacion } from '@/lib/rondas'
 import { TEXTO_ORIGEN } from '@/lib/responsables-operativos'
 import { AVISO_DECISION_FOTO, ETIQUETA_DECISION_FOTO } from '@/lib/ia/revision'
+import { salidaAnticipadaVigente } from '@/lib/evaluacion-final'
+import {
+  ETIQUETA_SITUACION_RELEVO, textoAnticipacion, type SalidaAnticipada,
+} from '@/lib/salidas-anticipadas'
+import { cargarSalidasDelMes } from '@/lib/salidas-anticipadas-datos'
+import { FormResolucion } from '@/components/supervisiones/SalidasAnticipadasPanel'
 
 const COLOR_CATEGORIA: Record<CategoriaCierre, string> = {
   planillas: '#38bdf8',
@@ -103,6 +111,12 @@ export default function CierreOperativoPanel({ esAdmin, usuarioId, nombreUsuario
   const [motivoRondas, setMotivoRondas] = useState('')
   const [revisandoId, setRevisandoId] = useState<string | null>(null)
   const [comentarioIA, setComentarioIA] = useState<Record<string, string>>({})
+
+  // Salida anticipada que se está resolviendo acá mismo. El detalle (horarios,
+  // relevo, permisos) sale de la MISMA RPC que usa la bandeja de Salidas, por
+  // mes, y se guarda para no volver a pedirlo en cada fila.
+  const [salidaAbierta, setSalidaAbierta] = useState<string | null>(null)
+  const [salidasPorMes, setSalidasPorMes] = useState<Record<string, SalidaAnticipada[] | 'cargando' | { error: string }>>({})
 
   const mes = fecha.slice(0, 7)
 
@@ -236,6 +250,58 @@ export default function CierreOperativoPanel({ esAdmin, usuarioId, nombreUsuario
     setAviso(AVISO_DECISION_FOTO[decision])
   }
 
+  // ── Acción 3: resolver una salida anticipada ──────────────────────────────
+  //
+  // Mismo formulario y misma RPC que la bandeja de Salidas: el estado, el
+  // motivo y el efecto en la nota no cambian por resolver desde el cierre.
+  const abrirSalida = async (item: ItemCierre) => {
+    if (salidaAbierta === item.id) { setSalidaAbierta(null); return }
+    setSalidaAbierta(item.id); setAviso('')
+    const periodo = item.fecha.slice(0, 7)
+    if (salidasPorMes[periodo] && salidasPorMes[periodo] !== 'cargando' && !('error' in (salidasPorMes[periodo] as any))) return
+    setSalidasPorMes(p => ({ ...p, [periodo]: 'cargando' }))
+    const r = await cargarSalidasDelMes(periodo)
+    setSalidasPorMes(p => ({ ...p, [periodo]: r.error ? { error: r.error } : r.data }))
+  }
+
+  const DetalleSalida = (item: ItemCierre) => {
+    const periodo = item.fecha.slice(0, 7)
+    const lote = salidasPorMes[periodo]
+    if (!lote || lote === 'cargando') return <div style={S.tenue}>Cargando la salida…</div>
+    if ('error' in (lote as any)) {
+      return <div style={{ ...S.tenue, color:'#fca5a5' }}>No se pudo leer la salida: {(lote as { error: string }).error}</div>
+    }
+    const s = (lote as SalidaAnticipada[]).find(x => x.id === salidaIdDeItem(item.id))
+    if (!s) return <div style={S.tenue}>La salida ya no está en tu alcance o dejó de ser anticipada. Tocá «Actualizar».</div>
+    const hora = (ts?: string | null) => (ts ? String(ts).replace(' ', 'T').slice(11, 16) : '—')
+    return (
+      <div style={{ display:'grid', gap:8 }}>
+        <div style={{ ...S.dim, lineHeight:1.5 }}>
+          Programado {hora(s.inicio_programado)}–{hora(s.fin_programado)} · entró {hora(s.entrada_registrada)} ·
+          salió {hora(s.salida_registrada)} · <b>{textoAnticipacion(s.segundos_antes)} antes</b>
+          <div style={S.tenue}>
+            {ETIQUETA_SITUACION_RELEVO[s.situacion_relevo]}
+            {s.relevo ? ` · ${s.relevo}${s.relevo_entrada ? ` (${hora(s.relevo_entrada)})` : ''}` : ''}
+          </div>
+        </div>
+        {s.puede_resolver ? (
+          <FormResolucion
+            salidas={[s]}
+            rige={salidaAnticipadaVigente(periodo)}
+            onListo={async (texto) => {
+              setAviso(texto); setSalidaAbierta(null)
+              // El estado cambió en la base: se vuelve a leer el mes de esa salida.
+              setSalidasPorMes(p => { const n = { ...p }; delete n[periodo]; return n })
+              await cargar()
+            }}
+          />
+        ) : (
+          <div style={S.tenue}>No tenés permiso para resolver esta salida: la resuelve Supervisión de la zona.</div>
+        )}
+      </div>
+    )
+  }
+
   // Se llama como función y no como <Lista />: definida acá adentro, React la
   // vería como un componente nuevo en cada render y desmontaría los campos de
   // texto a cada tecla.
@@ -264,7 +330,8 @@ export default function CierreOperativoPanel({ esAdmin, usuarioId, nombreUsuario
         {grupos.map(g => (
           <div key={g.categoria}>
             {g.items.map(item => (
-              <div key={item.id} style={S.fila}>
+              <div key={item.id}>
+              <div style={S.fila}>
                 <ChipCategoria categoria={g.categoria} />
                 <span style={{ ...S.tenue, minWidth:96, fontVariantNumeric:'tabular-nums' }}>
                   {item.fecha} {item.hora}
@@ -273,11 +340,15 @@ export default function CierreOperativoPanel({ esAdmin, usuarioId, nombreUsuario
                 {!item.zonaId && (
                   <span style={{ ...S.tenue, color:'#f59e0b' }}>{TEXTO_ORIGEN.sin_zona}</span>
                 )}
-                {/* La decisión (autorizada, injustificada, descartada) se toma
-                    en Salidas anticipadas, con motivo y evidencia: acá no se
-                    resuelve distinto que allá. */}
+                {/* Se resuelve acá, con el formulario de Salidas anticipadas:
+                    mismo motivo, misma evidencia, mismo efecto en la nota. */}
                 {g.categoria === 'salidas' && (
-                  <span style={S.tenue}>Resolver en Salidas anticipadas</span>
+                  <button
+                    style={{ ...S.btn, borderColor:'#fb718588', color:'#fda4af' }}
+                    onClick={() => void abrirSalida(item)}
+                  >
+                    {salidaAbierta === item.id ? 'Cerrar' : 'Resolver'}
+                  </button>
                 )}
                 {g.categoria === 'fotos_ia' && (
                   <span style={{ display:'flex', gap:6, alignItems:'center', flexWrap:'wrap' }}>
@@ -303,6 +374,12 @@ export default function CierreOperativoPanel({ esAdmin, usuarioId, nombreUsuario
                     </button>
                   </span>
                 )}
+              </div>
+              {g.categoria === 'salidas' && salidaAbierta === item.id && (
+                <div style={{ padding:'10px 12px 14px', borderBottom:'1px solid #1e2d4266', background:'#0b1220' }}>
+                  {DetalleSalida(item)}
+                </div>
+              )}
               </div>
             ))}
           </div>

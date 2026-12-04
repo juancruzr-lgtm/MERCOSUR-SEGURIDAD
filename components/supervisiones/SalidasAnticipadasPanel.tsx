@@ -4,8 +4,9 @@
  * components/supervisiones/SalidasAnticipadasPanel.tsx
  *
  * Bandeja de salidas anticipadas: lo que el sistema detectó y lo que
- * Supervisión decidió. Se usa en Administración y en la app móvil de
- * Supervisión (pestaña Salidas): es el mismo componente.
+ * Supervisión decidió. Se usa en Administración. En la app móvil de
+ * Supervisión ya no hay pestaña Salidas: el supervisor las resuelve en su
+ * Cierre Operativo diario, con el FormResolucion de este archivo.
  *
  * ── Por qué existe ───────────────────────────────────────────────────────────
  * Auditoría 08/10/2026: en septiembre hubo 503 salidas antes del fin
@@ -357,7 +358,12 @@ function GrupoSalidas({
   )
 }
 
-function FormResolucion({ salidas, rige, onListo }: {
+/**
+ * El formulario de resolución. Se exporta porque el Cierre Operativo del
+ * supervisor resuelve con ESTE mismo formulario: misma lista de motivos, mismo
+ * aviso sobre la nota y misma RPC. Si hubiera dos, decidirían distinto.
+ */
+export function FormResolucion({ salidas, rige, onListo }: {
   salidas: SalidaAnticipada[]
   rige: boolean
   onListo: (aviso: string) => Promise<void>

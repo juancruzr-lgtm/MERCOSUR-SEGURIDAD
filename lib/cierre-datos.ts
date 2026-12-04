@@ -182,8 +182,9 @@ function textoMinutosAntes(segundos: number): string {
  *
  * La detección es de la base (trigger) y no tiene efecto en la nota mientras
  * esté 'detectada'. Entra al cierre como trabajo del supervisor de la zona:
- * autorizar, confirmar injustificada o descartar se hace en Salidas
- * anticipadas, y cualquiera de esas decisiones la saca del pendiente.
+ * autorizar, confirmar injustificada o descartar se hace desde el mismo
+ * cierre (con el formulario de Salidas anticipadas), y cualquiera de esas
+ * decisiones la saca del pendiente.
  */
 export function itemsDeSalidasAnticipadas(salidas: SalidaAnticipadaCierre[]): ItemCierre[] {
   return salidas
@@ -204,6 +205,11 @@ export function itemsDeSalidasAnticipadas(salidas: SalidaAnticipadaCierre[]): It
         resueltoPorSupervisor: s.estado !== 'detectada',
       }
     })
+}
+
+/** El id de la salida anticipada detrás de un item del cierre; null si no es una salida. */
+export function salidaIdDeItem(itemId: string): string | null {
+  return itemId.startsWith('salida:') ? itemId.slice('salida:'.length) || null : null
 }
 
 // ── Operación / turnos ───────────────────────────────────────────────────────
