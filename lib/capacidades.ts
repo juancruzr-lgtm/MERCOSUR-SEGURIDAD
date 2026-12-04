@@ -340,3 +340,14 @@ export function esGerenciaReal(u: SujetoAcceso | null | undefined): boolean {
   if (puesto) return puesto === 'gerencia'
   return String(u?.rol ?? '').trim().toLowerCase() === 'admin'
 }
+
+/**
+ * ¿Puede ver y cargar la cuenta bancaria / CBU de los empleados? Administración y
+ * Gerencia (o delegación gerencial): la carga Administración, que arma los pagos
+ * (JC 04/12/2026). Misma regla que la base para leerla (usuarios_cuentas_bancarias:
+ * puede_liquidar_actual o puede_acceder_gerencia_actual). El override
+ * acceso_admin_pleno no la da (no incluye preparar_liquidacion).
+ */
+export function puedeCargarCuentaBancaria(u: SujetoAcceso | null | undefined): boolean {
+  return tieneCapacidad(u, 'ver_finanzas') || tieneCapacidad(u, 'preparar_liquidacion')
+}

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getBearerToken, getSupabaseAdmin, resolverPerfil } from '../_lib/employee-auth'
 import { recortarParaLaSesion } from '../_lib/datos-personales-respuesta'
-import { tieneCapacidad, esGerenciaReal } from '@/lib/capacidades'
+import { tieneCapacidad, esGerenciaReal, puedeCargarCuentaBancaria } from '@/lib/capacidades'
 import { afipConfigDesdeEnv } from '@/lib/afip/config'
 import { corroborarEmpleado, esperarConTope } from '@/lib/afip/corroborar'
 import { sinCuentaBancaria } from '@/lib/usuarios-columnas'
@@ -67,13 +67,13 @@ function armarPayload(
   }
 
   for (const campo of CAMPOS_TEXTO_OPCIONAL) {
-    // cuenta_bancaria es ECONÓMICO (columna CUENTA del export de sueldos): sólo
-    // lo escribe quien tiene capacidad económica (gerencia). Administración
-    // gestiona el resto del personal, no lo bancario/salarial (ROLES 4).
+    // cuenta_bancaria (columna CUENTA de los archivos del banco): la cargan
+    // Administración y Gerencia (lib/capacidades: puedeCargarCuentaBancaria,
+    // JC 04/12/2026). Otros puestos no la ven ni la escriben.
     // Si llega un CBU de quien no puede cargarlo, se rechaza con el motivo en vez
     // de descartarlo en silencio (parecía guardado y no salía en los pagos).
     if (campo === 'cuenta_bancaria' && !puedeEconomico) {
-      if (String(body[campo] ?? '').trim()) return { error: 'Sólo Gerencia (o quien tenga delegación) puede cargar la cuenta bancaria o CBU.' }
+      if (String(body[campo] ?? '').trim()) return { error: 'Sólo Administración o Gerencia pueden cargar la cuenta bancaria o CBU.' }
       continue
     }
     if (body[campo] !== undefined) {
@@ -128,13 +128,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 403 })
   }
   const puedeRolPrivilegiado = tieneCapacidad(perfil, 'gestionar_usuarios_roles')
-  const puedeEconomico = tieneCapacidad(perfil, 'ver_finanzas')
+  const puedeEconomico = puedeCargarCuentaBancaria(perfil)
   const esGerReal = esGerenciaReal(perfil)
 
   try {
     const body = await req.json()
     const { payload, error } = armarPayload(body, { esAlta: true, puedeRolPrivilegiado, puedeEconomico, esGerReal })
-    if (error || !payload) return NextResponse.json({ error: error ?? 'Datos inválidos' }, { status: /^Sólo Gerencia/.test(error ?? '') ? 403 : 400 })
+    if (error || !payload) return NextResponse.json({ error: error ?? 'Datos inválidos' }, { status: /^Sólo (Gerencia|Administración)/.test(error ?? '') ? 403 : 400 })
     // Jerarquía: no se da de alta a alguien por encima del propio puesto.
     const decision = puedeOperarSobre(perfil, { rol: null, puesto_organizacional: null }, {
       rol: payload.rol as string | undefined,
@@ -172,7 +172,7 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 403 })
   }
   const puedeRolPrivilegiado = tieneCapacidad(perfil, 'gestionar_usuarios_roles')
-  const puedeEconomico = tieneCapacidad(perfil, 'ver_finanzas')
+  const puedeEconomico = puedeCargarCuentaBancaria(perfil)
   const esGerReal = esGerenciaReal(perfil)
 
   try {
@@ -181,7 +181,7 @@ export async function PATCH(req: NextRequest) {
     if (!usuarioId) return NextResponse.json({ error: 'usuario_id es obligatorio' }, { status: 400 })
 
     const armado = armarPayload(body, { esAlta: false, puedeRolPrivilegiado, puedeEconomico, esGerReal })
-    if (armado.error || !armado.payload) return NextResponse.json({ error: armado.error ?? 'Datos inválidos' }, { status: /^Sólo Gerencia/.test(armado.error ?? '') ? 403 : 400 })
+    if (armado.error || !armado.payload) return NextResponse.json({ error: armado.error ?? 'Datos inválidos' }, { status: /^Sólo (Gerencia|Administración)/.test(armado.error ?? '') ? 403 : 400 })
     if (Object.keys(armado.payload).length === 0) {
       return NextResponse.json({ error: 'Sin campos para actualizar' }, { status: 400 })
     }

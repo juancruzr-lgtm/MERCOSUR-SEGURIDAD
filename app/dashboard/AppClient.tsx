@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import NuevaPassword from '@/components/auth/NuevaPassword'
 import { supabase, formatHoras, calcAlertaEntrada, calcAlertaSalida, calcHorasTrabajadas } from '@/lib/supabase'
 import { omitidosQueQuedanEnCero, registrosVigentesTurno, tramosInicialesCierre, type TramoCierre } from '@/lib/cerrar-turno-tramos'
-import { alcanceDe, shellDeUsuario, tieneCapacidad, esAdminPleno, esGerenciaReal, puedeAdministrarRondas } from '@/lib/capacidades'
+import { alcanceDe, shellDeUsuario, tieneCapacidad, esAdminPleno, esGerenciaReal, puedeAdministrarRondas, puedeCargarCuentaBancaria } from '@/lib/capacidades'
 import { effectiveGuardia, effectiveObjetivo, scoreRegistro, selectRegistroPrincipal, horasRealesRegistro, horasLiquidablesRegistro, resolverLineaLiquidacion, esPeriodoTransicion, mejorRegistroPorTurno, turnosReconocidosHastaCorte, totalHorasLiquidables, fechaCorteOperativa, turnosOperativosDelMes, turnosExigiblesHastaAhora, totalPendiente, turnoExigible, finProgramadoTurno } from '@/lib/liquidacion'
 import { ETIQUETA_TURNO_SIN_OBLIGACION, admiteAccionesDePlanilla, repartirPendiente, resolverTurnoDeFila } from '@/lib/planilla-acciones'
 import { TIPOS_NOVEDAD_DIA, ESTADO_CLASIFICACION_QUITADA, labelNovedadDia, esAusencia, novedadDelDia, estadoFilaClasificada, planGuardarClasificacion, observacionReclasificacion, observacionQuitar, resumenClasificacionMes } from '@/lib/clasificacion-dia'
@@ -1656,7 +1656,7 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
   // usuario cambió respecto de esto (lib/usuarios-edicion). Así un campo que no
   // estaba cargado en pantalla nunca viaja como "vacío" y no borra nada.
   const [formOriginal, setFormOriginal] = useState<typeof formVacio>(formVacio)
-  const puedeEconomicoForm = tieneCapacidad(user, 'ver_finanzas')
+  const puedeEconomicoForm = puedeCargarCuentaBancaria(user)
 
   const formDesdeFila = (g: Usuario) => ({
     nombre: g.nombre || '',
@@ -2655,10 +2655,10 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
                 {puedeEconomicoForm
                   ? <input style={S.input} inputMode="numeric" value={form.cuenta_bancaria} onChange={e => setForm({...form, cuenta_bancaria:e.target.value})} />
                   : <>
-                      {/* Sólo Gerencia (o delegación) escribe el CBU: antes el campo se podía
+                      {/* Sólo Administración y Gerencia escriben el CBU: antes el campo se podía
                           llenar y al guardar se descartaba sin aviso. */}
-                      <input style={{ ...S.input, opacity: 0.6, cursor: 'not-allowed' }} value="" placeholder="La carga Gerencia" disabled readOnly />
-                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>La cuenta bancaria o CBU la carga Gerencia (o quien tenga delegación). Pasale el dato a Gerencia.</div>
+                      <input style={{ ...S.input, opacity: 0.6, cursor: 'not-allowed' }} value="" placeholder="La carga Administración" disabled readOnly />
+                      <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>La cuenta bancaria o CBU la carga Administración. Pasale el dato a Administración.</div>
                     </>}
               </div>
             )}
@@ -14580,9 +14580,9 @@ export default function AppPage({ perfilInicial }: { perfilInicial?: Usuario | n
 
   const cargarDatosAdmin = useCallback(async (sujeto?: { rol?: string | null; puesto_organizacional?: string | null } | null) => {
     setLoading(true)
-    // Sólo quien tiene capacidad económica (gerencia) recibe cuenta_bancaria en el
-    // navegador. El resto del shell admin (dir_op/administración/jefe) NO la carga.
-    const puedeEconomico = tieneCapacidad(sujeto ?? null, 'ver_finanzas')
+    // Sólo Administración y Gerencia reciben cuenta_bancaria en el
+    // navegador (puedeCargarCuentaBancaria). Dir. operativa y jefes NO la cargan.
+    const puedeEconomico = puedeCargarCuentaBancaria(sujeto ?? null)
     const ahora = new Date()
     const inicioMes = inicioMesArgISO(ahora)
     const inicioMesSiguiente = inicioMesSiguienteArgISO(ahora)
@@ -14672,7 +14672,7 @@ export default function AppPage({ perfilInicial }: { perfilInicial?: Usuario | n
       const ident = await cargarDatosPersonales(supabase)
       if (ident.error) console.error('Datos personales:', ident.error)
       else filas = conDatosPersonales(filas, ident.porId)
-      // Merge de cuenta_bancaria SÓLO para capacidad económica (gerencia).
+      // Merge de cuenta_bancaria SÓLO para Administración y Gerencia.
       if (puedeEconomico) {
         // Por RPC con gate en la base (Administración/Gerencia): la columna ya no
         // se lee directo desde el navegador (auditoría 05/11, V2).
