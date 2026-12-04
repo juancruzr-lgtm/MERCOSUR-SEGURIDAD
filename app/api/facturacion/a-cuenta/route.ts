@@ -104,7 +104,8 @@ export async function POST(req: NextRequest) {
     cuit_receptor: k.cliente?.cuit ?? null, tipo_comprobante: k.tipo_comprobante ?? k.cliente?.tipo_comprobante ?? null,
     punto_venta: cfg?.valor?.punto_venta_prod ?? cfg?.valor?.punto_venta ?? null,
     fecha_vencimiento: sumarDias(hoy, plazoPagoDias(k.dias_vencimiento)),
-    objetivos_incluidos: objetivos.length ? objetivos : null,
+    // Sin objetivo vinculado no se manda la clave: un null de JSON hace fallar a fact_prefactura_guardar.
+    ...(objetivos.length ? { objetivos_incluidos: objetivos } : {}),
     proxima_accion: 'Revisar y aprobar',
   }
   const { data: id, error } = await db.rpc('fact_prefactura_guardar', { p_id: null, p_datos: datos, p_version: null })

@@ -27,6 +27,11 @@ async function horasHechas(contratoId: string, desde: string, hasta: string): Pr
   return horasReportesDelMes(turnos, registros)
 }
 
+/** El error también en una ventana: el mensaje de la pantalla queda arriba de todo y no se ve desde la fila. */
+async function conAviso<T>(fn: () => Promise<T>): Promise<T> {
+  try { return await fn() } catch (e: any) { alert(`No se pudo armar la factura: ${e?.message ?? e}`); throw e }
+}
+
 export default function AccionesEventual({ contrato, ocupado, correr, alCambiar }: {
   contrato: { id: string; nombre?: string; vigencia_desde?: string | null }
   ocupado: boolean
@@ -38,7 +43,7 @@ export default function AccionesEventual({ contrato, ocupado, correr, alCambiar 
       const h = prompt(`FACTURA A CUENTA — ${contrato.nombre ?? ''}\n\n¿Cuántas horas se facturan a cuenta? (p. ej. 120 = 50 % de 240 h)`)
       if (!h) return
       correr(async () => {
-        const r = await api<{ total_c: number }>('a-cuenta', { contrato_id: contrato.id, tipo: 'a_cuenta', horas: h })
+        const r = await conAviso(() => api<{ total_c: number }>('a-cuenta', { contrato_id: contrato.id, tipo: 'a_cuenta', horas: h }))
         await alCambiar()
         alert(`Factura a cuenta armada por ${pesos(r.total_c)}: abrila, revisala, aprobala y emitila.`)
       })
@@ -57,7 +62,7 @@ export default function AccionesEventual({ contrato, ocupado, correr, alCambiar 
         const hs = prompt(`Horas hechas del ${aTexto(desde)} al ${aTexto(hasta)}${hechas != null ? ` según Reportes: ${String(hechas).replace('.', ',')} h` : ' (el contrato no tiene objetivo vinculado: escribilas)'}.\n\nCorregí si hace falta. Se les descuenta lo facturado a cuenta.`,
           hechas != null ? String(hechas).replace('.', ',') : '')
         if (!hs) return
-        const r = await api<{ total_c: number }>('a-cuenta', { contrato_id: contrato.id, tipo: 'cierre', horas: hs, desde, hasta })
+        const r = await conAviso(() => api<{ total_c: number }>('a-cuenta', { contrato_id: contrato.id, tipo: 'cierre', horas: hs, desde, hasta }))
         await alCambiar()
         alert(`Factura de cierre armada por ${pesos(r.total_c)}: abrila, revisala, aprobala y emitila.`)
       })
