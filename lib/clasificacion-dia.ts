@@ -77,7 +77,17 @@ export interface NovedadDia {
   fecha_hasta: string
   estado: string
   observacion?: string | null
+  dias_informados?: number | null
 }
+
+/**
+ * ¿La novedad afirma algo sobre días puntuales? Una novedad MENSUAL INFORMADA
+ * (dias_informados: "2 días de vacaciones en noviembre", incluidas las
+ * vacaciones pagadas que el vigilador trabajó) y el ajuste de nocturnidad
+ * usan el mes entero sólo como período de referencia: no clasifican ningún día.
+ */
+export const afirmaDias = (n: NovedadDia): boolean =>
+  n.dias_informados == null && n.tipo !== 'ajuste_nocturnidad'
 
 /** Sólo la falta injustificada es AUSENCIA a secas: faltó sin aviso ni causa. */
 export const esAusencia = (tipo: string): boolean => tipo === 'falta_injustificada'
@@ -91,7 +101,7 @@ export function novedadDelDia(
   novedades: readonly NovedadDia[], empleadoId: string, fecha: string,
 ): NovedadDia | null {
   const cubren = novedades.filter(n =>
-    n.estado === 'aprobada' && n.empleado_id === empleadoId &&
+    n.estado === 'aprobada' && n.empleado_id === empleadoId && afirmaDias(n) &&
     n.fecha_desde <= fecha && fecha <= n.fecha_hasta)
   if (cubren.length === 0) return null
   return cubren.find(n => n.fecha_desde === n.fecha_hasta) ?? cubren[0]
@@ -173,7 +183,7 @@ export function resumenClasificacionMes(
   const dias = new Set<string>()
   const ausentes = new Set<string>()
   for (const n of novedades) {
-    if (n.estado !== 'aprobada' || n.empleado_id !== empleadoId) continue
+    if (n.estado !== 'aprobada' || n.empleado_id !== empleadoId || !afirmaDias(n)) continue
     const rango = rangoFechasMes(mes)
     const desde = n.fecha_desde > rango.desde ? n.fecha_desde : rango.desde
     const hasta = n.fecha_hasta < rango.ultimoDia ? n.fecha_hasta : rango.ultimoDia
@@ -187,7 +197,7 @@ export function resumenClasificacionMes(
   // clasificarDia(): no se cuenta dos veces ni se marca ausente un día que
   // además tiene un motivo que lo explica.
   for (const n of novedades) {
-    if (n.estado !== 'aprobada' || n.empleado_id !== empleadoId || esAusencia(n.tipo)) continue
+    if (n.estado !== 'aprobada' || n.empleado_id !== empleadoId || esAusencia(n.tipo) || !afirmaDias(n)) continue
     for (const f of Array.from(ausentes)) {
       if (n.fecha_desde <= f && f <= n.fecha_hasta) ausentes.delete(f)
     }

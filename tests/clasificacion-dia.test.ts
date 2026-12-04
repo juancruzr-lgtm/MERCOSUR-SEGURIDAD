@@ -195,3 +195,29 @@ describe('etiquetas', () => {
     expect(labelNovedadDia('inventado')).toBe('inventado')
   })
 })
+
+describe('vacaciones pagadas y trabajadas (novedad mensual informada)', () => {
+  const vacPagadas = nov({
+    id: 'vp', tipo: 'vacaciones', fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30', dias_informados: 14,
+  })
+
+  it('no clasifica ningún día de la planilla: el vigilador los trabajó', () => {
+    expect(novedadDelDia([vacPagadas], PEREZ, '2026-11-10')).toBeNull()
+  })
+
+  it('no suma días justificados en el reporte por guardia', () => {
+    expect(resumenClasificacionMes([vacPagadas], PEREZ, '2026-11')).toEqual({ ausencias: 0, justificados: 0, total: 0 })
+  })
+
+  it('el ajuste de nocturnidad tampoco cuenta como 30 días justificados', () => {
+    const ajuste = nov({ id: 'an', tipo: 'ajuste_nocturnidad', fecha_desde: '2026-11-01', fecha_hasta: '2026-11-30' })
+    expect(resumenClasificacionMes([ajuste], PEREZ, '2026-11').total).toBe(0)
+    expect(novedadDelDia([ajuste], PEREZ, '2026-11-10')).toBeNull()
+  })
+
+  it('las vacaciones con fechas reales siguen clasificando el día', () => {
+    const conFechas = nov({ id: 'vf', tipo: 'vacaciones', fecha_desde: '2026-11-10', fecha_hasta: '2026-11-12' })
+    expect(novedadDelDia([vacPagadas, conFechas], PEREZ, '2026-11-11')?.id).toBe('vf')
+    expect(resumenClasificacionMes([vacPagadas, conFechas], PEREZ, '2026-11').justificados).toBe(3)
+  })
+})
