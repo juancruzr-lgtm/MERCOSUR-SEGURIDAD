@@ -425,10 +425,11 @@ export async function generarPrefacturas(db: SupabaseClient, mes: string, hoy = 
           proxima_accion: r.requisitos[0]?.detalle ?? (r.importes ? 'Revisar y aprobar' : null),
         }
         if (!existente) {
-          // Texto libre: se propone el de la última factura comparable (mismo cliente y
-          // agrupación; si no hay, la última del cliente). Sólo sin antecedente se arma uno.
+          // Texto libre: se propone el de la última factura emitida del mismo grupo y con los mismos
+          // objetivos. Si no hay (o cambiaron los objetivos), se arma con los de ESTA factura: nunca se
+          // copia el texto de otro grupo del cliente, que nombra otros objetivos.
           const previo = await textoComparable(db, k.cliente_id, g.clave)
-          if (previo) {
+          if (previo && mismoConjunto(previo.objetivos, objIds)) {
             // Con las fechas y el mes de ESTE período, no los de la factura copiada.
             datos.texto_factura = textoAlPeriodo(previo.texto, previo.periodo, { mes, ...periodo })
             r.avisos.push(`Texto tomado de la factura del período ${previo.periodo.mes}, con las fechas de este período: revisalo.`)
@@ -484,16 +485,20 @@ export async function generarPrefacturas(db: SupabaseClient, mes: string, hoy = 
   return resumen
 }
 
-/** Texto de la última factura EMITIDA comparable: misma agrupación primero, luego cualquiera del cliente. */
-export async function textoComparable(db: SupabaseClient, clienteId: string, agrupacion: string): Promise<{ texto: string; periodo: { mes: string; desde: string; hastaExclusivo: string } } | null> {
-  for (const filtro of [agrupacion, null]) {
-    let q = db.from('fact_prefacturas').select('texto_factura, periodo_mes, periodo_desde, periodo_hasta_excl').eq('cliente_id', clienteId).eq('estado', 'emitida').not('texto_factura', 'is', null)
-    if (filtro) q = q.eq('agrupacion_clave', filtro)
-    const { data } = await q.order('periodo_desde', { ascending: false }).limit(1)
-    const t = data?.[0]
-    if (t?.texto_factura?.trim()) return { texto: t.texto_factura, periodo: { mes: t.periodo_mes, desde: t.periodo_desde, hastaExclusivo: t.periodo_hasta_excl } }
-  }
-  return null
+/** Texto de la última factura EMITIDA del mismo cliente y la MISMA agrupación (nunca de otro grupo), con sus objetivos. */
+export async function textoComparable(db: SupabaseClient, clienteId: string, agrupacion: string): Promise<{ texto: string; objetivos: string[]; periodo: { mes: string; desde: string; hastaExclusivo: string } } | null> {
+  const { data } = await db.from('fact_prefacturas').select('texto_factura, objetivos_incluidos, periodo_mes, periodo_desde, periodo_hasta_excl')
+    .eq('cliente_id', clienteId).eq('agrupacion_clave', agrupacion).eq('estado', 'emitida').not('texto_factura', 'is', null)
+    .order('periodo_desde', { ascending: false }).limit(1)
+  const t = data?.[0]
+  if (!t?.texto_factura?.trim()) return null
+  return { texto: t.texto_factura, objetivos: t.objetivos_incluidos ?? [], periodo: { mes: t.periodo_mes, desde: t.periodo_desde, hastaExclusivo: t.periodo_hasta_excl } }
+}
+
+/** Mismos elementos, sin importar el orden. */
+export function mismoConjunto(a: readonly string[], b: readonly string[]): boolean {
+  const sa = new Set(a), sb = new Set(b)
+  return sa.size === sb.size && Array.from(sa).every(x => sb.has(x))
 }
 
 /** Recalcula las propuestas de conciliación de los ingresos sin cobro registrado. */

@@ -6,7 +6,7 @@ import { leer } from '@/lib/facturacion/datos'
 import { supabase } from '@/lib/supabase'
 import { fetchPaginado } from '@/lib/fetch-paginado'
 import { fechaArgentina } from '@/lib/periodo-argentina'
-import { horasReportesDelMes, mesPrevio, mesSiguiente, mesesDeReportes, serieHorasTrabajadas, type PuntoHoras } from '@/lib/facturacion/horas-facturadas'
+import { horasProgramadasDelMes, horasReportesDelMes, mesPrevio, mesSiguiente, mesesDeReportes, serieHorasTrabajadas, type PuntoHoras } from '@/lib/facturacion/horas-facturadas'
 import { S, useAccion } from './comun'
 
 const RANGOS = [['12', 'Últimos 12 meses'], ['24', '24 meses'], ['60', '5 años'], ['todo', 'Desde el inicio']] as const
@@ -18,6 +18,8 @@ export default function HorasFacturadas({ mes }: { mes: string }) {
   const [hist, setHist] = useState<any[]>([])
   const [reportes, setReportes] = useState<Record<string, number>>({})
   const [calculando, setCalculando] = useState<string | null>(null)
+  const [enCurso, setEnCurso] = useState<{ mes: string; horas: number } | null>(null)
+  const mesActual = fechaArgentina().slice(0, 7)
   const [rango, setRango] = useState<(typeof RANGOS)[number][0]>('12')
   const [sobre, setSobre] = useState<PuntoHoras | null>(null)
   const { correr, Mensaje } = useAccion()
@@ -38,10 +40,15 @@ export default function HorasFacturadas({ mes }: { mes: string }) {
       const horas = horasReportesDelMes(turnos, registros)
       setReportes(prev => ({ ...prev, [m]: horas }))
     }
+    // Mes en curso: horas programadas (todavía no hay horas trabajadas completas).
+    setCalculando(mesActual)
+    const tsActual = await fetchPaginado<any>((a, b) => supabase.from('turnos').select('id, fecha, hora_inicio, hora_fin, estado, tipo_evento, objetivo_id')
+      .gte('fecha', `${mesActual}-01`).lt('fecha', `${mesSiguiente(mesActual)}-01`).order('fecha').order('id').range(a, b))
+    setEnCurso({ mes: mesActual, horas: horasProgramadasDelMes(tsActual) })
     setCalculando(null)
   }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const todo = useMemo(() => serieHorasTrabajadas(hist, reportes, mes < fechaArgentina().slice(0, 7) ? mes : mesPrevio(fechaArgentina().slice(0, 7))), [hist, reportes, mes])
+  const todo = useMemo(() => serieHorasTrabajadas(hist, reportes, mes < mesActual ? mes : mesActual, enCurso), [hist, reportes, mes, mesActual, enCurso])
   const serie = rango === 'todo' ? todo : todo.slice(-Number(rango))
   const con = serie.filter(p => p.horas != null) as Array<PuntoHoras & { horas: number }>
 
@@ -72,7 +79,7 @@ export default function HorasFacturadas({ mes }: { mes: string }) {
         <Mensaje />
       </div>
       {ultimo && <div style={{ ...S.sub, marginTop: 4 }}>
-        Último mes: <b style={{ color: '#e2e8f0' }}>{etiquetaMes(ultimo.mes)} · {horasTxt(ultimo.horas)} h</b>{ultimo.fuente === 'reportes' ? ' (Reportes)' : ''}
+        Último mes: <b style={{ color: '#e2e8f0' }}>{etiquetaMes(ultimo.mes)} · {horasTxt(ultimo.horas)} h</b>{ultimo.fuente === 'reportes' ? ' (Reportes)' : ultimo.fuente === 'programadas' ? ' programadas (mes en curso)' : ''}
         {anioAntes?.horas != null ? ` · un año antes ${horasTxt(anioAntes.horas)} h (${ultimo.horas >= anioAntes.horas ? '+' : ''}${Math.round((ultimo.horas / anioAntes.horas - 1) * 100)} %)` : ''}
       </div>}
       {serie.length === 0 ? <div style={S.sub}>Todavía no hay horas facturadas para mostrar.</div> :
@@ -86,16 +93,15 @@ export default function HorasFacturadas({ mes }: { mes: string }) {
           ? <text key={p.mes} x={x(i)} y={H - 12} fill="#64748b" fontSize="11" textAnchor="middle">{etiquetaMes(p.mes)}</text> : null)}
         {tramos.map((pts, i) => <polyline key={i} points={pts} fill="none" stroke="#3b82f6" strokeWidth="2.2" strokeLinejoin="round" />)}
         {serie.map((p, i) => p.horas == null ? null : <circle key={p.mes} cx={x(i)} cy={y(p.horas)} r={serie.length > 40 ? 2.5 : 4}
-          fill={p.fuente === 'reportes' ? '#22c55e' : '#3b82f6'} stroke={p.fuente === 'reportes' ? '#22c55e' : '#3b82f6'} strokeWidth="2"
+          fill={p.fuente === 'programadas' ? '#0a0e1a' : p.fuente === 'reportes' ? '#22c55e' : '#3b82f6'} stroke={p.fuente === 'programadas' ? '#fbbf24' : p.fuente === 'reportes' ? '#22c55e' : '#3b82f6'} strokeWidth="2"
           onMouseEnter={() => setSobre(p)}><title>{`${etiquetaMes(p.mes)}: ${horasTxt(p.horas)} h`}</title></circle>)}
         {sobre?.horas != null && (() => { const i = serie.indexOf(sobre); const tx = Math.min(Math.max(x(i), L + 70), W - R - 70)
           return <g pointerEvents="none"><rect x={tx - 70} y={T} width={140} height={34} rx={6} fill="#111c35" stroke="#334155" />
             <text x={tx} y={T + 14} fill="#e2e8f0" fontSize="12" textAnchor="middle">{etiquetaMes(sobre.mes)} · {horasTxt(sobre.horas)} h</text>
-            <text x={tx} y={T + 28} fill="#94a3b8" fontSize="10" textAnchor="middle">{sobre.fuente === 'reportes' ? 'Reportes (turnos y fichajes)' : 'planilla de facturas'}</text></g> })()}
+            <text x={tx} y={T + 28} fill="#94a3b8" fontSize="10" textAnchor="middle">{sobre.fuente === 'reportes' ? 'Reportes (turnos y fichajes)' : sobre.fuente === 'programadas' ? 'programadas, mes en curso' : 'planilla de facturas'}</text></g> })()}
       </svg>}
       <div style={{ ...S.sub, marginTop: 4 }}>
-        <span style={{ color: '#3b82f6' }}>●</span> hasta sep 2026, horas de la planilla de facturas correlativas · <span style={{ color: '#22c55e' }}>●</span> después, horas liquidables de Reportes de cada mes cerrado, aceptadas o no.
-        El mes en curso no se muestra hasta que cierra.
+        <span style={{ color: '#3b82f6' }}>●</span> hasta sep 2026, horas de la planilla de facturas correlativas · <span style={{ color: '#22c55e' }}>●</span> después, horas liquidables de Reportes de cada mes cerrado, aceptadas o no · <span style={{ color: '#fbbf24' }}>○</span> mes en curso: horas programadas.
       </div>
     </div>
   )

@@ -27,3 +27,19 @@ describe('horas trabajadas por mes', () => {
     expect(h).toBe(24)
   })
 })
+
+describe('horas programadas del mes en curso', () => {
+  it('suma turnos con obligación, sin anulados ni capacitación, y agrega el punto del mes en curso', async () => {
+    const { horasProgramadasDelMes, serieHorasTrabajadas } = await import('@/lib/facturacion/horas-facturadas')
+    const t = (o: any) => ({ id: Math.random().toString(), fecha: '2026-12-01', objetivo_id: 'o', estado: 'programado', tipo_evento: null, ...o })
+    const h = horasProgramadasDelMes([
+      t({ hora_inicio: '08:00', hora_fin: '20:00' }),
+      t({ hora_inicio: '20:00', hora_fin: '08:00' }),
+      t({ hora_inicio: '08:00', hora_fin: '20:00', estado: 'anulado' }),
+    ] as any)
+    expect(h).toBe(24)
+    const s = serieHorasTrabajadas([{ mes: '2026-10', horas_total: 100 } as any], { '2026-11': 200 }, '2026-12', { mes: '2026-12', horas: h })
+    expect(s.map(p => p.fuente)).toEqual(['planilla', 'reportes', 'programadas'])
+    expect(s[2].horas).toBe(24)
+  })
+})
