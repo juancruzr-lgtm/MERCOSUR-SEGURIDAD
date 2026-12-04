@@ -34,3 +34,21 @@ describe('tarifa del período', () => {
     expect(fechaTarifa({ desde: '2026-11-01', hastaExclusivo: '2026-12-01' }, '2026-11')).toBe('2026-11-01')
   })
 })
+
+describe('renglón con mes en mayúscula y orden fijo', () => {
+  it('{Mes} va con mayúscula y {mes} en minúscula', async () => {
+    const { textoRenglon } = await import('@/lib/facturacion/prefacturacion')
+    const ctx = { mes: '2026-11', periodo: { desde: '2026-11-01', hastaExclusivo: '2026-12-01' }, objetivo: 'SRT' }
+    expect(textoRenglon('Servicio de seguridad SRT {Mes} {año} - Rosario', ctx)).toBe('Servicio de seguridad SRT Noviembre 2026 - Rosario')
+    expect(textoRenglon('Servicio {mes}', ctx)).toBe('Servicio noviembre')
+  })
+  it('los renglones por objetivo salen ordenados por su texto', async () => {
+    const { renglonesPorObjetivo } = await import('@/lib/facturacion/prefacturacion')
+    const tar = (o: string, p: number) => ({ id: o, concepto: 'abono', precio: p, tratamiento_iva: 'incluido' as const, alicuota_iva: 21, objetivo_id: o })
+    const r = renglonesPorObjetivo([
+      { objetivo_id: 'vt', nombre: 'SRT VENADO TUERTO', texto: 'SRT {Mes} - Venado Tuerto' },
+      { objetivo_id: 'ro', nombre: 'SRT', texto: 'SRT {Mes} - Rosario' },
+    ], [tar('vt', 1), tar('ro', 2)], 'abono', () => null)
+    expect(r?.map(x => x.nombre)).toEqual(['SRT', 'SRT VENADO TUERTO'])
+  })
+})

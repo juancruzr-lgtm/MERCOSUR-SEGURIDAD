@@ -194,7 +194,7 @@ const conMayus = (modelo: string, palabra: string) =>
 
 /**
  * Texto de un renglón de factura cargado en el contrato (fact_contrato_objetivos.texto_renglon), con
- * {mes} → "octubre", {año}/{anio} → "2026", {periodo} → "01/10/2026 al 31/10/2026" y {objetivo} → nombre.
+ * {mes} → "octubre", {Mes} → "Octubre", {año}/{anio} → "2026", {periodo} → "01/10/2026 al 31/10/2026" y {objetivo} → nombre.
  * Sin texto cargado → null (se usa el concepto genérico de siempre).
  */
 export function textoRenglon(plantilla: string | null | undefined, ctx: { mes: string; periodo: { desde: string; hastaExclusivo: string }; objetivo: string }): string | null {
@@ -202,8 +202,11 @@ export function textoRenglon(plantilla: string | null | undefined, ctx: { mes: s
   if (!t) return null
   const [anio, mm] = ctx.mes.split('-')
   const hasta = new Date(Date.parse(`${ctx.periodo.hastaExclusivo}T00:00:00Z`) - 86400000).toISOString().slice(0, 10)
+  const nombreMes = MESES[Number(mm) - 1] ?? mm
   return t
-    .replace(/\{mes\}/gi, MESES[Number(mm) - 1] ?? mm)
+    // {Mes} con mayúscula → "Octubre"; {mes} → "octubre".
+    .replace(/\{Mes\}/g, nombreMes.charAt(0).toUpperCase() + nombreMes.slice(1))
+    .replace(/\{mes\}/gi, nombreMes)
     .replace(/\{(año|anio)\}/gi, anio)
     .replace(/\{periodo\}/gi, `${ddmmaaaa(ctx.periodo.desde)} al ${ddmmaaaa(hasta)}`)
     .replace(/\{objetivo\}/gi, ctx.objetivo)
@@ -541,6 +544,9 @@ export function renglonesPorObjetivo(
   horasDe: (objetivoId: string) => HorasAprobadas | null,
 ): EntradaPrefactura['porObjetivo'] {
   if (objs.length < 2 || modalidad === 'presupuesto_anticipado') return undefined
+  // Si todos los renglones tienen texto cargado en el contrato, salen en orden alfabético de ese texto
+  // (orden fijo, p. ej. SRT: Rosario y después Venado Tuerto), no en el orden en que llegan de la base.
+  if (objs.every(o => (o.texto ?? '').trim())) objs = [...objs].sort((a, b) => String(a.texto).trim().localeCompare(String(b.texto).trim(), 'es'))
   const conAbonoPropio = (o: { objetivo_id: string }) => todas.some(t => t.objetivo_id === o.objetivo_id && t.concepto === 'abono')
   if (modalidad === 'abono') {
     const con = objs.filter(conAbonoPropio)

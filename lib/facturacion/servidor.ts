@@ -226,6 +226,9 @@ export async function generarPrefacturas(db: SupabaseClient, mes: string, hoy = 
   const puntoVenta = cfg?.valor?.punto_venta_prod ?? cfg?.valor?.punto_venta ?? null
 
   for (const k of contratos ?? []) {
+    // Servicio eventual: se factura sólo con «Factura a cuenta» y «Factura de cierre» (api/facturacion/a-cuenta),
+    // cuando Facturación lo decide; la generación mensual no lo toca (si no, se facturaría dos veces).
+    if (k.factura_a_cuenta) continue
     try {
       const periodo = periodoFacturacion(reglaDe(k), mes)
       if (!servicioActivoEnPeriodo({ fechaInicio: k.vigencia_desde, fechaFin: k.vigencia_hasta }, periodo)) continue

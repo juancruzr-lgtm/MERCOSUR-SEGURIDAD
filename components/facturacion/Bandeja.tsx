@@ -17,6 +17,8 @@ import {
 } from '@/lib/facturacion/revision'
 import { COLOR_ESTADO, Etiqueta, FechaAlSalir, S, centavosDe, fecha, horas, pesos, useAccion } from './comun'
 import DetalleHoras from './DetalleHoras'
+import AccionesEventual from './ServicioEventual'
+import { tipoEventual } from '@/lib/facturacion/a-cuenta'
 import CambiosHoras from './CambiosHoras'
 
 /**
@@ -25,6 +27,8 @@ import CambiosHoras from './CambiosHoras'
  * (La base lo vuelve a controlar: fact_periodo_escritura_habilitada_contrato.)
  */
 function anticipadaHabilita(k: any, mes: string | null | undefined): boolean {
+  // Servicio eventual (factura a cuenta y cierre): se factura cuando Facturación decide, también en el mes en curso.
+  if (k?.factura_a_cuenta && mes && mes <= fechaArgentina().slice(0, 7)) return true
   const d = k?.factura_anticipada_desde
   return Boolean(d && mes && d <= mes && mes === fechaArgentina().slice(0, 7))
 }
@@ -48,13 +52,15 @@ type Base = Omit<FilaRevision, 'objetivos' | 'prefactura'> & {
   prefactura: any | null
   /** Sin prefactura viva pero con una descartada del período: ese período no se factura (p. ej. servicio no prestado). */
   descartada?: { id: string; version: number } | null
-  clave: string; contratoId: string; contrato: { id: string; regla_periodo?: string | null; dia_corte?: number | null }; cliente: any; nombre: string; incluye: string[]; huerfana: boolean
+  clave: string; contratoId: string; contrato: { id: string; regla_periodo?: string | null; dia_corte?: number | null; nombre?: string; vigencia_desde?: string | null }; cliente: any; nombre: string; incluye: string[]; huerfana: boolean
+  /** Servicio eventual: fila del contrato (con los botones) o una factura a cuenta / de cierre. */
+  eventual?: 'contrato' | 'a_cuenta' | 'cierre'
   objetivos: Array<{ objetivoId: string; nombre: string }>
 }
 const claveObj = claveObjetivo
 /** Objetivos con horas (no abono) de las filas, para pedir sus propuestas. */
 const pedidosDe = (rs: Base[]): PedidoPropuesta[] =>
-  rs.filter(r => !r.huerfana && !sinHoras(r)).flatMap(r => r.objetivos.map(o => ({ contratoId: r.contratoId, objetivoId: o.objetivoId })))
+  rs.filter(r => !r.huerfana && !r.eventual && !sinHoras(r)).flatMap(r => r.objetivos.map(o => ({ contratoId: r.contratoId, objetivoId: o.objetivoId })))
 
 /** Factura real (emitida fuera de la app) con la que se concilió la prefactura y la diferencia con lo calculado. */
 function Conciliacion({ c }: { c: any }) {
@@ -98,8 +104,8 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
     const { desde: inicioMes, ultimoDia: finMes } = rangoFechasMes(mes)
     const [pref, contratos, vincs, tarifas, aps, desc] = await Promise.all([
       leer('fact_prefacturas', q => q.eq('periodo_mes', mes).neq('estado', 'descartada').order('created_at'),
-        '*, cliente:fact_clientes(razon_social, cuit, condicion_iva), objetivo:objetivos(nombre), oc:fact_ordenes_compra(numero, tipo), contrato:fact_contratos(nombre, modalidad, agrupacion, requiere_portal, envio_conjunto_planilla, requisitos, dias_vencimiento, factura_anticipada_desde)'),
-      leer('fact_contratos', q => q.eq('estado', 'vigente'), 'id, nombre, modalidad, agrupacion, separar_diurna_nocturna, regla_periodo, dia_corte, factura_anticipada_desde, cliente:fact_clientes(razon_social, cuit)'),
+        '*, cliente:fact_clientes(razon_social, cuit, condicion_iva), objetivo:objetivos(nombre), oc:fact_ordenes_compra(numero, tipo), contrato:fact_contratos(nombre, modalidad, agrupacion, requiere_portal, envio_conjunto_planilla, requisitos, dias_vencimiento, factura_anticipada_desde, factura_a_cuenta)'),
+      leer('fact_contratos', q => q.eq('estado', 'vigente'), 'id, nombre, modalidad, agrupacion, separar_diurna_nocturna, regla_periodo, dia_corte, factura_anticipada_desde, factura_a_cuenta, vigencia_desde, cliente:fact_clientes(razon_social, cuit)'),
       leer('fact_contrato_objetivos', q => q.is('anulado_at', null), '*, objetivo:objetivos(nombre)'),
       leer('fact_tarifas', q => q.lte('vigencia_desde', finMes).or(`vigencia_hasta.is.null,vigencia_hasta.gte.${inicioMes}`).order('vigencia_desde', { ascending: false })),
       leer('fact_horas_aprobaciones', q => q.eq('estado', 'aprobada').order('aprobado_at', { ascending: false }).limit(1000)),
@@ -107,6 +113,14 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
     ])
     const rs: Base[] = []
     for (const k of contratos) {
+      // Servicio eventual: una fila con «Factura a cuenta» y «Factura de cierre» (sólo en el mes en curso).
+      if (k.factura_a_cuenta) {
+        if (mes === fechaArgentina().slice(0, 7)) rs.push({
+          clave: `${k.id}|eventual`, contratoId: k.id, contrato: k, cliente: k.cliente, modalidad: k.modalidad, separarDiurnaNocturna: false,
+          tarifas: tarifas.filter(t => t.contrato_id === k.id), prefactura: null, nombre: k.nombre, incluye: [], huerfana: false, eventual: 'contrato', objetivos: [],
+        })
+        continue
+      }
       const vs = vincs.filter(v => v.contrato_id === k.id && (!v.hasta || v.hasta >= inicioMes) && (!v.desde || v.desde <= finMes))
       for (const g of agruparObjetivos<any>(k, vs)) {
         const nombres = g.objs.map((v: any) => v.objetivo?.nombre ?? v.objetivo_id)
@@ -121,10 +135,14 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
       }
     }
     // Prefacturas vivas que ya no corresponden a la agrupación actual (p. ej. tras reagrupar): se muestran para descartarlas.
-    for (const p of pref) if (!rs.some(r => r.prefactura === p)) rs.push({
-      clave: `pref|${p.id}`, contratoId: p.contrato_id, contrato: { id: p.contrato_id }, cliente: p.cliente, modalidad: p.contrato?.modalidad ?? 'por_hora', separarDiurnaNocturna: false,
-      tarifas: [], prefactura: p, nombre: nombreComprobante(p), incluye: [], huerfana: true, objetivos: [],
-    })
+    for (const p of pref) if (!rs.some(r => r.prefactura === p)) {
+      const ev = tipoEventual(p.agrupacion_clave)
+      rs.push({
+        clave: `pref|${p.id}`, contratoId: p.contrato_id, contrato: { id: p.contrato_id }, cliente: p.cliente, modalidad: p.contrato?.modalidad ?? 'por_hora', separarDiurnaNocturna: false,
+        tarifas: [], prefactura: p, incluye: [], huerfana: !ev, objetivos: [],
+        nombre: ev ? `${ev === 'a_cuenta' ? 'Factura a cuenta' : 'Factura de cierre'} · ${p.contrato?.nombre ?? ''}` : nombreComprobante(p), eventual: ev ?? undefined,
+      })
+    }
     rs.sort((a, b) => `${a.cliente?.razon_social} ${a.nombre}`.localeCompare(`${b.cliente?.razon_social} ${b.nombre}`))
     setBase(rs)
     setAprob(aps)
@@ -147,8 +165,8 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
     }
   }
 
-  const motivos = new Map(filas.map(f => [f.clave, f.huerfana ? ['Ya no corresponde a la agrupación actual: abrila y descartala'] : motivosRevision(f)]))
-  const elegibles = filas.filter(f => !f.huerfana && elegibleParaAceptarTodos(f))
+  const motivos = new Map(filas.map(f => [f.clave, f.huerfana ? ['Ya no corresponde a la agrupación actual: abrila y descartala'] : f.eventual ? [] : motivosRevision(f)]))
+  const elegibles = filas.filter(f => !f.huerfana && !f.eventual && elegibleParaAceptarTodos(f))
   const visibles = filas.filter(f => {
     if (!filtro) return true
     if (filtro === 'para_revisar') return (motivos.get(f.clave) ?? []).length > 0
@@ -187,7 +205,7 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
           }, 'Horas aceptadas y prefacturas recalculadas')
         }}>{calculando ? 'Calculando propuestas…' : `Aceptar todos (${elegibles.length})`}</button>
         <button style={S.btn2} disabled={ocupado || !escribir} title={porQue} onClick={() => {
-          const n = base.filter(b => !b.huerfana).length
+          const n = base.filter(b => !b.huerfana && !b.eventual).length
           const aviso = operacion?.estado === 'sin_confirmar' ? `\n\nATENCIÓN: el recálculo anterior (${new Date(operacion.iniciada_at).toLocaleString('es-AR')}) quedó SIN CONFIRMAR. Revisá la lista antes de lanzarlo otra vez.` : ''
           if (!confirm(`RECALCULAR PRECIOS — ${nombreDelMes(mes)}\n\nSe recalculan ${n} prefactura(s) del período con las horas aceptadas y las tarifas vigentes. Las aprobadas para emitir y las emitidas no se tocan.\nPuede tardar más de un minuto.${aviso}\n\n¿Continuar?`)) return
           correr(async () => {
@@ -232,13 +250,13 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
                   <tr style={{ background: verTurnos === f.clave || sel === p?.id ? '#111c35' : undefined }}>
                     <td style={S.td}>{f.cliente?.razon_social}<div style={S.sub}>{f.cliente?.cuit ?? 'sin CUIT'}</div></td>
                     <td style={S.td}>{f.nombre}{f.incluye.length > 0 && <div style={S.sub}>{f.incluye.join(' + ')}</div>}</td>
-                    <td style={S.num}>{sinHoras(f) ? <span style={S.sub}>abono</span> : f.huerfana ? '—' : prop == null ? (calculando && f.objetivos.some(o => !o.propuesta && !o.error) ? <span style={S.sub}>…</span>
+                    <td style={S.num}>{f.eventual ? <span style={S.sub}>{f.eventual === 'contrato' ? 'servicio eventual' : 'a cuenta / cierre'}</span> : sinHoras(f) ? <span style={S.sub}>abono</span> : f.huerfana ? '—' : prop == null ? (calculando && f.objetivos.some(o => !o.propuesta && !o.error) ? <span style={S.sub}>…</span>
                       : <>{f.objetivos.some(o => o.error) && <span style={S.sub} title={f.objetivos.map(o => o.error).filter(Boolean).join(' · ')}>error </span>}
                         <button style={CHICO} onClick={() => { void calcular(pedidosDe([f]), { forzar: true }) }}>{f.objetivos.some(o => o.error) ? 'Reintentar' : 'Calcular'}</button></>) : <b>{horas(prop)} h</b>}
                       {aprobadas > 0 && <div style={{ fontSize: 12, color: alDia ? '#4ade80' : '#fbbf24' }}>aceptadas {horas(aprobadas)} h</div>}
                       {aFacturar !== aprobadas && <div style={{ fontSize: 12, color: '#93c5fd' }}>se facturan {horas(aFacturar)} h (planilla)</div>}</td>
                     <td style={{ ...S.td, whiteSpace: 'nowrap' }}>
-                      {!sinHoras(f) && !f.huerfana && <>
+                      {!sinHoras(f) && !f.huerfana && !f.eventual && <>
                         <button style={alDia ? CHICO : { ...S.btn, padding: '3px 10px', fontSize: 12 }} disabled={ocupado || prop == null || alDia || Boolean(bloqueada) || !escribir} title={porQue} onClick={() => {
                           if (mot.length && !confirm(`Antes de aceptar, revisá:\n• ${mot.join('\n• ')}\n\n¿Aceptar igual?`)) return
                           if (reemplaza && !confirm('Ya hay horas aceptadas: ¿reemplazarlas por la propuesta actual?')) return
@@ -266,7 +284,8 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
                       {p?.conciliacion && <Conciliacion c={p.conciliacion} />}
                       {!p?.conciliacion && mot.map((m, i) => <div key={i} style={{ color: '#fbbf24', fontSize: 12 }}>• {m}</div>)}
                       {!p?.conciliacion && !mot.length && (p?.requisitos ?? []).map((r: any, i: number) => <div key={i} style={{ color: '#fbbf24', fontSize: 12 }}>• {r.detalle}</div>)}</td>
-                    <td style={S.td}>{p ? <button style={CHICO} onClick={() => setSel(sel === p.id ? null : p.id)}>{sel === p.id ? 'Cerrar' : 'Abrir'}</button>
+                    <td style={S.td}>{f.eventual === 'contrato' ? <AccionesEventual contrato={f.contrato} ocupado={ocupado} correr={correr} alCambiar={cargar} />
+                      : p ? <button style={CHICO} onClick={() => setSel(sel === p.id ? null : p.id)}>{sel === p.id ? 'Cerrar' : 'Abrir'}</button>
                       : f.descartada ? <button style={CHICO} disabled={ocupado || !escribir} title={porQue} onClick={() => {
                         if (!confirm('VOLVER A FACTURAR este período\n\nLa prefactura descartada vuelve a borrador y se recalcula. ¿Continuar?')) return
                         correr(async () => {
