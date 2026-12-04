@@ -110,7 +110,7 @@ export default function LiquidacionPanel({ user, empleados }: { user: any; emple
   const [genVisual, setGenVisual] = useState(false)
   const [genCambios, setGenCambios] = useState(false)
   const [validacion, setValidacion] = useState<any>(null)
-  const [genBanco, setGenBanco] = useState<'' | 'sueldos' | 'extras' | 'completo' | 'general'>('')
+  const [genBanco, setGenBanco] = useState<'' | 'sueldos' | 'extras' | 'otros-sueldos' | 'otros-extras' | 'completo' | 'general'>('')
   const [msgBanco, setMsgBanco] = useState<{ ok: boolean; t: string } | null>(null)
   // Último archivo de extras descargado (para registrarlo como pagado tras acreditarlo).
   const [ultimoExtras, setUltimoExtras] = useState<{ periodoId: string; nombre: string; buf: ArrayBuffer; rows: { cuenta: string; nombre: string; importe: number; usuarioId?: string }[]; total: number } | null>(null)
@@ -264,6 +264,32 @@ export default function LiquidacionPanel({ user, empleados }: { user: any; emple
       setMsgBanco({ ok: true, t: `${resumenExtras}Archivo de ${tipo}: ${r.rows.length} persona(s), total $${money(r.total)}.${detalleExc}` })
     } catch (e: any) {
       setMsgBanco({ ok: false, t: `No se pudo generar el archivo de ${tipo}: ${e?.message || e}` })
+    } finally { setGenBanco('') }
+  }
+
+  // OTROS BANCOS: quienes el archivo Galicia deja afuera por tener CBU/CVU de otro
+  // banco, en una planilla para pagar por transferencia (mismos importes, sin
+  // recalcular). Los que no se pueden transferir van en otra hoja con el motivo.
+  async function descargarOtrosBancos(tipo: 'sueldos' | 'extras') {
+    if (!sel) return
+    setGenBanco(tipo === 'sueldos' ? 'otros-sueldos' : 'otros-extras'); setMsgBanco(null); setUltimoExtras(null)
+    try {
+      const { filasSueldosBanco, filasExtrasBanco, partirOtrosBancos, escribirOtrosBancosXLSX } = await import('@/lib/pagos-banco')
+      const r = tipo === 'sueldos' ? await filasSueldosBanco(supabase, sel.id) : await filasExtrasBanco(supabase, sel.id)
+      if (r.error) { setMsgBanco({ ok: false, t: `No se pudo armar la planilla de otros bancos: ${r.error}` }); return }
+      const o = partirOtrosBancos(r.excluidos)
+      const avisoNo = o.noTransferibles.length
+        ? ` ⚠️ ${o.noTransferibles.length} no se pueden transferir (hoja "No transferibles"): ` + o.noTransferibles.map(n => `${n.nombre} — ${n.motivo}`).join('; ')
+        : ''
+      if (o.transferir.length === 0) { setMsgBanco({ ok: false, t: `No hay ${tipo} para pagar por transferencia a otros bancos.${avisoNo}` }); return }
+      const buf = await escribirOtrosBancosXLSX(o, `${tipo === 'sueldos' ? 'Sueldo' : 'Extras'} ${sel.mes}`)
+      const nombre = `OTROS BANCOS ${tipo} ${sel.mes}.xlsx`
+      descargarArchivo(buf, nombre, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      // Extras: igual que Galicia, se registran como pagadas recién cuando se transfirieron.
+      if (tipo === 'extras') setUltimoExtras({ periodoId: sel.id, nombre, buf, rows: o.transferir, total: o.total })
+      setMsgBanco({ ok: true, t: `Planilla de transferencias (${tipo}): ${o.transferir.length} persona(s), total $${money(o.total)} — ${o.transferir.map(t => `${t.nombre} (${t.banco}) $${money(t.importe)}`).join('; ')}.${avisoNo}` })
+    } catch (e: any) {
+      setMsgBanco({ ok: false, t: `No se pudo armar la planilla de otros bancos: ${e?.message || e}` })
     } finally { setGenBanco('') }
   }
 
@@ -723,7 +749,7 @@ export default function LiquidacionPanel({ user, empleados }: { user: any; emple
               <PasoHeader n={6} titulo="Pagos — archivos para el banco" sub="Sueldos (neto) y extras a acreditar (formato Galicia: Cuenta | Nombre | Importe | Concepto — 1 sueldos, 11 extras)" activo={sel.estado === 'exportada' || sel.estado === 'liquidada'} />
               <div style={{ ...S.card, marginTop: 8 }}>
                 <div style={{ color: '#64748b', fontSize: 12, marginBottom: 10 }}>
-                  <b>Sueldos</b> = quien tiene SUELDO MENSUAL cobra ese importe fijo (aunque Visual devuelva otro neto); el resto, el neto que devolvió Visual (todos con cuenta). <b>Extras</b> = las EXTRAS PENDIENTES de cada persona: columna AP de la planilla (por horas, fija o escrita a mano) menos lo ya registrado como pagado; el mensaje explica quién no entra al archivo y por qué. Después de que el banco acredite el archivo de extras, usá <b>Registrar extras como pagadas</b>. El <b>Excel completo</b> y el <b>libro general</b> (una solapa por mes, el último adelante) muestran SUELDO DEL MES, EXTRAS DEL MES, EXTRAS PENDIENTES DE PAGO y OBSERVACIÓN BANCO.
+                  <b>Sueldos</b> = quien tiene SUELDO MENSUAL cobra ese importe fijo (aunque Visual devuelva otro neto); el resto, el neto que devolvió Visual (todos con cuenta). <b>Extras</b> = las EXTRAS PENDIENTES de cada persona: columna AP de la planilla (por horas, fija o escrita a mano) menos lo ya registrado como pagado; el mensaje explica quién no entra al archivo y por qué. Después de que el banco acredite el archivo de extras, usá <b>Registrar extras como pagadas</b>. <b>Otros bancos</b> = quienes tienen CBU/CVU de otro banco o billetera: planilla con nombre, CBU, banco e importe para pagar por transferencia (las extras se registran como pagadas igual, después de transferir). El <b>Excel completo</b> y el <b>libro general</b> (una solapa por mes, el último adelante) muestran SUELDO DEL MES, EXTRAS DEL MES, EXTRAS PENDIENTES DE PAGO y OBSERVACIÓN BANCO.
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button style={{ ...S.btn, opacity: genBanco ? 0.6 : 1 }} disabled={!!genBanco} onClick={() => void descargarBanco('sueldos')}>
@@ -731,6 +757,12 @@ export default function LiquidacionPanel({ user, empleados }: { user: any; emple
                   </button>
                   <button style={{ ...S.btn, opacity: genBanco ? 0.6 : 1 }} disabled={!!genBanco} onClick={() => void descargarBanco('extras')}>
                     {genBanco === 'extras' ? 'Generando…' : '📄 Descargar Galicia — Extras'}
+                  </button>
+                  <button style={{ ...S.btn, background: '#7c3aed', opacity: genBanco ? 0.6 : 1 }} disabled={!!genBanco} onClick={() => void descargarOtrosBancos('sueldos')} title="Quienes cobran en otro banco o billetera (CBU/CVU): planilla para pagar por transferencia">
+                    {genBanco === 'otros-sueldos' ? 'Generando…' : '🏦 Otros bancos — Sueldos'}
+                  </button>
+                  <button style={{ ...S.btn, background: '#7c3aed', opacity: genBanco ? 0.6 : 1 }} disabled={!!genBanco} onClick={() => void descargarOtrosBancos('extras')} title="Extras pendientes de quienes cobran en otro banco o billetera (CBU/CVU)">
+                    {genBanco === 'otros-extras' ? 'Generando…' : '🏦 Otros bancos — Extras'}
                   </button>
                   {ultimoExtras && ultimoExtras.periodoId === sel.id && (
                     <button style={{ ...S.btn, background: '#15803d', opacity: genBanco ? 0.6 : 1 }} disabled={!!genBanco} onClick={() => void registrarExtrasPagadas()}>

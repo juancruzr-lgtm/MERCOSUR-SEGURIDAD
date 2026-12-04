@@ -9,7 +9,7 @@
 // escrita a mano) menos lo ya registrado como pagado (JC 08/10). El CONCEPTO lo
 // pide Galicia: 1 = sueldos, 11 = extras.
 
-import { esCuentaGalicia } from '@/lib/cuenta-banco'
+import { esCuentaGalicia, cbuValido, bancoDeCbu } from '@/lib/cuenta-banco'
 
 // Código de concepto de Galicia por tipo de archivo.
 export const CONCEPTO_BANCO = { sueldos: 1, extras: 11 } as const
@@ -27,6 +27,7 @@ function mapRows(data: any[]): FilaBanco[] {
     cuenta: String(r.cuenta ?? '').trim(),
     nombre: String(r.nombre ?? '').trim(),
     importe: Math.round(Number(r.importe ?? 0) * 100) / 100,
+    usuarioId: r.usuario_id ?? r.usuarioId ?? undefined,
   }))
 }
 
@@ -108,4 +109,74 @@ export async function escribirBancoXLSX(rows: FilaBanco[], concepto: number): Pr
   XLSX.utils.book_append_sheet(wb, ws, 'Empleados')
   const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' })
   return out as ArrayBuffer
+}
+
+// ── OTROS BANCOS (transferencias por CBU/CVU) ────────────────────────────────
+// Lo que el archivo Galicia deja afuera por ser de otro banco se paga por
+// transferencia. Esta planilla junta, del MISMO cálculo que el archivo Galicia
+// (mismos importes, sin recalcular), a quienes tienen un CBU/CVU válido, con el
+// banco que surge del CBU. Los que no se pueden transferir (sin cuenta, CBU mal
+// escrito, deshabilitados) van aparte con su motivo, para no perderlos de vista.
+
+export interface FilaTransferencia extends FilaBanco { banco: string }
+export interface OtrosBancos {
+  transferir: FilaTransferencia[]
+  noTransferibles: FilaBanco[]
+  total: number
+}
+
+/** PURO: parte los excluidos del archivo Galicia en transferibles y no transferibles. */
+export function partirOtrosBancos(excluidos: FilaBanco[]): OtrosBancos {
+  const transferir: FilaTransferencia[] = []
+  const noTransferibles: FilaBanco[] = []
+  for (const e of excluidos) {
+    if (!(e.importe > 0)) continue
+    const deshabilitado = e.motivo != null && !/otro banco/i.test(e.motivo)
+    const cuenta = String(e.cuenta ?? '').replace(/D/g, '')
+    if (!deshabilitado && cbuValido(cuenta)) transferir.push({ ...e, cuenta, banco: bancoDeCbu(cuenta) })
+    else noTransferibles.push({
+      ...e,
+      motivo: deshabilitado ? e.motivo
+        : !cuenta ? 'sin cuenta bancaria cargada'
+        : cuenta.length === 22 ? 'CBU con dígito verificador incorrecto: revisar el número'
+        : 'no es un CBU/CVU de 22 dígitos',
+    })
+  }
+  transferir.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+  const total = Math.round(transferir.reduce((a, b) => a + b.importe, 0) * 100) / 100
+  return { transferir, noTransferibles, total }
+}
+
+/**
+ * Planilla .xlsx de transferencias a otros bancos. Hoja "Transferencias":
+ * Nombre | CBU/CVU | Banco | Importe | Concepto, con total al pie (CBU como texto).
+ * Si hay gente que no se puede transferir, una hoja "No transferibles" con el motivo.
+ */
+export async function escribirOtrosBancosXLSX(o: OtrosBancos, concepto: string): Promise<ArrayBuffer> {
+  const XLSX = await import('xlsx')
+  const aoa: any[][] = [['Nombre', 'CBU/CVU', 'Banco', 'Importe', 'Concepto']]
+  for (const r of o.transferir) aoa.push([r.nombre, r.cuenta, r.banco, r.importe, concepto])
+  aoa.push([])
+  aoa.push(['TOTAL', '', `${o.transferir.length} transferencia(s)`, o.total, ''])
+  const ws = XLSX.utils.aoa_to_sheet(aoa)
+  for (let i = 2; i <= o.transferir.length + 1; i++) {
+    const ref = `B${i}`
+    if (ws[ref]) { ws[ref].t = 's'; ws[ref].z = '@' }
+    const imp = `D${i}`
+    if (ws[imp]) ws[imp].z = '#,##0.00'
+  }
+  const tot = `D${aoa.length}`
+  if (ws[tot]) ws[tot].z = '#,##0.00'
+  ws['!cols'] = [{ wch: 34 }, { wch: 26 }, { wch: 26 }, { wch: 14 }, { wch: 18 }]
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, 'Transferencias')
+  if (o.noTransferibles.length) {
+    const aoa2: any[][] = [['Nombre', 'Cuenta cargada', 'Importe', 'Motivo']]
+    for (const r of o.noTransferibles) aoa2.push([r.nombre, r.cuenta || '—', r.importe, r.motivo ?? ''])
+    const ws2 = XLSX.utils.aoa_to_sheet(aoa2)
+    for (let i = 2; i <= aoa2.length; i++) { const ref = `B${i}`; if (ws2[ref]) { ws2[ref].t = 's'; ws2[ref].z = '@' } }
+    ws2['!cols'] = [{ wch: 34 }, { wch: 26 }, { wch: 14 }, { wch: 50 }]
+    XLSX.utils.book_append_sheet(wb, ws2, 'No transferibles')
+  }
+  return XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer
 }
