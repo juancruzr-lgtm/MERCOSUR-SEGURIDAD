@@ -19,6 +19,7 @@ import {
   PRIMER_MES_COSTOS, alertas, indicadores, normalizarFila, numero, pesos, totalEmpresa,
   type FilaCostoSupervision,
 } from '@/lib/costos-supervision'
+import { marcarTicketsRecibidos, urlTicket } from '@/lib/gastos-supervisor-datos'
 
 const C = {
   bg: '#0f172a', borde: '#1e293b', texto: '#e2e8f0', tenue: '#94a3b8', apagado: '#64748b',
@@ -30,7 +31,10 @@ const caja: React.CSSProperties = {
 const th: React.CSSProperties = { textAlign: 'right', padding: '8px 10px', color: C.tenue, fontWeight: 600, fontSize: 12, whiteSpace: 'nowrap', borderBottom: `1px solid ${C.borde}` }
 const td: React.CSSProperties = { textAlign: 'right', padding: '8px 10px', fontSize: 13, color: C.texto, whiteSpace: 'nowrap', borderBottom: `1px solid ${C.borde}` }
 
-type Gasto = { id: string, fecha: string, monto: number, categoria: string, origen: string, ticket_fisico: string }
+type Gasto = {
+  id: string, fecha: string, monto: number, categoria: string, origen: string, ticket_fisico: string,
+  comprobante_path: string | null, comercio: string | null, created_at: string, cargado_lat: number | null,
+}
 
 const ETIQUETA_CATEGORIA: Record<string, string> = {
   combustible: 'Combustible', peaje: 'Peaje', estacionamiento: 'Estacionamiento', lavado: 'Lavado',
@@ -65,11 +69,30 @@ export default function CostosSupervisionPanel() {
     const hasta = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
     const { data, error } = await supabase
       .from('gastos_supervisores')
-      .select('id, fecha, monto, categoria, origen, ticket_fisico')
+      .select('id, fecha, monto, categoria, origen, ticket_fisico, comprobante_path, comercio, created_at, cargado_lat')
       .eq('supervisor_id', id).eq('estado', 'registrado')
       .gte('fecha', desde).lt('fecha', hasta)
       .order('fecha').order('created_at')
     setGastos(g => ({ ...g, [id]: error ? { error: error.message } : (data ?? []).map((x: any) => ({ ...x, monto: Number(x.monto) })) }))
+  }
+
+  const [avisoTicket, setAvisoTicket] = useState<string | null>(null)
+
+  const recibir = async (supervisorId: string, id: string) => {
+    setAvisoTicket(null)
+    const r = await marcarTicketsRecibidos([id])
+    if (r.error) { setAvisoTicket(r.error); return }
+    setGastos(g => {
+      const lista = g[supervisorId]
+      if (!Array.isArray(lista)) return g
+      return { ...g, [supervisorId]: lista.map(x => (x.id === id ? { ...x, ticket_fisico: 'recibido' } : x)) }
+    })
+  }
+
+  const verFoto = async (id: string) => {
+    const r = await urlTicket(id)
+    if (r.url) window.open(r.url, '_blank', 'noopener')
+    else setAvisoTicket(r.error)
   }
 
   const empresa = useMemo(() => (filas ? totalEmpresa(filas) : null), [filas])
@@ -90,6 +113,7 @@ export default function CostosSupervisionPanel() {
       </div>
 
       {error && <div style={{ ...caja, borderColor: C.rojo, color: C.rojo }}>No se pudieron cargar los costos: {error}</div>}
+      {avisoTicket && <div style={{ ...caja, borderColor: C.amarillo, color: C.amarillo }}>{avisoTicket}</div>}
       {!error && !filas && <div style={{ ...caja, color: C.tenue }}>Cargando…</div>}
 
       {filas && empresa && (
@@ -159,9 +183,18 @@ export default function CostosSupervisionPanel() {
                                         <span style={{ fontWeight: 600 }}>{pesos(g.monto, 2)}</span>
                                       </div>
                                       <div style={{ color: C.apagado, fontSize: 11 }}>
-                                        {ETIQUETA_CATEGORIA[g.categoria] ?? g.categoria} · {g.origen === 'planilla' ? 'planilla' : 'app'}
-                                        {g.ticket_fisico === 'pendiente' ? ' · ticket pendiente' : ''}
+                                        {ETIQUETA_CATEGORIA[g.categoria] ?? g.categoria}{g.comercio ? ` · ${g.comercio}` : ''} · {g.origen === 'planilla' ? 'planilla' : `app ${new Date(g.created_at).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' })}${g.cargado_lat == null ? ' · sin GPS' : ''}`}
                                       </div>
+                                      {g.origen === 'app' && (
+                                        <div style={{ display: 'flex', gap: 6, marginTop: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                                          {g.comprobante_path && (
+                                            <button onClick={e => { e.stopPropagation(); void verFoto(g.id) }} style={{ background: 'none', border: `1px solid ${C.borde}`, color: C.celeste, borderRadius: 6, padding: '2px 6px', fontSize: 11, cursor: 'pointer' }}>Ver foto</button>
+                                          )}
+                                          {g.ticket_fisico === 'pendiente' ? (
+                                            <button onClick={e => { e.stopPropagation(); void recibir(f.supervisor_id, g.id) }} style={{ background: 'none', border: `1px solid ${C.amarillo}`, color: C.amarillo, borderRadius: 6, padding: '2px 6px', fontSize: 11, cursor: 'pointer' }}>Ticket recibido</button>
+                                          ) : g.ticket_fisico === 'recibido' ? <span style={{ fontSize: 11, color: C.verde }}>✓ ticket en oficina</span> : null}
+                                        </div>
+                                      )}
                                     </div>
                                   ))}
                                 </div>
