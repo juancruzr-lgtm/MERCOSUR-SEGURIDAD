@@ -241,6 +241,14 @@ export function leerMunicipalPdfTexto(texto: string): Lectura {
   const saldoInicial = aCentavos(ant[1])
   // Pie y encabezado de cada hoja (el encabezado se repite igual en todas).
   t = t.replace(/C\.U\.I\.T\.:[\s\S]{0,160}?P.gina\s*\d+\s*\/\s*\d+/g, '\n')
+  // Corte intermedio: algunos resúmenes cierran «Saldo: X» a mitad del documento y siguen con
+  // «Saldo resumen anterior al: X» (a veces sin fecha). Es continuación, no fin: sólo si X coincide.
+  const SIN_MOV = '(?:(?!\\d{2}/\\d{2}/\\d{4}\\s+\\d+\\s)[\\s\\S])'
+  t = t.replace(new RegExp(`(?:^|\\n)\\s*Saldo:\\s*(-?[\\d.]+,\\d{2}-?)${SIN_MOV}{0,2000}?Saldo resumen anterior al:\\s*(?:\\d{2}/\\d{2}/\\d{4}\\s+)?(-?[\\d.]+,\\d{2}-?)${SIN_MOV}*?Fecha\\s+Comprobante\\s+Concepto\\s+D.bitos\\s+Cr.ditos\\s+Saldos`, 'g'),
+    (_m, a: string, b: string) => {
+      if (aCentavos(a) !== aCentavos(b)) errores.push(`El saldo no cierra en un corte intermedio del resumen (${a} contra ${b})`)
+      return '\n'
+    })
   t = t.replace(/Resumen de Cuenta Corriente[\s\S]*?Fecha\s+Comprobante\s+Concepto\s+D.bitos\s+Cr.ditos\s+Saldos/g, '\n')
   // Fin de los movimientos: «Saldo: X» y el cuadro «Débitos / Créditos — Importe Cantidad Importe Cantidad».
   const fin = t.match(/(?:^|\n)\s*Saldo:\s*(-?[\d.]+,\d{2}-?)/)

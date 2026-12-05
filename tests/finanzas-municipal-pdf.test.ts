@@ -86,6 +86,19 @@ describe('leerMunicipalPdfTexto', () => {
     expect(bloqueantes(mal)).toEqual(['El saldo final no coincide con el del resumen'])
   })
 
+  it('un «Saldo:» intermedio seguido de «Saldo resumen anterior al» es continuación, no fin', () => {
+    const corte = (anterior: string) => RESUMEN.replace('08/01/2026 0 145', `Saldo: 700,20\n${anterior}\n08/01/2026 0 145`)
+    // Sin fecha y sin el resto del encabezado (como en el resumen real) y con el encabezado completo.
+    for (const t of [corte('Saldo resumen anterior al: 700,20\nHOJA Nro: 2\nFecha Comprobante Concepto Débitos Créditos Saldos'),
+      corte(`${PIE(1, 2)}\n${CAB('Saldo resumen anterior al: 07/01/2026 700,20\n')}`)]) {
+      const l = leerMunicipalPdfTexto(t)
+      expect(l.errores).toEqual([])
+      expect(l.control).toMatchObject({ n: 6, okSaldo: 6, saldoFinal: 50000 })
+    }
+    const mal = leerMunicipalPdfTexto(corte('Saldo resumen anterior al: 800,20\nHOJA Nro: 2\nFecha Comprobante Concepto Débitos Créditos Saldos'))
+    expect(bloqueantes(mal).some((e) => /corte intermedio/.test(e))).toBe(true)
+  })
+
   it('rechaza lo que no es un resumen del Municipal', () => {
     expect(bloqueantes(leerMunicipalPdfTexto('Movimientos\n01/10/26 ALGO 1,00 2,00'))[0]).toMatch(/No parece un resumen/)
   })
