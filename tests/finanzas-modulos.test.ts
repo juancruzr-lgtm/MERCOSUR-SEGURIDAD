@@ -235,3 +235,15 @@ describe('BEE: formatos de fecha y reportes sin saldo', () => {
     expect(r.errores[0]).toMatch(/saldo/)
   })
 })
+
+describe('Galicia CSV: movimientos pendientes', () => {
+  it('«Pendiente» no se importa y avisa sin bloquear', async () => {
+    const { leerGaliciaCsv } = await import('@/lib/finanzas/lectores')
+    const { bloqueantes } = await import('@/lib/finanzas/importacion')
+    const t = '"Fecha";"Descripción";"Débitos";"Créditos";"Tipo de Movimiento";"Saldo"\n"24/11/2026";"Demo";"0";"100,00";"Imputado";"200,00"\n"25/11/2026";"Demo cheque";"0";"50,00";"Pendiente";"250,00"\n'
+    const r = leerGaliciaCsv(t)
+    expect(r.movimientos).toHaveLength(1)
+    expect(r.errores[0]).toMatch(/Pendiente/)
+    expect(bloqueantes(r)).toEqual([])
+  })
+})
