@@ -31,7 +31,8 @@ export interface Entrada {
 }
 
 /** Categorías que forman la ESTRUCTURA (gastos reales del mes que no son sueldos, cargas ni impuestos). */
-export const ESTRUCTURA = ['PROVEEDORES', 'TARJETA DE CRÉDITO', 'SERVICIOS', 'SEGUROS', 'HONORARIOS', 'GASTOS BANCARIOS', 'OTROS GASTOS', 'MOVILIDAD', 'EFECTIVO']
+// Criterio del análisis validado (01 §4): proveedores + tarjeta + servicios + seguros + honorarios + banco.
+export const ESTRUCTURA = ['PROVEEDORES', 'TARJETA DE CRÉDITO', 'SERVICIOS', 'SEGUROS', 'HONORARIOS', 'GASTOS BANCARIOS']
 const NC = new Set([3, 8, 203, 13, 53, 113]) // notas de crédito A, B, FCE A…
 const B = new Set([6, 7, 8, 206, 207, 208]) // comprobantes B: total ÷ 1,21
 export const TASA_IIBB = 0.045
@@ -46,14 +47,19 @@ const sumar = <T>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x),
 const r2 = (x: number) => Math.round(x * 100) / 100
 
 export interface MesFlujo {
-  mes: string; fuente: 'extractos' | 'historico' | 'sin_datos'
+  mes: string; fuente: 'extractos' | 'extractos_parcial' | 'historico' | 'sin_datos'
   cobros: number; pagosOperativos: number; flujoOperativo: number
   inversiones: number; traspasos: number; socios: number; personales: number; deudaVieja: number; pendientes: number; pendientesCant: number
   porCategoria: { categoria: string; total: number }[]
 }
 
 export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico'>): MesFlujo {
-  const filas = e.resumen.filter((f) => f.mes === mes)
+  const todas = e.resumen.filter((f) => f.mes === mes)
+  const hayHistorico = e.historico.some((x) => x.mes === mes && x.ambito === 'flujo' && x.banco === 'consolidado')
+  // Galicia es la cuenta operativa: sin sus movimientos el mes está incompleto. Si hay histórico
+  // consolidado, manda el histórico; si no, se muestra lo que hay rotulado «parcial».
+  const completo = todas.some((f) => f.banco === 'galicia')
+  const filas = completo || !hayHistorico ? todas : []
   const base: MesFlujo = { mes, fuente: 'sin_datos', cobros: 0, pagosOperativos: 0, flujoOperativo: 0, inversiones: 0, traspasos: 0, socios: 0, personales: 0, deudaVieja: 0, pendientes: 0, pendientesCant: 0, porCategoria: [] }
   if (filas.length) {
     const porCat = new Map<string, number>()
@@ -69,7 +75,7 @@ export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico
       else base.pagosOperativos += t
       porCat.set(f.categoria ?? 'SIN CATEGORÍA', (porCat.get(f.categoria ?? 'SIN CATEGORÍA') ?? 0) + t)
     }
-    base.fuente = 'extractos'
+    base.fuente = completo ? 'extractos' : 'extractos_parcial'
     base.flujoOperativo = base.cobros + base.pagosOperativos
     base.porCategoria = Array.from(porCat, ([categoria, total]) => ({ categoria, total })).sort((a, b) => a.total - b.total)
     return base
@@ -129,7 +135,7 @@ export function resultadoDelMes(mes: string, e: Entrada, flujo: MesFlujo, tasaCa
   const otros = pv('otros_haberes', 'OTROS HABERES', 'análisis') ?? NADA('cargar «otros haberes»')
   const estCat = flujo.fuente === 'extractos' ? -sumar(flujo.porCategoria.filter((c) => ESTRUCTURA.includes(c.categoria)), (c) => c.total) : null
   const estructura = pv('estructura', 'ESTRUCTURA', 'análisis') ?? (estCat != null ? V(estCat, 'real', 'gastos reales del mes en los extractos') : NADA('sin extractos del mes'))
-  const dreiBanco = flujo.fuente === 'extractos' ? -sumar(e.resumen.filter((f) => f.mes === mes && /DREI/i.test(f.categoria ?? '')), (f) => Number(f.total_c)) : null
+  const dreiBanco = flujo.fuente === 'extractos' ? -sumar(e.resumen.filter((f) => f.mes === mes && f.categoria === 'DREI'), (f) => Number(f.total_c)) : null
   const drei = pv('drei', 'DREI', 'análisis') ?? (dreiBanco ? V(dreiBanco, 'real', 'débitos DReI del mes') : NADA('sin débitos DReI del mes'))
   const iibb = pv('iibb', 'IIBB', 'análisis') ?? (ingresos.v != null ? V(Math.round(ingresos.v * TASA_IIBB), 'estimado', 'calculado: 4,5 % de los ingresos (criterio del análisis)') : NADA())
   const horasMes = e.horasMes.find((h) => h.mes === mes)?.horas

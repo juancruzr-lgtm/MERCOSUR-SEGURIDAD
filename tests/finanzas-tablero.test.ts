@@ -27,6 +27,16 @@ describe('tablero', () => {
     expect(t.flujo[0]).toMatchObject({ fuente: 'extractos', cobros: 1000, pagosOperativos: -320, flujoOperativo: 680, traspasos: 500, socios: -50, personales: -20, pendientes: -70, pendientesCant: 3 })
   })
 
+  it('un mes con sólo el banco secundario no tapa el histórico; sin histórico queda «parcial»', () => {
+    const e = vacia()
+    e.resumen = [{ mes: '2026-10-01', banco: 'municipal', categoria: 'COBROS', tratamiento: 'operativo', estado: 'clasificado', cantidad: 1, total_c: 7 },
+      { mes: '2026-09-01', banco: 'municipal', categoria: 'COBROS', tratamiento: 'operativo', estado: 'clasificado', cantidad: 1, total_c: 5 }]
+    e.historico = [{ mes: '2026-10-01', ambito: 'flujo', banco: 'consolidado', concepto: 'COBROS', valor_c: 1000, naturaleza: 'real', fuente: 'análisis' }]
+    const t = armarTablero(e, '2026-09-01', '2026-10-01')
+    expect(t.flujo[1]).toMatchObject({ fuente: 'historico', cobros: 1000 })
+    expect(t.flujo[0]).toMatchObject({ fuente: 'extractos_parcial', cobros: 5 })
+  })
+
   it('flujo histórico cuando no hay extractos del mes', () => {
     const e = vacia()
     e.historico = [
