@@ -94,6 +94,7 @@ import LiquidacionPanel from '@/components/liquidacion/LiquidacionPanel'
 import FacturacionPanel from '@/components/facturacion/FacturacionPanel'
 import DesempenoPanel from '@/components/desempeno/DesempenoPanel'
 import TableroGerencia from '@/components/gerencia/TableroGerencia'
+import CostosSupervisionPanel from '@/components/gerencia/CostosSupervisionPanel'
 import { configuracionGuiadaVisible, gestionAdministracionVisible, tableroGerenciaVisible } from '@/lib/tablero-gerencia/acceso'
 import ResumenEvaluacionPanel from '@/components/gerencia/ResumenEvaluacionPanel'
 import { cargarFilasBandeja } from '@/lib/bandeja-datos'
@@ -14871,6 +14872,7 @@ const esGuardia = esRolGuardia(user.rol)
     tableroGerenciaVisible: tableroGerenciaVisible(),
     configuracionGuiadaVisible: configuracionGuiadaVisible(),
     gestionAdministracionVisible: gestionAdministracionVisible(),
+    veCostosSupervision: esGerenciaReal(user) || esAdminPleno(user),
   })
 
   // Secciones que esta persona puede abrir por URL: las del menú y los accesos
@@ -15007,6 +15009,7 @@ const esGuardia = esRolGuardia(user.rol)
                 />
               )}
               {page === 'evaluacion_supervisores' && veLegajoSupervisores && <EvaluacionSupervisoresPanel verRanking={veLegajoSupervisores} />}
+              {page === 'costos_supervision' && (esGerenciaReal(user) || esAdminPleno(user)) && <CostosSupervisionPanel />}
               {page === 'salidas_anticipadas' && (
                 <SalidasAnticipadasPanel />
               )}

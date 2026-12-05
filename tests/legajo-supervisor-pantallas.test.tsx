@@ -50,7 +50,7 @@ describe('cableado (sobre el código fuente)', () => {
     const ev = ITEMS_MENU_ADMIN.find(i => i.id === 'evaluacion_supervisores')!
     const todo = { supervisarZona: true, supervisarTodasZonas: true, verDashboardGerencial: true, gestionarPersonal: true,
       prepararLiquidacion: true, gestionarFacturacion: true, gestionaDatosSensibles: true, esAdminPleno: true,
-      veLegajoSupervisores: true, tableroGerenciaVisible: true, configuracionGuiadaVisible: true, gestionAdministracionVisible: true }
+      veLegajoSupervisores: true, tableroGerenciaVisible: true, configuracionGuiadaVisible: true, gestionAdministracionVisible: true, veCostosSupervision: true }
     const nada = Object.fromEntries(Object.keys(todo).map(k => [k, false])) as typeof todo
     expect(ev.visible({ ...nada, veLegajoSupervisores: true })).toBe(true)
     expect(ev.visible({ ...todo, veLegajoSupervisores: false })).toBe(false)

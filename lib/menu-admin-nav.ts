@@ -47,6 +47,8 @@ export type PermisosMenuAdmin = {
   tableroGerenciaVisible: boolean
   configuracionGuiadaVisible: boolean
   gestionAdministracionVisible: boolean
+  /** Gerencia o admin pleno (espejo de es_gerencia_actual / tiene_acceso_admin_pleno_actual). */
+  veCostosSupervision: boolean
 }
 
 export type ItemNavAdmin = {
@@ -112,6 +114,9 @@ export const ITEMS_MENU_ADMIN: readonly ItemNavAdmin[] = [
     id: 'tablero_gerencia', icon: '🧭', label: 'Tablero de Gerencia', grupo: 'Gerencia',
     visible: p => p.tableroGerenciaVisible && (p.supervisarZona || p.supervisarTodasZonas || p.verDashboardGerencial),
   },
+  // Costos de supervisión: gastos de supervisores contra supervisiones, km y
+  // horas. Sólo Gerencia / admin pleno (la base lo exige igual).
+  { id: 'costos_supervision', icon: '💰', label: 'Costos de supervisión', grupo: 'Gerencia', visible: p => p.veCostosSupervision },
 
   // ── Configuración ─────────────────────────────────────────────────────────
   // Sólo ADMIN PLENO, salvo «Configurar objetivos» (interruptor + alcance).

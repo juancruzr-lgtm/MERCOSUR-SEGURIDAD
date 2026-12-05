@@ -13,9 +13,15 @@ const CLAVES: Array<keyof PermisosMenuAdmin> = [
   'supervisarZona', 'supervisarTodasZonas', 'verDashboardGerencial', 'gestionarPersonal',
   'prepararLiquidacion', 'gestionarFacturacion', 'gestionaDatosSensibles', 'esAdminPleno',
   'veLegajoSupervisores', 'tableroGerenciaVisible', 'configuracionGuiadaVisible', 'gestionAdministracionVisible',
+  'veCostosSupervision',
 ]
 
-/** Todas las combinaciones de permisos (2^12 = 4096). */
+/** Ítems agregados después de la reagrupación: no existían en el menú anterior. */
+const NUEVOS: Record<string, (p: PermisosMenuAdmin) => boolean> = {
+  costos_supervision: p => p.veCostosSupervision,
+}
+
+/** Todas las combinaciones de permisos (2^13 = 8192). */
 function combinaciones(): PermisosMenuAdmin[] {
   const todas: PermisosMenuAdmin[] = []
   for (let m = 0; m < 1 << CLAVES.length; m++) {
@@ -75,7 +81,7 @@ const GRUPO_ESPERADO: Record<string, string> = {
   evaluacion_supervisores: 'Supervisión', protocolos: 'Supervisión',
   gestion_administracion: 'Administración', reportes: 'Administración',
   liquidacion: 'Finanzas', facturacion: 'Finanzas',
-  tablero_gerencia: 'Gerencia',
+  tablero_gerencia: 'Gerencia', costos_supervision: 'Gerencia',
   servicios_objetivo: 'Configuración', turnos_base: 'Configuración', configuracion_guiada: 'Configuración',
   checklists: 'Configuración', zonas_operativas: 'Configuración', referencias_ia: 'Configuración',
   observacion: 'Configuración',
@@ -101,13 +107,13 @@ describe('menú admin por grupos', () => {
   it('los ids son únicos y son exactamente los del menú anterior', () => {
     const ids = ITEMS_MENU_ADMIN.map(i => i.id)
     expect(new Set(ids).size).toBe(ids.length)
-    expect([...ids].sort()).toEqual(menuAnterior(TODO).map(i => i.id).sort())
+    expect(ids.filter(id => !(id in NUEVOS)).sort()).toEqual(menuAnterior(TODO).map(i => i.id).sort())
   })
 
-  it('permisos: para las 4096 combinaciones se ven exactamente los mismos ids que antes', () => {
+  it('permisos: para todas las combinaciones se ven los mismos ids que antes, más los nuevos según su regla', () => {
     let distintas = 0
     for (const p of combinaciones()) {
-      const antes = menuAnterior(p).map(i => i.id).sort()
+      const antes = [...menuAnterior(p).map(i => i.id), ...Object.keys(NUEVOS).filter(id => NUEVOS[id](p))].sort()
       const ahora = construirNavAdmin(p).flatMap(s => s.items.map(i => i.id)).sort()
       if (JSON.stringify(antes) !== JSON.stringify(ahora)) {
         distintas++
@@ -119,7 +125,7 @@ describe('menú admin por grupos', () => {
 
   it('nombres: sólo cambian Programación y Turnos Base', () => {
     const antes = new Map(menuAnterior(TODO).map(i => [i.id, i.label]))
-    for (const i of ITEMS_MENU_ADMIN) {
+    for (const i of ITEMS_MENU_ADMIN.filter(x => !(x.id in NUEVOS))) {
       expect(i.label, i.id).toBe(RENOMBRADOS[i.id] ?? antes.get(i.id))
     }
   })
