@@ -59,7 +59,8 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
   const precarga = destino?.seccion === 'parametros' ? destino : null
 
   return (
-    <div style={{ display: 'grid', gap: 12, minWidth: 0, maxWidth: '100%' }}>
+    <div className="fin-panel" style={{ display: 'grid', gap: 12, minWidth: 0, maxWidth: '100%' }}>
+      <style>{'.fin-panel select,.fin-panel input:not([type=checkbox]):not([type=radio]):not([type=file]),.fin-panel textarea{background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:4px 6px;color-scheme:dark}.fin-panel option{background:#0f172a;color:#e2e8f0}'}</style>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0 }}>🔒 Mis finanzas</h2>
         <span style={{ fontSize: 12, opacity: 0.7 }}>Sólo vos lo ves. Cada apertura queda registrada.</span>

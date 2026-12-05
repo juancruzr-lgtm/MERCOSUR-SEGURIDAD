@@ -60,7 +60,11 @@ export async function GET(req: NextRequest) {
       return { mes: v.mes, neto_c: s('neto'), imponible_c: s('imponible'), no_imponible_c: s('no_imponible') }
     })))
     const cli = (x: any) => x?.razon_social ?? 'Sin cliente'
+    // Cobertura de los extractos (fechas que abarca cada archivo importado, por banco).
+    const imps = await fetchPaginado<any>((a, b) => db.from('fin_importaciones').select('cuenta_id, desde, hasta').eq('tipo', 'extracto').not('desde', 'is', null).order('id').range(a, b))
+    const cobertura = imps.map((x: any) => ({ banco: String(banco.get(x.cuenta_id) ?? ''), desde: x.desde, hasta: x.hasta })).filter((x) => x.banco)
     const entrada: Entrada = {
+      cobertura,
       resumen: resumen.map((r: any) => ({ mes: mesDe(r.mes)!, banco: banco.get(r.cuenta_id) ?? 'otro', categoria: r.categoria, tratamiento: r.tratamiento, estado: r.estado, cantidad: r.cantidad, total_c: Number(r.total_c) })),
       historico: historico.map((h: any) => ({ ...h, mes: mesDe(h.mes)!, valor_c: Number(h.valor_c) })),
       parametros: parametros.map((x: any) => ({ mes: mesDe(x.mes)!, clave: x.clave, valor: Number(x.valor), naturaleza: x.naturaleza })),

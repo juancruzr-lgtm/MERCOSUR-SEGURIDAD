@@ -29,6 +29,8 @@ export interface Entrada {
   resumen: FilaResumen[]; historico: FilaHistorico[]; parametros: Parametro[]
   comprobantes: Comprobante[]; remitos: Remito[]; horasCliente: HorasCliente[]; horasMes: { mes: string; horas: number }[]
   liquidaciones: Liquidacion[]
+  /** Rangos de fechas cubiertos por los extractos importados, por banco. Sin dato = se asume completo (compatibilidad). */
+  cobertura?: { banco: string; desde: string; hasta: string }[]
   /** Desde este mes (inclusive) la facturación todavía no se emitió completa: los ingresos son parciales. */
   facturacionAbiertaDesde?: string
 }
@@ -56,12 +58,23 @@ export interface MesFlujo {
   porCategoria: { categoria: string; total: number }[]
 }
 
-export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico'>): MesFlujo {
+const diaMs = 864e5
+/** ¿Los extractos de ese banco cubren el mes? Une rangos (huecos ≤ 4 días) y tolera fines de semana en los bordes. */
+export function mesCubierto(mes: string, banco: string, cob: { banco: string; desde: string; hasta: string }[]): boolean {
+  const ini = Date.parse(mes + 'T00:00:00Z')
+  const d = new Date(ini); d.setUTCMonth(d.getUTCMonth() + 1); const fin = d.getTime() - diaMs
+  const rs = cob.filter((c) => c.banco === banco).map((c) => [Date.parse(c.desde + 'T00:00:00Z'), Date.parse(c.hasta + 'T00:00:00Z')]).sort((a, b) => a[0] - b[0])
+  const unidos: number[][] = []
+  for (const r of rs) { const u = unidos[unidos.length - 1]; if (u && r[0] <= u[1] + 4 * diaMs) u[1] = Math.max(u[1], r[1]); else unidos.push([...r]) }
+  return unidos.some(([a, b]) => a <= ini + 3 * diaMs && b >= fin - 3 * diaMs)
+}
+
+export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico' | 'cobertura'>): MesFlujo {
   const todas = e.resumen.filter((f) => f.mes === mes)
   const hayHistorico = e.historico.some((x) => x.mes === mes && x.ambito === 'flujo' && x.banco === 'consolidado')
   // Galicia es la cuenta operativa: sin sus movimientos el mes está incompleto. Si hay histórico
   // consolidado, manda el histórico; si no, se muestra lo que hay rotulado «parcial».
-  const completo = todas.some((f) => f.banco === 'galicia')
+  const completo = todas.some((f) => f.banco === 'galicia') && (!e.cobertura || mesCubierto(mes, 'galicia', e.cobertura))
   const filas = completo || !hayHistorico ? todas : []
   const base: MesFlujo = { mes, fuente: 'sin_datos', cobros: 0, pagosOperativos: 0, flujoOperativo: 0, inversiones: 0, traspasos: 0, socios: 0, personales: 0, deudaVieja: 0, pendientes: 0, pendientesCant: 0, porCategoria: [] }
   if (filas.length) {
