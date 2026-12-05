@@ -49,6 +49,8 @@ export type PermisosMenuAdmin = {
   gestionAdministracionVisible: boolean
   /** Gerencia o admin pleno (espejo de es_gerencia_actual / tiene_acceso_admin_pleno_actual). */
   veCostosSupervision: boolean
+  /** Titular del espacio privado de Finanzas: lo responde la base (fin_titulares), ningún puesto alcanza. */
+  finanzasTitular?: boolean
 }
 
 export type ItemNavAdmin = {
@@ -107,6 +109,8 @@ export const ITEMS_MENU_ADMIN: readonly ItemNavAdmin[] = [
   // Liquidación: preparar_liquidacion (no abre banco/Finanzas económicas).
   { id: 'liquidacion', icon: '💵', label: 'Liquidación', grupo: 'Finanzas', visible: p => p.prepararLiquidacion },
   { id: 'facturacion', icon: '🧾', label: 'Facturación', grupo: 'Finanzas', visible: p => p.gestionarFacturacion },
+  // Espacio privado del titular (cuentas, extractos, clasificación). Ni Gerencia ni admin pleno lo ven.
+  { id: 'finanzas_privado', icon: '🔒', label: 'Mis finanzas', grupo: 'Finanzas', visible: p => Boolean(p.finanzasTitular) },
 
   // ── Gerencia ──────────────────────────────────────────────────────────────
   // Tablero de Gerencia (vista previa): interruptor + alcance operativo.

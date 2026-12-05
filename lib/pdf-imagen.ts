@@ -17,6 +17,7 @@ interface PdfJs {
 }
 interface PdfDoc { numPages: number; getPage: (n: number) => Promise<PdfPagina>; destroy: () => Promise<void> }
 interface PdfPagina {
+  getTextContent: () => Promise<{ items: { str?: string; hasEOL?: boolean }[] }>
   getViewport: (p: { scale: number }) => { width: number; height: number }
   render: (p: { canvasContext: CanvasRenderingContext2D; viewport: unknown; intent?: string }) => { promise: Promise<void> }
 }
@@ -80,4 +81,26 @@ export async function pdfAFoto(pdf: File): Promise<File> {
   const [img] = await pdfAImagenes(pdf, { maxPaginas: 1 })
   if (!img) throw new Error('El PDF no tiene páginas')
   return new File([img], pdf.name.replace(/\.pdf$/i, '') + '.jpg', { type: 'image/jpeg' })
+}
+
+/**
+ * Texto de un PDF con texto (no escaneado), línea por línea, en el navegador: el archivo no
+ * sale de la computadora para esto. Lo usa Finanzas (resúmenes de cuenta): el orden de lectura
+ * y los saltos de línea equivalen a `pdftotext -raw`.
+ */
+export async function textoDePdf(pdf: Blob): Promise<string> {
+  const pdfjs = await cargarPdfJs()
+  const doc = await pdfjs.getDocument({ data: await pdf.arrayBuffer() }).promise
+  let texto = ''
+  try {
+    for (let p = 1; p <= doc.numPages; p++) {
+      const tc = await (await doc.getPage(p)).getTextContent()
+      for (const it of tc.items) {
+        const str = it.str ?? ''
+        texto += str + (it.hasEOL ? '\n' : str && !/\s$/.test(str) ? ' ' : '')
+      }
+      texto += '\n'
+    }
+  } finally { await doc.destroy() }
+  return texto.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n')
 }

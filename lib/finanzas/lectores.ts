@@ -1,0 +1,248 @@
+/**
+ * Finanzas — lectores de extractos y listados (sin dependencias, sin datos reales).
+ *
+ * Todos devuelven importes y saldos en centavos (enteros con signo) y fechas ISO.
+ * La identidad de un movimiento la pone `numerar` (dedup.ts): cuenta|fecha|importe|n.
+ *
+ * PDF de Galicia: el texto lo extrae el NAVEGADOR con pdf.js (el mismo que ya usa la app,
+ * lib/pdf-imagen.ts) en orden de contenido, con un salto de línea donde pdf.js marca fin de
+ * línea (hasEOL). Ese texto tiene la misma forma que `pdftotext -raw`, con la que se armó el
+ * lector en F0. Si la extracción saliera mal, los controles de saldo y de totales lo detectan
+ * y el archivo no se importa.
+ */
+
+export interface MovLeido {
+  fecha: string // aaaa-mm-dd
+  importe: number // centavos, con signo
+  saldo: number | null
+  descripcion: string // "TIPO | línea 2 | línea 3"
+  tipo: string
+  codigo?: string | null // Banco Municipal: código de operación
+  comprobante?: string | null
+  origenArchivo: 'galicia_pdf' | 'galicia_csv' | 'municipal_csv'
+}
+
+export interface Lectura {
+  movimientos: MovLeido[]
+  errores: string[]
+  control: {
+    n: number
+    okSaldo: number
+    creditos: number
+    debitos: number
+    saldoInicial: number | null
+    saldoFinal: number | null
+    totalesDelBanco?: { creditos: number; debitos: number; saldo: number } | null
+    acuerdo?: { monto: number | null; tasa: string | null; vence: string | null } | null
+  }
+}
+
+export function aCentavos(s: string): number {
+  let t = String(s).trim().replace(/\$/g, '').replace(/\s/g, '')
+  if (/^[\d.]+,\d{2}-$/.test(t)) t = '-' + t.slice(0, -1) // saldo deudor con el signo al final
+  if (!/^-?[\d.]*\d(,\d{1,2})?$/.test(t)) throw new Error(`Importe ilegible: "${s}"`)
+  const neg = t.startsWith('-')
+  const [ent, dec = '0'] = t.replace('-', '').split(',')
+  const c = Number(ent.replace(/\./g, '')) * 100 + Number(dec.padEnd(2, '0'))
+  return neg ? -c : c
+}
+
+const fechaIso = (d: string, m: string, a: string) => `${a.length === 2 ? '20' + a : a}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`
+const normH = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim()
+
+/** Control de saldo línea a línea en el orden dado. */
+function controlarSaldo(movs: MovLeido[], errores: string[]) {
+  let saldo = movs.length && movs[0].saldo != null ? movs[0].saldo - movs[0].importe : null
+  const saldoInicial = saldo
+  let ok = 0
+  for (let k = 0; k < movs.length; k++) {
+    const m = movs[k]
+    if (m.saldo == null) { saldo = null; continue }
+    if (saldo != null && saldo + m.importe !== m.saldo) errores.push(`El saldo no cierra en el movimiento ${k + 1} (${m.fecha})`)
+    else ok++
+    saldo = m.saldo
+  }
+  return { saldoInicial, saldoFinal: saldo, ok }
+}
+
+// ---------- Galicia PDF (texto de pdf.js / pdftotext -raw) ----------
+const RE_FECHA = /^(\d{2})\/(\d{2})\/(\d{2}) ?(.*)$/
+const RE_IMPORTES = /^(.*?)\s*(-?[\d.]+,\d{2}) (-?[\d.]+,\d{2}-?)$/
+const RUIDO = [/^Resumen de Cuenta Corriente/, /^P.gina \d+/, /^\d+H$/, /^Fecha Descripci/]
+
+export function leerGaliciaPdfTexto(texto: string): Lectura {
+  const lineas = texto.split(/\r?\n/)
+  const errores: string[] = []
+  const iMov = lineas.findIndex((l) => /^Movimientos\s*$/.test(l.trim()))
+  const vacio: Lectura = { movimientos: [], errores, control: { n: 0, okSaldo: 0, creditos: 0, debitos: 0, saldoInicial: null, saldoFinal: null } }
+  if (iMov < 0) { errores.push('No se encontró la sección «Movimientos»: ¿es un resumen de cuenta de Galicia?'); return vacio }
+  const cab = lineas.slice(0, iMov).join('\n')
+  type Cur = { fecha: string; lineas: string[]; importe: number | null; saldo: number | null }
+  const movs: MovLeido[] = []
+  let cur: Cur | null = null
+  let totales: { creditos: number; debitos: number; saldo: number } | null = null
+  const cerrar = () => {
+    if (cur) {
+      if (cur.importe == null) errores.push(`Movimiento sin importe el ${cur.fecha}`)
+      else movs.push({ fecha: cur.fecha, importe: cur.importe, saldo: cur.saldo, tipo: cur.lineas[0] ?? '', descripcion: cur.lineas.join(' | '), origenArchivo: 'galicia_pdf' })
+    }
+    cur = null
+  }
+  for (let i = iMov + 1; i < lineas.length; i++) {
+    const l = lineas[i].trim()
+    if (!l || RUIDO.some((r) => r.test(l))) continue
+    const tot = l.match(/^Total \$ ?(-?[\d.]+,\d{2}) -?\$ ?(-?[\d.]+,\d{2}) -?\$ ?(-?[\d.]+,\d{2}-?)$/)
+    if (tot) { cerrar(); totales = { creditos: aCentavos(tot[1]), debitos: -Math.abs(aCentavos(tot[2])), saldo: aCentavos(tot[3]) }; break }
+    const f = l.match(RE_FECHA)
+    if (f) {
+      cerrar()
+      const nuevo: Cur = { fecha: fechaIso(f[1], f[2], f[3]), lineas: [], importe: null, saldo: null }
+      let resto = f[4]
+      const im = resto.match(RE_IMPORTES)
+      if (im) { resto = im[1]; nuevo.importe = aCentavos(im[2]); nuevo.saldo = aCentavos(im[3]) }
+      if (resto) nuevo.lineas.push(resto.trim())
+      cur = nuevo
+      if (nuevo.importe != null) cerrar()
+      continue
+    }
+    if (!cur) continue
+    const c: Cur = cur
+    const im = l.match(RE_IMPORTES)
+    if (im) {
+      const pre = im[1].trim()
+      if (pre && !/^\d{4}$/.test(pre)) c.lineas.push(pre) // 4 dígitos = sucursal de origen
+      c.importe = aCentavos(im[2]); c.saldo = aCentavos(im[3])
+      cerrar()
+      continue
+    }
+    c.lineas.push(l)
+  }
+  cerrar()
+  const s = controlarSaldo(movs, errores)
+  const creditos = movs.filter((m) => m.importe > 0).reduce((a, m) => a + m.importe, 0)
+  const debitos = movs.filter((m) => m.importe < 0).reduce((a, m) => a + m.importe, 0)
+  if (totales) {
+    if (totales.creditos !== creditos) errores.push('El total de créditos no coincide con el del resumen')
+    if (totales.debitos !== debitos) errores.push('El total de débitos no coincide con el del resumen')
+    if (totales.saldo !== s.saldoFinal) errores.push('El saldo final no coincide con el del resumen')
+  } else errores.push('No se encontró la línea «Total» del resumen')
+  // Acuerdo en descubierto (cabecera), para el detector correspondiente.
+  const ac = cab.match(/Acuerdo[^\n]*?\$\s?([\d.]+,\d{2})/i)
+  const tasa = cab.match(/T\.?N\.?A\.?[^\d]*([\d.,]+ ?%)/i)?.[1] ?? null
+  const vence = cab.match(/[Vv]encimiento[^\d]*(\d{2}\/\d{2}\/\d{4})/)?.[1] ?? null
+  return {
+    movimientos: movs, errores,
+    control: { n: movs.length, okSaldo: s.ok, creditos, debitos, saldoInicial: s.saldoInicial, saldoFinal: s.saldoFinal, totalesDelBanco: totales,
+      acuerdo: ac || tasa || vence ? { monto: ac ? aCentavos(ac[1]) : null, tasa, vence } : null },
+  }
+}
+
+// ---------- CSV ----------
+export function parseCsv(texto: string, sep?: string): string[][] {
+  const t = texto.replace(/^﻿/, '')
+  const primera = t.split('\n')[0]
+  const s = sep ?? ((primera.match(/;/g) || []).length >= (primera.match(/,/g) || []).length ? ';' : ',')
+  const filas: string[][] = []
+  let fila: string[] = [], campo = '', q = false
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i]
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { campo += '"'; i++ } else q = false } else campo += c; continue }
+    if (c === '"') q = true
+    else if (c === s) { fila.push(campo); campo = '' }
+    else if (c === '\n') { fila.push(campo); filas.push(fila); fila = []; campo = '' }
+    else if (c !== '\r') campo += c
+  }
+  if (campo || fila.length) { fila.push(campo); filas.push(fila) }
+  return filas.map((f) => f.map((x) => x.trim()))
+}
+
+/** Galicia CSV de Online Banking (Fecha, Descripción, …, Débitos, Créditos | Importe, Saldo, Leyendas). */
+export function leerGaliciaCsv(texto: string): Lectura {
+  const filas = parseCsv(texto)
+  const errores: string[] = []
+  const iH = filas.findIndex((f) => f.some((x) => /^fecha/.test(normH(x))))
+  if (iH < 0) return { movimientos: [], errores: ['Sin encabezado «Fecha»'], control: { n: 0, okSaldo: 0, creditos: 0, debitos: 0, saldoInicial: null, saldoFinal: null } }
+  const h = filas[iH].map(normH)
+  const ix = (...res: RegExp[]) => { for (const re of res) { const k = h.findIndex((x) => re.test(x)); if (k >= 0) return k } return -1 }
+  const c = { fecha: ix(/^fecha$/, /fecha/), desc: ix(/^descripcion$/, /descripcion/, /^concepto$/), deb: ix(/debito/), cred: ix(/credito/), imp: ix(/^importe$/), saldo: ix(/^saldo$/),
+    ley: h.map((x, k) => (/leyenda/.test(x) ? k : -1)).filter((k) => k >= 0) }
+  const out: MovLeido[] = []
+  for (let i = iH + 1; i < filas.length; i++) {
+    const f = filas[i]; const fe = f[c.fecha]; if (!fe) continue
+    const p = fe.split(/[/-]/); if (p.length !== 3) { errores.push(`Fecha inválida en la fila ${i + 1}`); continue }
+    const fecha = p[0].length === 4 ? `${p[0]}-${p[1]}-${p[2]}` : fechaIso(p[0], p[1], p[2])
+    let importe: number
+    try {
+      importe = c.imp >= 0 && f[c.imp] ? aCentavos(f[c.imp]) : (f[c.cred] ? Math.abs(aCentavos(f[c.cred])) : 0) - (f[c.deb] ? Math.abs(aCentavos(f[c.deb])) : 0)
+    } catch { errores.push(`Importe ilegible en la fila ${i + 1}`); continue }
+    if (!importe) continue
+    const saldo = c.saldo >= 0 && f[c.saldo] ? aCentavos(f[c.saldo]) : null
+    const partes = [f[c.desc], ...c.ley.map((k) => f[k])].filter(Boolean)
+    out.push({ fecha, importe, saldo, tipo: f[c.desc] ?? '', descripcion: partes.join(' | '), origenArchivo: 'galicia_csv' })
+  }
+  const movs = cronologico(out)
+  const s = controlarSaldo(movs, errores)
+  return { movimientos: movs, errores, control: { n: movs.length, okSaldo: s.ok, creditos: movs.filter((m) => m.importe > 0).reduce((a, m) => a + m.importe, 0),
+    debitos: movs.filter((m) => m.importe < 0).reduce((a, m) => a + m.importe, 0), saldoInicial: s.saldoInicial, saldoFinal: s.saldoFinal } }
+}
+
+/** Banco Municipal: BEE_Reporte_<id>.csv (Latin-1, «;», relleno con espacios, «código-texto»). Recibe el texto ya decodificado. */
+export function leerMunicipalBee(texto: string): Lectura {
+  const filas = parseCsv(texto, ';')
+  const errores: string[] = []
+  const h = (filas[0] ?? []).map(normH)
+  const ix = (re: RegExp) => h.findIndex((x) => re.test(x))
+  const c = { fecha: ix(/^fecha/), monto: ix(/^monto/), comp: ix(/comprobante/), desc: ix(/descripcion/), saldo: ix(/^saldo/) }
+  if (c.fecha < 0 || c.monto < 0 || c.desc < 0) return { movimientos: [], errores: ['No parece un reporte BEE del Banco Municipal'], control: { n: 0, okSaldo: 0, creditos: 0, debitos: 0, saldoInicial: null, saldoFinal: null } }
+  const out: MovLeido[] = []
+  for (let i = 1; i < filas.length; i++) {
+    const f = filas[i]; if (!f[c.fecha]) continue
+    const [d, m, a] = f[c.fecha].split('/')
+    if (!a) { errores.push(`Fecha inválida en la fila ${i + 1}`); continue }
+    const desc = f[c.desc] ?? ''
+    out.push({ fecha: fechaIso(d, m, a), importe: aCentavos(f[c.monto]), saldo: c.saldo >= 0 && f[c.saldo] ? aCentavos(f[c.saldo]) : null,
+      tipo: desc.replace(/^\d+-/, ''), descripcion: desc, codigo: desc.match(/^(\d+)-/)?.[1] ?? null, comprobante: (c.comp >= 0 && f[c.comp]) || null, origenArchivo: 'municipal_csv' })
+  }
+  const movs = cronologico(out)
+  const s = controlarSaldo(movs, errores)
+  return { movimientos: movs, errores, control: { n: movs.length, okSaldo: s.ok, creditos: movs.filter((m) => m.importe > 0).reduce((a, m) => a + m.importe, 0),
+    debitos: movs.filter((m) => m.importe < 0).reduce((a, m) => a + m.importe, 0), saldoInicial: s.saldoInicial, saldoFinal: s.saldoFinal } }
+}
+
+/** Pone un archivo en orden cronológico (hay CSV del más nuevo al más viejo). En un solo día decide la continuidad del saldo. */
+export function cronologico<T extends { fecha: string; importe: number; saldo: number | null }>(lista: T[]): T[] {
+  if (lista.length < 2) return [...lista]
+  if (lista[0].fecha > lista[lista.length - 1].fecha) return [...lista].reverse()
+  if (lista[0].fecha < lista[lista.length - 1].fecha) return [...lista]
+  const okAsc = lista.slice(1).every((m, k) => lista[k].saldo == null || m.saldo == null || lista[k].saldo! + m.importe === m.saldo)
+  return okAsc ? [...lista] : [...lista].reverse()
+}
+
+// ---------- Listados de eCheqs (Galicia) ----------
+export interface ChequeLeido { numero: string; contraparte: string; cuit: string | null; fechaPago: string | null; importe: number; estado: string | null }
+
+/** ListadoChequesRecibidos / ListadoChequesEmitidos: UTF-8 BOM, «;», fila 1 agrupa columnas, fila 2 los nombres. */
+export function leerListadoEcheqs(texto: string): { cheques: ChequeLeido[]; errores: string[] } {
+  const filas = parseCsv(texto, ';')
+  const iH = filas.findIndex((f) => f.some((x) => /^n.? ?de cheque|^nro\.? de cheque|^numero de cheque/.test(normH(x))))
+  if (iH < 0) return { cheques: [], errores: ['No se encontró la columna «Nº de cheque»'] }
+  const h = filas[iH].map(normH)
+  const ix = (re: RegExp) => h.findIndex((x) => re.test(x))
+  const c = { num: ix(/cheque/), quien: ix(/recibido de|emitido a|librador|beneficiario/), cuit: ix(/cuit/), fecha: ix(/fecha de pago/), imp: ix(/importe/), estado: ix(/^estado/) }
+  const cheques: ChequeLeido[] = [], errores: string[] = []
+  for (let i = iH + 1; i < filas.length; i++) {
+    const f = filas[i]; if (!f[c.num]) continue
+    try {
+      const [d, m, a] = (f[c.fecha] ?? '').split('/')
+      cheques.push({ numero: f[c.num].replace(/\D/g, ''), contraparte: f[c.quien] ?? '', cuit: (f[c.cuit] ?? '').replace(/\D/g, '') || null,
+        fechaPago: a ? fechaIso(d, m, a) : null, importe: Math.abs(aCentavos(f[c.imp])), estado: c.estado >= 0 ? f[c.estado] || null : null })
+    } catch { errores.push(`Fila ${i + 1} ilegible`) }
+  }
+  return { cheques, errores }
+}
+
+/** N° de cheque en la descripción de un depósito de eCheq de Galicia («G. DE ECHEQ … Q<nro>»). */
+export function numeroChequeEnDescripcion(descripcion: string): string | null {
+  const m = descripcion.match(/ECHEQ[^|]*?\bQ0*(\d{3,})/i) ?? descripcion.match(/\bCHEQUE[^|]*?\bN[°º.]? ?0*(\d{3,})/i)
+  return m ? m[1] : null
+}
