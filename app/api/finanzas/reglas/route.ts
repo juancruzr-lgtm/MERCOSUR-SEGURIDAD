@@ -12,20 +12,29 @@ export async function GET(req: NextRequest) {
   try { return responder({ reglas: await reglasActivas(c.db) }) } catch (e: any) { return errorBase(e) }
 }
 
+const TIPOS = new Set(['texto', 'cuit', 'codigo', 'comercio', 'nombre'])
+const tipoDe = (c: any) => (c.cuit ? 'cuit' : c.codigo ? 'codigo' : c.comercio ? 'comercio' : c.nombre ? 'nombre' : 'texto')
+
+/** POST: una regla, o { reglas: [...] } (hasta 500) para restaurar un juego de reglas (origen «f0» = análisis previo). */
 export async function POST(req: NextRequest) {
   const c = await clienteTitular(req, 'crear_regla')
   if ('respuesta' in c) return c.respuesta
   const b = await req.json().catch(() => null) as any
-  if (!b?.condicion || !b.categoria || !b.tratamiento || typeof b.prioridad !== 'number') return responder({ error: 'Faltan datos de la regla' }, 400)
-  try { for (const v of [b.condicion.re, b.condicion.tipos, b.condicion.comercio].filter(Boolean)) new RegExp(v) } catch { return responder({ error: 'Expresión inválida' }, 400) }
+  const lista: any[] = Array.isArray(b?.reglas) ? b.reglas : b ? [b] : []
+  if (!lista.length || lista.length > 500) return responder({ error: 'Faltan datos de la regla' }, 400)
+  for (const r of lista) {
+    if (!r?.condicion || typeof r.condicion !== 'object' || !r.categoria || !r.tratamiento || typeof r.prioridad !== 'number') return responder({ error: 'Faltan datos de la regla' }, 400)
+    try { for (const v of [r.condicion.re, r.condicion.tipos, r.condicion.comercio].filter(Boolean)) new RegExp(v) } catch { return responder({ error: 'Expresión inválida' }, 400) }
+  }
   const k = cifrador()
-  const { data, error } = await c.db.from('fin_reglas').insert({
-    prioridad: b.prioridad, banco: b.banco ?? 'todos', tipo: b.tipo ?? 'texto', condicion_cifrada: k.cifrar(JSON.stringify(b.condicion)),
-    condicion_hmac: b.condicion.cuit ? k.huella(b.condicion.cuit) : null, signo: b.signo ?? null, categoria: b.categoria, detalle: b.detalle ?? null,
-    tratamiento: b.tratamiento, a_bandeja: Boolean(b.a_bandeja), motivo_bandeja: b.motivo_bandeja ?? null, origen: 'manual',
-  }).select('id').single()
+  const filas = lista.map((r) => ({
+    prioridad: r.prioridad, banco: r.banco ?? 'todos', tipo: TIPOS.has(r.tipo) ? r.tipo : tipoDe(r.condicion), condicion_cifrada: k.cifrar(JSON.stringify(r.condicion)),
+    condicion_hmac: r.condicion.cuit ? k.huella(r.condicion.cuit) : null, signo: r.signo ?? null, categoria: r.categoria, detalle: r.detalle ?? null,
+    tratamiento: r.tratamiento, a_bandeja: Boolean(r.a_bandeja ?? r.aBandeja), motivo_bandeja: r.motivo_bandeja ?? r.motivoBandeja ?? null, origen: r.origen === 'f0' ? 'f0' : 'manual',
+  }))
+  const { data, error } = await c.db.from('fin_reglas').insert(filas).select('id')
   if (error) return errorBase(error)
-  return responder(data)
+  return responder(Array.isArray(b?.reglas) ? { creadas: data?.length ?? 0 } : data?.[0])
 }
 
 export async function PATCH(req: NextRequest) {
