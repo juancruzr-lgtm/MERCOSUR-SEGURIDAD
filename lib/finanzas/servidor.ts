@@ -20,14 +20,3 @@ export async function reglasActivas(db: SupabaseClient, k = cifrador()): Promise
   }))
 }
 
-/** Movimientos por página (PostgREST corta en 1000 filas sin avisar). */
-export async function todas<T>(consulta: (desde: number, hasta: number) => PromiseLike<{ data: T[] | null; error: any }>, tope = 50_000): Promise<T[]> {
-  const out: T[] = []
-  for (let i = 0; i < tope; i += 1000) {
-    const { data, error } = await consulta(i, i + 999)
-    if (error) throw error
-    out.push(...(data ?? []))
-    if (!data || data.length < 1000) break
-  }
-  return out
-}

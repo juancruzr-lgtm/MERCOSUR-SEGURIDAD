@@ -2,7 +2,8 @@
 // sin caché y con constancia en fin_accesos. No se guarda copia en ningún lado.
 import type { NextRequest } from 'next/server'
 import { clienteTitular, errorBase, SIN_CACHE } from '../_comun'
-import { cifrador, todas } from '@/lib/finanzas/servidor'
+import { cifrador } from '@/lib/finanzas/servidor'
+import { fetchPaginado } from '@/lib/fetch-paginado'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
   if (!desde || !hasta) return new Response('Faltan fechas', { status: 400, headers: SIN_CACHE })
   const k = cifrador()
   try {
-    const filas = await todas<any>((a, b) => c.db.from('fin_movimientos').select('fecha, importe_c, saldo_c, descripcion_cifrada, categoria, detalle, tratamiento, estado, origen, fin_cuentas(alias)')
+    const filas = await fetchPaginado<any>((a, b) => c.db.from('fin_movimientos').select('fecha, importe_c, saldo_c, descripcion_cifrada, categoria, detalle, tratamiento, estado, origen, fin_cuentas(alias)')
       .gte('fecha', desde).lte('fecha', hasta).order('fecha').order('n').range(a, b))
     const lineas = ['Cuenta;Fecha;Importe;Saldo;Descripción;Categoría;Detalle;Tratamiento;Estado;Origen',
       ...filas.map((m) => [m.fin_cuentas?.alias, m.fecha, (Number(m.importe_c) / 100).toFixed(2).replace('.', ','), m.saldo_c == null ? '' : (Number(m.saldo_c) / 100).toFixed(2).replace('.', ','),

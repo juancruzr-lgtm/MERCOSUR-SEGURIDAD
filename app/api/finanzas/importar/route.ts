@@ -7,7 +7,8 @@ import { clienteTitular, errorBase, responder } from '../_comun'
 import { leerGaliciaCsv, leerGaliciaPdfTexto, leerListadoEcheqs, leerMunicipalBee, numeroChequeEnDescripcion, type Lectura } from '@/lib/finanzas/lectores'
 import { bloqueantes, prepararLote, metricas } from '@/lib/finanzas/importacion'
 import { proponerPares, MOTIVOS_PAREABLES, clasificar } from '@/lib/finanzas/clasificador'
-import { cifrador, reglasActivas, todas } from '@/lib/finanzas/servidor'
+import { cifrador, reglasActivas } from '@/lib/finanzas/servidor'
+import { fetchPaginado } from '@/lib/fetch-paginado'
 import { cifrarBytes, SinClave } from '@/lib/finanzas/cifrado'
 
 export const runtime = 'nodejs'
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
   if (!lectura.movimientos.length || malos.length) return responder({ error: 'El archivo no pasó los controles de lectura: no se importó nada', errores: malos.length ? malos : lectura.errores }, 400)
 
   const desde = lectura.movimientos[0].fecha, hasta = lectura.movimientos[lectura.movimientos.length - 1].fecha
-  const ya = await todas<{ fecha: string }>((a, b) => db.from('fin_movimientos').select('fecha').eq('cuenta_id', cuenta.id).gte('fecha', desde).lte('fecha', hasta).order('fecha').range(a, b))
+  const ya = await fetchPaginado<{ fecha: string }>((a, b) => db.from('fin_movimientos').select('fecha').eq('cuenta_id', cuenta.id).gte('fecha', desde).lte('fecha', hasta).order('fecha').range(a, b))
   const enBase = Object.entries(ya.reduce<Record<string, number>>((acc, r) => ((acc[r.fecha] = (acc[r.fecha] ?? 0) + 1), acc), {})).map(([fecha, cantidad]) => ({ fecha, cantidad }))
   const reglas = await reglasActivas(db, k)
   const lote = prepararLote(lectura, banco, reglas, k, enBase)
@@ -103,9 +104,9 @@ export async function POST(req: NextRequest) {
 
 /** Pareo automático de traspasos entre cuentas propias en una ventana de fechas. */
 async function parearCuentas(db: import('@supabase/supabase-js').SupabaseClient, desde: string, hasta: string) {
-  const { data } = await db.from('fin_movimientos').select('id, cuenta_id, fecha, importe_c, tratamiento, motivo_bandeja, par_id')
+  const data = await fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, cuenta_id, fecha, importe_c, tratamiento, motivo_bandeja, par_id')
     .is('par_id', null).gte('fecha', desde).lte('fecha', hasta)
-    .or(`tratamiento.eq.traspaso_propio,motivo_bandeja.in.(${Array.from(MOTIVOS_PAREABLES).join(',')})`).limit(1000)
+    .or(`tratamiento.eq.traspaso_propio,motivo_bandeja.in.(${Array.from(MOTIVOS_PAREABLES).join(',')})`).order('id').range(a, b))
   const pares = proponerPares((data ?? []).map((m: any) => ({ id: m.id, cuentaId: m.cuenta_id, fecha: m.fecha, importe: Number(m.importe_c), tratamiento: m.tratamiento ?? 'bandeja', motivoBandeja: m.motivo_bandeja, parId: m.par_id })))
   let hechos = 0
   for (const [a, b] of pares) { const { error } = await db.rpc('fin_parear', { p_a: a, p_b: b, p_origen: 'pareo' }); if (!error) hechos++ }
@@ -114,10 +115,10 @@ async function parearCuentas(db: import('@supabase/supabase-js').SupabaseClient,
 
 /** Cruce de eCheqs: depósito sin librador ↔ listado de recibidos; débito de cheque ↔ listado de emitidos. */
 async function cruzarCheques(db: import('@supabase/supabase-js').SupabaseClient, k: ReturnType<typeof cifrador>) {
-  const { data: pend } = await db.from('fin_movimientos').select('id, fecha, importe_c, descripcion_cifrada, motivo_bandeja')
-    .eq('estado', 'bandeja').in('motivo_bandeja', ['echeq_sin_librador', 'cheque_sin_beneficiario']).limit(1000)
+  const pend = await fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, importe_c, descripcion_cifrada, motivo_bandeja')
+    .eq('estado', 'bandeja').in('motivo_bandeja', ['echeq_sin_librador', 'cheque_sin_beneficiario']).order('id').range(a, b))
   if (!pend?.length) return 0
-  const { data: cheques } = await db.from('fin_cheques').select('id, sentido, numero, importe_c, contraparte_cifrada, movimiento_id').is('movimiento_id', null).limit(5000)
+  const cheques = await fetchPaginado<any>((a, b) => db.from('fin_cheques').select('id, sentido, numero, importe_c, contraparte_cifrada, movimiento_id').is('movimiento_id', null).order('id').range(a, b))
   const porNumero = new Map((cheques ?? []).map((ch: any) => [`${ch.sentido}|${ch.numero}`, ch]))
   const reglas = await reglasActivas(db, k)
   let n = 0
