@@ -158,8 +158,10 @@ describe('cifrado', () => {
   it('rotación: lo cifrado con v1 se lee con v2 activa; sin v1 ya no', () => {
     const v1 = cifrar('x', clavesDesde(env))
     expect(descifrar(v1, clavesDesde({ ...env, FIN_CLAVE_ACTIVA: 'v2' }))).toBe('x')
-    const soloV2 = { FIN_CLAVES: JSON.stringify({ v2: JSON.parse(env.FIN_CLAVES).v2 }), FIN_CLAVE_ACTIVA: 'v2' }
+    const soloV2 = { FIN_CLAVES: JSON.stringify({ v2: JSON.parse(env.FIN_CLAVES).v2 }), FIN_CLAVE_ACTIVA: 'v2', FIN_CLAVE_HMAC: 'v2' }
     expect(() => descifrar(v1, clavesDesde(soloV2))).toThrow()
+    // La huella no cambia al rotar la clave activa (usa la versión fija FIN_CLAVE_HMAC=v1).
+    expect(huella('30111111117', clavesDesde({ ...env, FIN_CLAVE_ACTIVA: 'v2' }))).toBe(huella('30111111117', clavesDesde(env)))
   })
   it('un texto alterado no descifra (GCM)', () => {
     const c = clavesDesde(env), t = cifrar('x', c).split(':')

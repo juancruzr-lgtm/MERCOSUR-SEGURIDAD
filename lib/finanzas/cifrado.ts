@@ -7,19 +7,22 @@
  * activarla y re-cifrar; las versiones viejas siguen descifrando mientras estén en FIN_CLAVES.
  *
  * Para buscar por igualdad sin descifrar (p. ej. un CUIT) se guarda un HMAC-SHA256 con una
- * subclave derivada (HKDF) de la clave activa: no revela el valor y no sirve para descifrar.
+ * subclave derivada (HKDF) de la versión FIN_CLAVE_HMAC (v1 por defecto, fija al rotar): no revela el valor y no sirve para descifrar.
  *
  * Qué protege y qué no: docs/finanzas/PRIVACIDAD.md («Límites»).
  */
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto'
 
-type Claves = { activa: string; claves: Record<string, Buffer> }
+type Claves = { activa: string; claves: Record<string, Buffer>; hmac: string }
 
 export class SinClave extends Error { constructor() { super('Falta configurar la clave de cifrado de Finanzas en el servidor') } }
 
 export function clavesDesde(env: Record<string, string | undefined> = process.env): Claves {
   const raw = env.FIN_CLAVES
   const activa = env.FIN_CLAVE_ACTIVA ?? 'v1'
+  // El HMAC usa una versión FIJA (no la activa): rotar la clave de cifrado no obliga a
+  // recalcular las huellas. Sólo cambia si se retira esa versión (FIN_CLAVE_HMAC).
+  const hmac = env.FIN_CLAVE_HMAC ?? 'v1'
   if (!raw) throw new SinClave()
   let obj: Record<string, string>
   try { obj = JSON.parse(raw) } catch { throw new SinClave() }
@@ -29,8 +32,8 @@ export function clavesDesde(env: Record<string, string | undefined> = process.en
     if (k.length !== 32 || !/^v\d+$/.test(v)) throw new Error('Clave de Finanzas inválida (se esperan 32 bytes en base64 por versión v1, v2…)')
     claves[v] = k
   }
-  if (!claves[activa]) throw new SinClave()
-  return { activa, claves }
+  if (!claves[activa] || !claves[hmac]) throw new SinClave()
+  return { activa, claves, hmac }
 }
 
 export function cifrar(texto: string, c: Claves = clavesDesde()): string {
@@ -69,6 +72,6 @@ export function descifrarBytes(b: Buffer, c: Claves = clavesDesde()): Buffer {
 
 /** HMAC para igualdades (CUIT, número de cuenta). Normaliza a dígitos/mayúsculas antes. */
 export function huella(valor: string, c: Claves = clavesDesde()): string {
-  const sub = Buffer.from(hkdfSync('sha256', c.claves[c.activa], Buffer.alloc(0), 'finanzas-hmac', 32))
+  const sub = Buffer.from(hkdfSync('sha256', c.claves[c.hmac], Buffer.alloc(0), 'finanzas-hmac', 32))
   return createHmac('sha256', sub).update(valor.replace(/[\s.-]/g, '').toUpperCase()).digest('hex')
 }

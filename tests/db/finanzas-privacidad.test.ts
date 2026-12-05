@@ -86,6 +86,18 @@ describe('Finanzas: sólo el titular (13 pruebas)', () => {
     })
   })
 
+  let TABLAS_FIN: string[] = []
+  it('el titular ve las tablas fin_* (incluido el histórico) con datos', async () => {
+    TABLAS_FIN = (await e.q<{ t: string }>(`select tablename t from pg_tables where schemaname = 'public' and tablename like 'fin\_%' and tablename <> 'fin_titulares' order by 1`)).rows.map((r) => r.t)
+    expect(TABLAS_FIN).toContain('fin_historico')
+    await e.enTransaccion(async () => {
+      await e.comoUsuario(T.titular.auth, async () => {
+        await e.exec(`insert into public.fin_historico (mes, ambito, banco, concepto, valor_c, naturaleza, fuente) values ('2026-10-01', 'flujo', 'galicia', 'COBROS', 100, 'real', 'análisis')`)
+        expect((await e.q(`select * from public.fin_historico`)).rows).toHaveLength(1)
+      })
+    })
+  })
+
   for (const [nombre, u] of OTROS) {
     it(`P2–P7 ${nombre}: nada (directo, vista, RPC, escritura, titulares, control)`, async () => {
       await e.enTransaccion(async () => {
@@ -94,6 +106,9 @@ describe('Finanzas: sólo el titular (13 pruebas)', () => {
           expect((await e.q(`select * from public.fin_resumen_mes`)).rows).toHaveLength(0)
           expect((await e.q(`select * from public.fin_accesos`)).rows).toHaveLength(0)
           expect((await e.q(`select * from public.fin_reglas`)).rows).toHaveLength(0)
+          // Todas las tablas fin_* (también las que se agreguen después), no sólo las nombradas arriba.
+          for (const t of TABLAS_FIN) expect((await e.q(`select * from public.${t}`)).rows, t).toHaveLength(0)
+          expect(await e.intentar(() => e.q(`insert into public.fin_historico (mes, ambito, banco, concepto, valor_c, naturaleza, fuente) values ('2026-10-01', 'flujo', 'galicia', 'X', 1, 'real', 'x')`))).not.toBeNull()
           expect((await e.q<{ v: boolean }>(`select public.fin_puede_actual() v`)).rows[0].v).toBe(false)
           expect((await e.intentar(() => e.q(`select public.fin_movimientos_guardar('d0000000-0000-4000-8000-000000000001', $1::jsonb)`, [FILAS(1)])))?.message).toMatch(/no encontrado/)
           expect((await e.intentar(() => e.q(`select public.fin_parear(gen_random_uuid(), gen_random_uuid())`)))?.message).toMatch(/no encontrado/)

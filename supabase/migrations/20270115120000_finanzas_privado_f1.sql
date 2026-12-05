@@ -215,6 +215,22 @@ create table if not exists public.fin_parametros_mes (
   primary key (mes, clave)
 );
 
+-- Histórico recuperado de los análisis manuales (meses sin extractos importados todavía):
+-- totales por banco y categoría, y componentes del resultado. Cuando se importan los
+-- movimientos del mes, manda lo importado y esto queda como referencia.
+create table if not exists public.fin_historico (
+  id          uuid primary key default gen_random_uuid(),
+  mes         date not null check (extract(day from mes) = 1),
+  ambito      text not null check (ambito in ('flujo', 'resultado', 'respaldo')),
+  banco       text check (banco in ('galicia', 'municipal', 'consolidado')),
+  concepto    text not null,
+  valor_c     bigint not null,
+  naturaleza  text not null check (naturaleza in ('real', 'estimado', 'provisionado', 'proyectado')),
+  fuente      text not null,
+  created_at  timestamptz not null default now(),
+  unique (mes, ambito, banco, concepto)
+);
+
 -- 4) Append-only y registro automático de reclasificaciones -------------------------
 create or replace function public.fin_solo_agregar()
 returns trigger language plpgsql set search_path = public, pg_catalog as $fn$
@@ -263,7 +279,7 @@ do $do$
 declare t text;
 begin
   foreach t in array array['fin_accesos', 'fin_cuentas', 'fin_importaciones', 'fin_reglas', 'fin_movimientos',
-                           'fin_reclasificaciones', 'fin_cheques', 'fin_parametros_mes'] loop
+                           'fin_reclasificaciones', 'fin_cheques', 'fin_parametros_mes', 'fin_historico'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('alter table public.%I force row level security', t);
     execute format('revoke all on public.%I from public, anon, authenticated, service_role', t);
@@ -282,7 +298,7 @@ create policy fin_cuentas_titular on public.fin_cuentas for all to authenticated
 grant select, insert, update on public.fin_cuentas to authenticated;
 
 create policy fin_importaciones_titular on public.fin_importaciones for all to authenticated using (public.fin_puede_actual()) with check (public.fin_puede_actual());
-grant select, insert on public.fin_importaciones to authenticated;
+grant select, insert, update on public.fin_importaciones to authenticated;
 
 create policy fin_reglas_titular on public.fin_reglas for all to authenticated using (public.fin_puede_actual()) with check (public.fin_puede_actual());
 grant select, insert, update on public.fin_reglas to authenticated;
@@ -298,6 +314,9 @@ grant select, insert, update on public.fin_cheques to authenticated;
 
 create policy fin_parametros_mes_titular on public.fin_parametros_mes for all to authenticated using (public.fin_puede_actual()) with check (public.fin_puede_actual());
 grant select, insert, update on public.fin_parametros_mes to authenticated;
+
+create policy fin_historico_titular on public.fin_historico for all to authenticated using (public.fin_puede_actual()) with check (public.fin_puede_actual());
+grant select, insert, update on public.fin_historico to authenticated;
 
 -- 6) RPC (el control es la primera línea) ------------------------------------------
 -- Guarda un lote ya leído, deduplicado y cifrado por el servidor. Idempotente:

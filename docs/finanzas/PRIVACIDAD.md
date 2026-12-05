@@ -85,7 +85,7 @@ Formato: `FIN_CLAVES={"v1":"<base64>"}` y `FIN_CLAVE_ACTIVA=v1`.
 1. Agregar `v2` a `FIN_CLAVES`.
 2. Poner `FIN_CLAVE_ACTIVA=v2`.
 3. Re-cifrar (script de mantenimiento, F2).
-4. **Recalcular los HMAC**, que dependen de la clave activa.
+4. Los HMAC **no** se recalculan: usan la versión fija `FIN_CLAVE_HMAC` (v1 por defecto). Sólo si se retira esa versión hay que recalcularlos.
 5. Quitar `v1`.
 
 Mientras `v1` siga en `FIN_CLAVES`, lo viejo se sigue leyendo.
