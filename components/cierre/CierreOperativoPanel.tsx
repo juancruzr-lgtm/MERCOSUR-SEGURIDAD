@@ -14,6 +14,7 @@
 // Cero pendientes no significa que todo haya salido bien: significa que el
 // supervisor tomó la decisión que le correspondía.
 
+import GastosDelDia from '@/components/cierre/GastosDelDia'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { rangoFechasMes } from '@/lib/periodo-argentina'
@@ -429,6 +430,10 @@ export default function CierreOperativoPanel({ esAdmin, usuarioId, nombreUsuario
             {Lista({ titulo: 'De días anteriores', resumen: cierre.anteriores, esHoy: false })}
           </>
         )}
+
+      {/* Gastos del supervisor (combustible, peajes…): se cargan cuando quiera
+          durante el día, con foto del ticket. No suman pendientes al cierre. */}
+      <GastosDelDia usuarioId={usuarioId} />
     </div>
   )
 }
