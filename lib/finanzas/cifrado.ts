@@ -15,24 +15,29 @@ import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } f
 
 type Claves = { activa: string; claves: Record<string, Buffer>; hmac: string }
 
-export class SinClave extends Error { constructor() { super('Falta configurar la clave de cifrado de Finanzas en el servidor') } }
+export class SinClave extends Error {
+  // El detalle dice QUÉ variable falla (nunca su valor), para poder corregirla en el hosting.
+  constructor(detalle?: string) { super('Falta configurar la clave de cifrado de Finanzas en el servidor' + (detalle ? ` (${detalle})` : '')) }
+}
 
 export function clavesDesde(env: Record<string, string | undefined> = process.env): Claves {
   const raw = env.FIN_CLAVES
-  const activa = env.FIN_CLAVE_ACTIVA ?? 'v1'
+  const activa = (env.FIN_CLAVE_ACTIVA ?? 'v1').trim()
   // El HMAC usa una versión FIJA (no la activa): rotar la clave de cifrado no obliga a
   // recalcular las huellas. Sólo cambia si se retira esa versión (FIN_CLAVE_HMAC).
-  const hmac = env.FIN_CLAVE_HMAC ?? 'v1'
-  if (!raw) throw new SinClave()
+  const hmac = (env.FIN_CLAVE_HMAC ?? 'v1').trim()
+  if (!raw) throw new SinClave('no llega FIN_CLAVES')
   let obj: Record<string, string>
-  try { obj = JSON.parse(raw) } catch { throw new SinClave() }
+  try { obj = JSON.parse(raw.trim()) } catch { throw new SinClave('FIN_CLAVES no tiene el formato {"v1":"…"}') }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new SinClave('FIN_CLAVES no tiene el formato {"v1":"…"}')
   const claves: Record<string, Buffer> = {}
   for (const [v, b64] of Object.entries(obj)) {
     const k = Buffer.from(b64, 'base64')
     if (k.length !== 32 || !/^v\d+$/.test(v)) throw new Error('Clave de Finanzas inválida (se esperan 32 bytes en base64 por versión v1, v2…)')
     claves[v] = k
   }
-  if (!claves[activa] || !claves[hmac]) throw new SinClave()
+  if (!claves[activa]) throw new SinClave(`FIN_CLAVE_ACTIVA=${/^v\d+$/.test(activa) ? activa : '?'} no está en FIN_CLAVES`)
+  if (!claves[hmac]) throw new SinClave('la versión del HMAC no está en FIN_CLAVES')
   return { activa, claves, hmac }
 }
 
