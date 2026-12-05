@@ -75,7 +75,14 @@ export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico
   // Galicia es la cuenta operativa: sin sus movimientos el mes está incompleto. Si hay histórico
   // consolidado, manda el histórico; si no, se muestra lo que hay rotulado «parcial».
   const completo = todas.some((f) => f.banco === 'galicia') && (!e.cobertura || mesCubierto(mes, 'galicia', e.cobertura))
-  const filas = completo || !hayHistorico ? todas : []
+  let filas = completo || !hayHistorico ? todas : []
+  // Banco Municipal sin extracto que cubra el mes: los cobros salen del análisis histórico (rotulados),
+  // en lugar de los pocos movimientos importados de ese mes (nunca las dos cosas).
+  const munHist = e.historico.find((x) => x.mes === mes && x.ambito === 'flujo' && x.banco === 'municipal' && x.concepto === 'COBROS')
+  if (completo && munHist && e.cobertura && !mesCubierto(mes, 'municipal', e.cobertura)) {
+    filas = filas.filter((f) => !(f.banco === 'municipal' && f.categoria === 'COBROS'))
+      .concat([{ mes, banco: 'municipal', categoria: 'COBROS MUNICIPAL (análisis histórico)', tratamiento: 'operativo', estado: 'clasificado', cantidad: 0, total_c: Number(munHist.valor_c) }])
+  }
   const base: MesFlujo = { mes, fuente: 'sin_datos', cobros: 0, pagosOperativos: 0, flujoOperativo: 0, inversiones: 0, traspasos: 0, socios: 0, personales: 0, deudaVieja: 0, pendientes: 0, pendientesCant: 0, porCategoria: [] }
   if (filas.length) {
     const porCat = new Map<string, number>()

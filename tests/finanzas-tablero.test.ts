@@ -105,3 +105,19 @@ describe('cobertura de extractos', () => {
     expect(armarTablero(e as any, '2026-09-01', '2026-09-01').flujo[0].fuente).toBe('extractos_parcial')
   })
 })
+
+describe('Municipal sin extracto del mes', () => {
+  it('usa los cobros del análisis en lugar de los movimientos parciales, sin sumar los dos', () => {
+    const cob = [{ banco: 'galicia', desde: '2026-07-31', hasta: '2026-09-02' }, { banco: 'municipal', desde: '2026-08-14', hasta: '2026-09-30' }]
+    const e: any = { resumen: [
+      { mes: '2026-08-01', banco: 'galicia', categoria: 'COBROS', tratamiento: 'operativo', estado: 'clasificado', cantidad: 1, total_c: 1000 },
+      { mes: '2026-08-01', banco: 'municipal', categoria: 'COBROS', tratamiento: 'operativo', estado: 'clasificado', cantidad: 1, total_c: 30 },
+      { mes: '2026-08-01', banco: 'municipal', categoria: 'GASTOS BANCARIOS', tratamiento: 'operativo', estado: 'clasificado', cantidad: 1, total_c: -2 }],
+      historico: [{ mes: '2026-08-01', ambito: 'flujo', banco: 'municipal', concepto: 'COBROS', valor_c: 100, naturaleza: 'real', fuente: 'x' }],
+      parametros: [], comprobantes: [], remitos: [], horasCliente: [], horasMes: [], liquidaciones: [], cobertura: cob }
+    const f = armarTablero(e, '2026-08-01', '2026-08-01').flujo[0]
+    expect(f.fuente).toBe('extractos')
+    expect(f.cobros).toBe(1100)
+    expect(f.porCategoria.some((c) => /histórico/.test(c.categoria))).toBe(true)
+  })
+})
