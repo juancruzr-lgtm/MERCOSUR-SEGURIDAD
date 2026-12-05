@@ -194,14 +194,21 @@ export function leerMunicipalBee(texto: string): Lectura {
   const ix = (re: RegExp) => h.findIndex((x) => re.test(x))
   const c = { fecha: ix(/^fecha/), monto: ix(/^monto/), comp: ix(/comprobante/), desc: ix(/descripcion/), saldo: ix(/^saldo/) }
   if (c.fecha < 0 || c.monto < 0 || c.desc < 0) return { movimientos: [], errores: ['No parece un reporte BEE del Banco Municipal'], control: { n: 0, okSaldo: 0, creditos: 0, debitos: 0, saldoInicial: null, saldoFinal: null } }
+  // Un listado sin saldo (p. ej. el reporte de acreditaciones) no es un extracto: no se puede controlar ni completar.
+  if (c.saldo < 0) return { movimientos: [], errores: ['El reporte no trae saldo: exportá desde BEE el reporte de movimientos con saldo'], control: { n: 0, okSaldo: 0, creditos: 0, debitos: 0, saldoInicial: null, saldoFinal: null } }
+  // BEE exporta en dos órdenes de fecha: DD/MM/AAAA y MM/DD/AAAA (reportes con «Fecha Valor»). Se decide con los datos.
+  const partes = filas.slice(1).map((f) => (f[c.fecha] ?? '').split('/')).filter((x) => x.length === 3)
+  const mesPrimero = partes.some((x) => Number(x[1]) > 12) || (!partes.some((x) => Number(x[0]) > 12) && h.some((x) => /^fecha valor/.test(x)))
   const out: MovLeido[] = []
   for (let i = 1; i < filas.length; i++) {
     const f = filas[i]; if (!f[c.fecha]) continue
-    const [d, m, a] = f[c.fecha].split('/')
-    if (!a) { errores.push(`Fecha inválida en la fila ${i + 1}`); continue }
+    const x = f[c.fecha].split('/')
+    const [d, m, a] = mesPrimero ? [x[1], x[0], x[2]] : x
+    const fecha = a ? fechaIso(d, m, a) : ''
+    if (!a || Number(m) < 1 || Number(m) > 12 || Number(d) < 1 || Number(d) > 31 || Number.isNaN(Date.parse(fecha + 'T00:00:00Z'))) { errores.push(`Fecha ilegible en la fila ${i + 1}`); continue }
     const desc = f[c.desc] ?? ''
-    out.push({ fecha: fechaIso(d, m, a), importe: aCentavos(f[c.monto]), saldo: c.saldo >= 0 && f[c.saldo] ? aCentavos(f[c.saldo]) : null,
-      tipo: desc.replace(/^\d+-/, ''), descripcion: desc, codigo: desc.match(/^(\d+)-/)?.[1] ?? null, comprobante: (c.comp >= 0 && f[c.comp]) || null, origenArchivo: 'municipal_csv' })
+    out.push({ fecha, importe: aCentavos(f[c.monto]), saldo: f[c.saldo] ? aCentavos(f[c.saldo]) : null,
+      tipo: desc.replace(/^\d+\s*-\s*/, ''), descripcion: desc, codigo: desc.match(/^(\d+)\s*-/)?.[1] ?? null, comprobante: (c.comp >= 0 && f[c.comp]) || null, origenArchivo: 'municipal_csv' })
   }
   const movs = cronologico(out)
   const s = controlarSaldo(movs, errores)
