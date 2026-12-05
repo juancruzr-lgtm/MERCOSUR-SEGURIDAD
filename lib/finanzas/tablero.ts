@@ -1,0 +1,198 @@
+/**
+ * Finanzas — tablero del titular (puro: sin red ni base; lo usan la ruta y las pruebas).
+ *
+ * Arma, mes por mes:
+ *  - FLUJO (caja): de los movimientos importados; si un mes no tiene extractos, del histórico
+ *    recuperado de los análisis manuales (fin_historico). Nunca suma las dos fuentes.
+ *  - RESULTADO DEVENGADO (05 §6 / 08 §2): ingresos − (sueldos + extras + cargas + aguinaldo +
+ *    otros haberes + estructura + DReI + IIBB), cada componente con su NATURALEZA y su FUENTE.
+ *    Decisiones del titular: aguinaldo = importe manual (no se calcula); cargas = F.931 real o
+ *    estimado rotulado; estructura = gastos reales del mes; DReI = gasto (sin controles).
+ *  - CLIENTES: ingreso neto, horas y precio por hora; margen ESTIMADO con el costo medio por hora.
+ *  - BASE DEL SIMULADOR (último mes con resultado completo).
+ */
+
+export type Naturaleza = 'real' | 'estimado' | 'provisionado' | 'proyectado' | 'falta'
+/** Importes en centavos. Las HORAS van en centésimas de hora (×100) para usar el mismo tipo. */
+export interface Valor { v: number | null; nat: Naturaleza; fuente: string }
+
+export interface FilaResumen { mes: string; banco: string; categoria: string | null; tratamiento: string; estado: string; cantidad: number; total_c: number }
+export interface FilaHistorico { mes: string; ambito: 'flujo' | 'resultado' | 'respaldo'; banco: string | null; concepto: string; valor_c: number; naturaleza: string; fuente: string }
+export interface Parametro { mes: string; clave: string; valor: number; naturaleza: string }
+export interface Comprobante { mes: string; cliente: string; tipo: number; neto_c: number; total_c: number }
+export interface Remito { mes: string; cliente: string; importe_c: number }
+export interface HorasCliente { mes: string; cliente: string; horas: number }
+export interface Liquidacion { mes: string; neto_c: number; imponible_c: number; no_imponible_c: number }
+
+export interface Entrada {
+  resumen: FilaResumen[]; historico: FilaHistorico[]; parametros: Parametro[]
+  comprobantes: Comprobante[]; remitos: Remito[]; horasCliente: HorasCliente[]; horasMes: { mes: string; horas: number }[]
+  liquidaciones: Liquidacion[]
+}
+
+/** Categorías que forman la ESTRUCTURA (gastos reales del mes que no son sueldos, cargas ni impuestos). */
+export const ESTRUCTURA = ['PROVEEDORES', 'TARJETA DE CRÉDITO', 'SERVICIOS', 'SEGUROS', 'HONORARIOS', 'GASTOS BANCARIOS', 'OTROS GASTOS', 'MOVILIDAD', 'EFECTIVO']
+const NC = new Set([3, 8, 203, 13, 53, 113]) // notas de crédito A, B, FCE A…
+const B = new Set([6, 7, 8, 206, 207, 208]) // comprobantes B: total ÷ 1,21
+export const TASA_IIBB = 0.045
+
+/** Ingreso neto de un comprobante según el criterio vigente (A y FCE: neto; B: total ÷ 1,21; NC resta). */
+export function netoComprobante(c: Pick<Comprobante, 'tipo' | 'neto_c' | 'total_c'>): number {
+  const base = B.has(c.tipo) ? Math.round(c.total_c / 1.21) : c.neto_c
+  return NC.has(c.tipo) ? -Math.abs(base) : base
+}
+
+const sumar = <T>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
+const r2 = (x: number) => Math.round(x * 100) / 100
+
+export interface MesFlujo {
+  mes: string; fuente: 'extractos' | 'historico' | 'sin_datos'
+  cobros: number; pagosOperativos: number; flujoOperativo: number
+  inversiones: number; traspasos: number; socios: number; personales: number; deudaVieja: number; pendientes: number; pendientesCant: number
+  porCategoria: { categoria: string; total: number }[]
+}
+
+export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico'>): MesFlujo {
+  const filas = e.resumen.filter((f) => f.mes === mes)
+  const base: MesFlujo = { mes, fuente: 'sin_datos', cobros: 0, pagosOperativos: 0, flujoOperativo: 0, inversiones: 0, traspasos: 0, socios: 0, personales: 0, deudaVieja: 0, pendientes: 0, pendientesCant: 0, porCategoria: [] }
+  if (filas.length) {
+    const porCat = new Map<string, number>()
+    for (const f of filas) {
+      const t = Number(f.total_c)
+      if (f.estado === 'bandeja') { base.pendientes += t; base.pendientesCant += f.cantidad; continue }
+      if (f.tratamiento === 'traspaso_propio') { base.traspasos += t; continue }
+      if (f.tratamiento === 'inversion') { base.inversiones += t; continue }
+      if (f.tratamiento === 'socio') { base.socios += t; continue }
+      if (f.tratamiento === 'personal') base.personales += t
+      if (f.tratamiento === 'deuda_vieja') base.deudaVieja += t
+      if (f.categoria === 'COBROS' || (t > 0 && f.tratamiento === 'operativo')) base.cobros += t
+      else base.pagosOperativos += t
+      porCat.set(f.categoria ?? 'SIN CATEGORÍA', (porCat.get(f.categoria ?? 'SIN CATEGORÍA') ?? 0) + t)
+    }
+    base.fuente = 'extractos'
+    base.flujoOperativo = base.cobros + base.pagosOperativos
+    base.porCategoria = Array.from(porCat, ([categoria, total]) => ({ categoria, total })).sort((a, b) => a.total - b.total)
+    return base
+  }
+  const h = e.historico.filter((x) => x.mes === mes && x.ambito === 'flujo' && x.banco === 'consolidado')
+  if (!h.length) return base
+  base.fuente = 'historico'
+  for (const x of h) {
+    const t = Number(x.valor_c)
+    if (x.concepto === 'FLUJO OPERATIVO') { base.flujoOperativo = t; continue }
+    if (x.concepto === 'INVERSIONES NETAS') { base.inversiones = t; continue }
+    if (x.concepto === 'VEHÍCULOS / SOCIOS') { base.socios = t; continue }
+    if (x.concepto === 'COBROS') base.cobros = t
+    else base.pagosOperativos += t
+    if (x.concepto === 'POSIBLES GASTOS PERSONALES') base.personales = t
+    if (x.concepto === 'PLANES AFIP') base.deudaVieja = t
+    base.porCategoria.push({ categoria: x.concepto, total: t })
+  }
+  if (!h.some((x) => x.concepto === 'FLUJO OPERATIVO')) base.flujoOperativo = base.cobros + base.pagosOperativos
+  base.porCategoria.sort((a, b) => a.total - b.total)
+  return base
+}
+
+export interface MesResultado {
+  mes: string
+  ingresos: Valor; sueldos: Valor; extras: Valor; cargas: Valor; aguinaldo: Valor; otros: Valor; estructura: Valor; drei: Valor; iibb: Valor
+  costo: number | null; resultado: number | null; margen: number | null; horas: Valor
+  precioHora: number | null; costoHora: number | null; completo: boolean
+  /** Resultado informado por un análisis manual (cuando no se pueden reconstruir los componentes). */
+  resultadoHistorico: number | null
+}
+
+const V = (v: number | null, nat: Naturaleza, fuente: string): Valor => ({ v, nat, fuente })
+const NADA = (fuente = 'sin dato'): Valor => V(null, 'falta', fuente)
+const natDe = (s: string): Naturaleza => (['real', 'estimado', 'provisionado', 'proyectado'].includes(s) ? (s as Naturaleza) : 'estimado')
+
+export function resultadoDelMes(mes: string, e: Entrada, flujo: MesFlujo, tasaCargasPrevia: number | null): MesResultado {
+  const par = (k: string) => e.parametros.find((p) => p.mes === mes && p.clave === k)
+  const his = (k: string) => e.historico.find((h) => h.mes === mes && h.ambito === 'resultado' && h.concepto === k)
+  const pv = (k: string, h: string, fuente: string): Valor | null => {
+    const p = par(k); if (p) return V(p.valor * 100, natDe(p.naturaleza), 'cargado por el titular')
+    const x = his(h); if (x) return V(Number(x.valor_c), natDe(x.naturaleza), x.fuente || fuente)
+    return null
+  }
+  // Ingresos devengados por mes de servicio: comprobantes + remitos; o el valor del análisis.
+  const comps = e.comprobantes.filter((c) => c.mes === mes)
+  const rem = e.remitos.filter((r) => r.mes === mes)
+  const ingresos = pv('facturado_neto', 'INGRESOS', 'análisis') ?? (comps.length
+    ? V(sumar(comps, netoComprobante) + sumar(rem, (r) => r.importe_c), 'real', 'Facturación (comprobantes por mes de servicio) + remitos')
+    : NADA('sin comprobantes del mes'))
+  const liq = e.liquidaciones.find((l) => l.mes === mes)
+  const sueldos = pv('sueldo_neto', 'SUELDO NETO', 'análisis') ?? (liq ? V(liq.neto_c, 'real', 'Liquidación (resultado de Visual vigente)') : NADA('liquidación del mes sin importar'))
+  const extras = pv('extras', 'EXTRAS', 'análisis') ?? NADA('cargar «extras» del mes')
+  let cargas = pv('f931', 'CARGAS', 'análisis')
+  if (!cargas) cargas = sueldos.v != null && tasaCargasPrevia != null ? V(Math.round(sueldos.v * tasaCargasPrevia), 'estimado', `tasa del último F.931 real (${r2(tasaCargasPrevia * 100)} %) × sueldo neto`) : NADA('falta el F.931')
+  const aguinaldo = pv('aguinaldo', 'AGUINALDO', 'análisis') ?? NADA('importe manual del titular')
+  const otros = pv('otros_haberes', 'OTROS HABERES', 'análisis') ?? NADA('cargar «otros haberes»')
+  const estCat = flujo.fuente === 'extractos' ? -sumar(flujo.porCategoria.filter((c) => ESTRUCTURA.includes(c.categoria)), (c) => c.total) : null
+  const estructura = pv('estructura', 'ESTRUCTURA', 'análisis') ?? (estCat != null ? V(estCat, 'real', 'gastos reales del mes en los extractos') : NADA('sin extractos del mes'))
+  const dreiBanco = flujo.fuente === 'extractos' ? -sumar(e.resumen.filter((f) => f.mes === mes && /DREI/i.test(f.categoria ?? '')), (f) => Number(f.total_c)) : null
+  const drei = pv('drei', 'DREI', 'análisis') ?? (dreiBanco ? V(dreiBanco, 'real', 'débitos DReI del mes') : NADA('sin débitos DReI del mes'))
+  const iibb = pv('iibb', 'IIBB', 'análisis') ?? (ingresos.v != null ? V(Math.round(ingresos.v * TASA_IIBB), 'estimado', 'calculado: 4,5 % de los ingresos (criterio del análisis)') : NADA())
+  const horasMes = e.horasMes.find((h) => h.mes === mes)?.horas
+  const horas = pv('horas', 'HORAS', 'análisis') ?? (horasMes ? V(horasMes * 100, 'real', 'horas facturadas del mes') : NADA())
+  const comp = [sueldos, extras, cargas, aguinaldo, otros, estructura, drei, iibb]
+  const completo = ingresos.v != null && sueldos.v != null && cargas.v != null && estructura.v != null
+  const costo = completo ? sumar(comp, (c) => c.v ?? 0) : null
+  const resultado = completo && costo != null ? ingresos.v! - costo : null
+  const h = horas.v != null ? horas.v / 100 : null
+  const rh = his('RESULTADO')
+  return {
+    mes, ingresos, sueldos, extras, cargas, aguinaldo, otros, estructura, drei, iibb, horas,
+    costo, resultado, margen: resultado != null && ingresos.v ? resultado / ingresos.v : null,
+    precioHora: ingresos.v != null && h ? ingresos.v / h : null, costoHora: costo != null && h ? costo / h : null,
+    completo, resultadoHistorico: rh ? Number(rh.valor_c) : null,
+  }
+}
+
+export interface ClienteMes { mes: string; cliente: string; ingresos: number; horas: number | null; precioHora: number | null; margenEstimado: number | null; bajoEquilibrio: boolean | null }
+
+export function clientesDelMes(mes: string, e: Entrada, costoHora: number | null): ClienteMes[] {
+  const porCli = new Map<string, number>()
+  for (const c of e.comprobantes.filter((x) => x.mes === mes)) porCli.set(c.cliente, (porCli.get(c.cliente) ?? 0) + netoComprobante(c))
+  for (const r of e.remitos.filter((x) => x.mes === mes)) porCli.set(r.cliente, (porCli.get(r.cliente) ?? 0) + r.importe_c)
+  return Array.from(porCli, ([cliente, ingresos]) => {
+    const h = e.horasCliente.filter((x) => x.mes === mes && x.cliente === cliente).reduce((a, x) => a + x.horas, 0) || null
+    const precioHora = h ? ingresos / h : null
+    const margenEstimado = precioHora && costoHora ? (precioHora - costoHora) / precioHora : null
+    return { mes, cliente, ingresos, horas: h, precioHora, margenEstimado, bajoEquilibrio: margenEstimado == null ? null : margenEstimado < 0 }
+  }).sort((a, b) => b.ingresos - a.ingresos)
+}
+
+/** Meses YYYY-MM-01 entre dos meses (inclusive). */
+export function mesesEntre(desde: string, hasta: string): string[] {
+  const out: string[] = []
+  let [a, m] = desde.slice(0, 7).split('-').map(Number)
+  const [ah, mh] = hasta.slice(0, 7).split('-').map(Number)
+  while (a < ah || (a === ah && m <= mh)) { out.push(`${a}-${String(m).padStart(2, '0')}-01`); m++; if (m > 12) { m = 1; a++ } }
+  return out
+}
+
+export function armarTablero(e: Entrada, desde: string, hasta: string) {
+  const meses = mesesEntre(desde, hasta)
+  const flujo = meses.map((m) => flujoDelMes(m, e))
+  const resultado: MesResultado[] = []
+  let tasa: number | null = null
+  for (let i = 0; i < meses.length; i++) {
+    const r = resultadoDelMes(meses[i], e, flujo[i], tasa)
+    if (r.cargas.nat === 'real' && r.cargas.v != null && r.sueldos.v) tasa = r.cargas.v / r.sueldos.v
+    resultado.push(r)
+  }
+  const clientes = meses.flatMap((m, i) => clientesDelMes(m, e, resultado[i].costoHora))
+  const ultimo = [...resultado].reverse().find((r) => r.completo && r.horas.v)
+  const liq = ultimo ? e.liquidaciones.find((l) => l.mes === ultimo.mes) : undefined
+  const fracRem = liq && liq.imponible_c + liq.no_imponible_c > 0 ? liq.imponible_c / (liq.imponible_c + liq.no_imponible_c) : 0.8
+  const baseSimulador = ultimo ? {
+    mes: ultimo.mes, fraccionRemunerativaSupuesta: !liq,
+    horas: ultimo.horas.v! / 100,
+    sueldoRem: (ultimo.sueldos.v ?? 0) * fracRem, sueldoNr: (ultimo.sueldos.v ?? 0) * (1 - fracRem),
+    extras: ultimo.extras.v ?? 0, cargas: ultimo.cargas.v ?? 0, aguinaldo: ultimo.aguinaldo.v ?? 0, otros: ultimo.otros.v ?? 0, indirecto: 0,
+    estructura: ultimo.estructura.v ?? 0,
+    tIibb: TASA_IIBB, tDrei: ultimo.ingresos.v ? (ultimo.drei.v ?? 0) / ultimo.ingresos.v : 0,
+  } : null
+  const respaldo = e.historico.filter((h) => h.ambito === 'respaldo')
+  return { meses, flujo, resultado, clientes, baseSimulador, respaldo }
+}

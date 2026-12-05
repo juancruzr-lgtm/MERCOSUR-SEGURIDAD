@@ -4,7 +4,7 @@ import { clienteTitular, errorBase, responder } from '../_comun'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
-const CLAVES = new Set(['aguinaldo', 'f931', 'fima_ars', 'fima_usd', 'cuenta_usd', 'mep', 'otros_haberes'])
+const CLAVES = new Set(['aguinaldo', 'f931', 'extras', 'otros_haberes', 'facturado_neto', 'sueldo_neto', 'estructura', 'drei', 'iibb', 'horas', 'fima_ars', 'fima_usd', 'cuenta_usd', 'mep'])
 const NAT = new Set(['real', 'estimado', 'provisionado', 'proyectado'])
 
 export async function POST(req: NextRequest) {
