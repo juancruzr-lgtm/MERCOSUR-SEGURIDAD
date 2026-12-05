@@ -79,4 +79,16 @@ describe('tablero', () => {
     e.historico = [{ mes: '2026-10-01', ambito: 'resultado', banco: 'consolidado', concepto: 'INGRESOS', valor_c: 2094000000, naturaleza: 'real', fuente: 'análisis de octubre' }]
     expect(armarTablero(e, '2026-10-01', '2026-10-01').resultado[0].ingresos).toMatchObject({ v: 2094000000, fuente: 'análisis de octubre' })
   })
+
+  it('mes de facturación todavía abierto: ingresos parciales (estimado) y mes incompleto', () => {
+    const e = vacia()
+    e.comprobantes = [{ mes: '2026-10-01', cliente: 'A', tipo: 1, neto_c: 100, total_c: 121, deducido: true }, { mes: '2026-11-01', cliente: 'A', tipo: 1, neto_c: 50, total_c: 60 }]
+    e.liquidaciones = [{ mes: '2026-11-01', neto_c: 10, imponible_c: 10, no_imponible_c: 0 }]
+    e.facturacionAbiertaDesde = '2026-11-01'
+    const [oct, nov] = armarTablero(e, '2026-10-01', '2026-11-01').resultado
+    expect(oct.ingresos).toMatchObject({ v: 100, nat: 'real' })
+    expect(oct.ingresos.fuente).toMatch(/sin período/)
+    expect(nov.ingresos).toMatchObject({ v: 50, nat: 'estimado' })
+    expect(nov.completo).toBe(false)
+  })
 })

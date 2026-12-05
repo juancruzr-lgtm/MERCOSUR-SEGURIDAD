@@ -11,6 +11,8 @@ export const dynamic = 'force-dynamic'
 export const maxDuration = 60
 
 const mesDe = (d: string | null | undefined) => (d ? `${d.slice(0, 7)}-01` : null)
+// Se factura a mes vencido: sin período informado, el servicio es del mes anterior a la emisión.
+const mesAnterior = (m: string) => { const [a, b] = m.split('-').map(Number); return b === 1 ? `${a - 1}-12-01` : `${a}-${String(b - 1).padStart(2, '0')}-01` }
 
 export async function GET(req: NextRequest) {
   const c = await clienteTitular(req, 'ver_tablero')
@@ -62,7 +64,8 @@ export async function GET(req: NextRequest) {
       resumen: resumen.map((r: any) => ({ mes: mesDe(r.mes)!, banco: banco.get(r.cuenta_id) ?? 'otro', categoria: r.categoria, tratamiento: r.tratamiento, estado: r.estado, cantidad: r.cantidad, total_c: Number(r.total_c) })),
       historico: historico.map((h: any) => ({ ...h, mes: mesDe(h.mes)!, valor_c: Number(h.valor_c) })),
       parametros: parametros.map((x: any) => ({ mes: mesDe(x.mes)!, clave: x.clave, valor: Number(x.valor), naturaleza: x.naturaleza })),
-      comprobantes: comps.map((x: any) => ({ mes: mesDe(x.servicio_desde ?? x.fecha_emision)!, cliente: x.fact_clientes ? cli(x.fact_clientes) : (x.receptor_nombre ?? 'Sin cliente'), tipo: x.tipo, neto_c: Number(x.neto_c ?? 0), total_c: Number(x.total_c ?? 0) })),
+      facturacionAbiertaDesde: mesDe(new Date(Date.now() - 10 * 864e5).toISOString())!,
+      comprobantes: comps.map((x: any) => ({ mes: x.servicio_desde ? mesDe(x.servicio_desde)! : mesAnterior(mesDe(x.fecha_emision)!), deducido: !x.servicio_desde, cliente: x.fact_clientes ? cli(x.fact_clientes) : (x.receptor_nombre ?? 'Sin cliente'), tipo: x.tipo, neto_c: Number(x.neto_c ?? 0), total_c: Number(x.total_c ?? 0) })),
       remitos: cargos.map((x: any) => ({ mes: mesDe(/^\d{4}-\d{2}/.test(x.periodo ?? '') ? x.periodo : x.fecha)!, cliente: cli(x.fact_clientes), importe_c: Number(x.importe_c) })),
       horasCliente: aprob.map((x: any) => ({ mes: mesDe(x.periodo_desde)!, cliente: cli(x.fact_contratos?.fact_clientes), horas: Number(x.minutos_facturar ?? x.minutos_aprobados ?? 0) / 60 })),
       horasMes: horasHist.map((x: any) => ({ mes: mesDe(x.mes)!, horas: Number(x.horas_total) })),
