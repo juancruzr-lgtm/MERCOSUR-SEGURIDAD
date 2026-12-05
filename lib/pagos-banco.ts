@@ -9,7 +9,7 @@
 // escrita a mano) menos lo ya registrado como pagado (JC 08/10). El CONCEPTO lo
 // pide Galicia: 1 = sueldos, 11 = extras.
 
-import { esCuentaGalicia, cbuValido, bancoDeCbu } from '@/lib/cuenta-banco'
+import { esCuentaGalicia, normalizarCuentaGalicia, cbuValido, bancoDeCbu } from '@/lib/cuenta-banco'
 
 // Código de concepto de Galicia por tipo de archivo.
 export const CONCEPTO_BANCO = { sueldos: 1, extras: 11 } as const
@@ -24,7 +24,7 @@ export interface ArchivoBanco {
 
 function mapRows(data: any[]): FilaBanco[] {
   return (data ?? []).map((r) => ({
-    cuenta: String(r.cuenta ?? '').trim(),
+    cuenta: normalizarCuentaGalicia(String(r.cuenta ?? '').trim()),
     nombre: String(r.nombre ?? '').trim(),
     importe: Math.round(Number(r.importe ?? 0) * 100) / 100,
     usuarioId: r.usuario_id ?? r.usuarioId ?? undefined,
@@ -62,7 +62,7 @@ export async function filasExtrasBanco(
   const r2 = (n: number) => Math.round(n * 100) / 100
   const conPendiente = extras.filter(e => e.pendiente > 0)
   const rows = conPendiente.filter(e => e.destino === 'galicia')
-    .map(e => ({ cuenta: String(e.cuenta ?? ''), nombre: e.nombre, importe: e.pendiente, usuarioId: e.usuarioId }))
+    .map(e => ({ cuenta: normalizarCuentaGalicia(String(e.cuenta ?? '')), nombre: e.nombre, importe: e.pendiente, usuarioId: e.usuarioId }))
   const excluidos = conPendiente.filter(e => e.destino !== 'galicia')
     .map(e => ({ cuenta: String(e.cuenta ?? ''), nombre: e.nombre, importe: e.pendiente, usuarioId: e.usuarioId, motivo: e.motivo }))
   return {

@@ -5,6 +5,13 @@
 // → se deja afuera y se avisa para pagarla por separado. (Caso ALMARA: CBU 072…)
 export const esCuentaGalicia = (c: string): boolean => /^\d{6,18}$/.test(c) && c.length !== 22
 
+// Galicia muestra las cuentas sin los ceros de la izquierda, así que a veces
+// quedan cargadas cortas (ej. 407097512209 en vez de 00407097512209). El archivo
+// de acreditación pide 14 dígitos, así que completamos con ceros adelante. No toca
+// CBU ni cuentas de otros bancos (sólo normaliza una cuenta de Galicia < 14).
+export const normalizarCuentaGalicia = (c: string): string =>
+  esCuentaGalicia(c) && c.length < 14 ? c.padStart(14, '0') : c
+
 // ── CBU / CVU (transferencias a otros bancos) ────────────────────────────────
 // 22 dígitos en dos bloques con dígito verificador cada uno (norma BCRA):
 // bloque 1 = entidad (3) + sucursal (4) + DV; bloque 2 = cuenta (13) + DV.
