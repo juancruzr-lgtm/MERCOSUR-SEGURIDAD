@@ -165,10 +165,14 @@ export function leerGaliciaCsv(texto: string): Lectura {
   const h = filas[iH].map(normH)
   const ix = (...res: RegExp[]) => { for (const re of res) { const k = h.findIndex((x) => re.test(x)); if (k >= 0) return k } return -1 }
   const c = { fecha: ix(/^fecha$/, /fecha/), desc: ix(/^descripcion$/, /descripcion/, /^concepto$/), deb: ix(/debito/), cred: ix(/credito/), imp: ix(/^importe$/), saldo: ix(/^saldo$/),
-    ley: h.map((x, k) => (/leyenda/.test(x) ? k : -1)).filter((k) => k >= 0) }
+    ley: h.map((x, k) => (/leyenda/.test(x) ? k : -1)).filter((k) => k >= 0), estado: ix(/^tipo de movimiento$/) }
   const out: MovLeido[] = []
+  let pendientes = 0
   for (let i = iH + 1; i < filas.length; i++) {
     const f = filas[i]; const fe = f[c.fecha]; if (!fe) continue
+    // «Pendiente» (p. ej. cheque 48 hs en proceso) todavía no es un movimiento de la cuenta: el banco lo
+    // imputa después, a veces con otra fecha. Se importa cuando aparezca como «Imputado».
+    if (c.estado >= 0 && /^pendiente/i.test((f[c.estado] ?? '').trim())) { pendientes++; continue }
     const p = fe.split(/[/-]/); if (p.length !== 3) { errores.push(`Fecha inválida en la fila ${i + 1}`); continue }
     const fecha = p[0].length === 4 ? `${p[0]}-${p[1]}-${p[2]}` : fechaIso(p[0], p[1], p[2])
     let importe: number
@@ -180,6 +184,7 @@ export function leerGaliciaCsv(texto: string): Lectura {
     const partes = [f[c.desc], ...c.ley.map((k) => f[k])].filter(Boolean)
     out.push({ fecha, importe, saldo, tipo: f[c.desc] ?? '', descripcion: partes.join(' | '), origenArchivo: 'galicia_csv' })
   }
+  if (pendientes) errores.push(`${pendientes} movimiento(s) «Pendiente» no se importan: entran cuando el banco los impute`)
   const movs = cronologico(out)
   const s = controlarSaldo(movs, errores)
   return { movimientos: movs, errores, control: { n: movs.length, okSaldo: s.ok, creditos: movs.filter((m) => m.importe > 0).reduce((a, m) => a + m.importe, 0),
