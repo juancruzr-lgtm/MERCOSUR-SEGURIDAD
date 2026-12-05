@@ -92,3 +92,16 @@ describe('tablero', () => {
     expect(nov.completo).toBe(false)
   })
 })
+
+describe('cobertura de extractos', () => {
+  it('un mes con Galicia de un solo día no es «extractos»; con el mes cubierto sí', async () => {
+    const { mesCubierto } = await import('@/lib/finanzas/tablero')
+    const cob = [{ banco: 'galicia', desde: '2026-09-30', hasta: '2026-11-25' }, { banco: 'galicia', desde: '2026-11-02', hasta: '2026-11-30' }]
+    expect(mesCubierto('2026-09-01', 'galicia', cob)).toBe(false)
+    expect(mesCubierto('2026-10-01', 'galicia', cob)).toBe(true)
+    expect(mesCubierto('2026-11-01', 'galicia', cob)).toBe(true)
+    expect(mesCubierto('2026-12-01', 'galicia', cob)).toBe(false)
+    const e = { resumen: [{ mes: '2026-09-01', banco: 'galicia', categoria: 'COBROS', tratamiento: 'operativo', estado: 'clasificado', cantidad: 1, total_c: 5 }], historico: [], parametros: [], comprobantes: [], remitos: [], horasCliente: [], horasMes: [], liquidaciones: [], cobertura: cob }
+    expect(armarTablero(e as any, '2026-09-01', '2026-09-01').flujo[0].fuente).toBe('extractos_parcial')
+  })
+})
