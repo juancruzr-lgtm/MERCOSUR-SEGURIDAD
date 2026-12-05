@@ -4,7 +4,7 @@
 import type { NextRequest } from 'next/server'
 import { createHash } from 'node:crypto'
 import { clienteTitular, errorBase, responder } from '../_comun'
-import { leerGaliciaCsv, leerGaliciaPdfTexto, leerListadoEcheqs, leerMunicipalBee, numeroChequeEnDescripcion, type Lectura } from '@/lib/finanzas/lectores'
+import { leerGaliciaCsv, leerGaliciaPdfTexto, leerListadoEcheqs, leerMunicipalBee, leerMunicipalPdfTexto, numeroChequeEnDescripcion, type Lectura } from '@/lib/finanzas/lectores'
 import { bloqueantes, prepararLote, metricas } from '@/lib/finanzas/importacion'
 import { proponerPares, MOTIVOS_PAREABLES, clasificar } from '@/lib/finanzas/clasificador'
 import { cifrador, reglasActivas } from '@/lib/finanzas/servidor'
@@ -61,10 +61,9 @@ export async function POST(req: NextRequest) {
   const banco = cuenta.banco === 'municipal' ? 'municipal' : 'galicia'
   let lectura: Lectura
   if (esPdf) {
-    if (banco !== 'galicia') return responder({ error: 'Del Banco Municipal se importa el CSV (BEE)' }, 400)
     const texto = String(form?.get('texto') ?? '')
     if (!texto) return responder({ error: 'No llegó el texto del PDF (lo extrae el navegador)' }, 400)
-    lectura = leerGaliciaPdfTexto(texto)
+    lectura = banco === 'municipal' ? leerMunicipalPdfTexto(texto) : leerGaliciaPdfTexto(texto)
   } else lectura = banco === 'municipal' ? leerMunicipalBee(decodificar(bytes, true)) : leerGaliciaCsv(decodificar(bytes))
   const malos = bloqueantes(lectura)
   if (!lectura.movimientos.length || malos.length) return responder({ error: 'El archivo no pasó los controles de lectura: no se importó nada', errores: malos.length ? malos : lectura.errores }, 400)

@@ -19,7 +19,7 @@ export interface MovLeido {
   tipo: string
   codigo?: string | null // Banco Municipal: código de operación
   comprobante?: string | null
-  origenArchivo: 'galicia_pdf' | 'galicia_csv' | 'municipal_csv'
+  origenArchivo: 'galicia_pdf' | 'galicia_csv' | 'municipal_csv' | 'municipal_pdf'
 }
 
 export interface Lectura {
@@ -219,6 +219,78 @@ export function leerMunicipalBee(texto: string): Lectura {
   const s = controlarSaldo(movs, errores)
   return { movimientos: movs, errores, control: { n: movs.length, okSaldo: s.ok, creditos: movs.filter((m) => m.importe > 0).reduce((a, m) => a + m.importe, 0),
     debitos: movs.filter((m) => m.importe < 0).reduce((a, m) => a + m.importe, 0), saldoInicial: s.saldoInicial, saldoFinal: s.saldoFinal } }
+}
+
+/**
+ * Banco Municipal: «Resumen de Cuenta Corriente» mensual en PDF (texto de pdf.js / pdftotext -raw).
+ *
+ * Cada movimiento empieza con «dd/mm/aaaa comprobante» y termina con «importe saldo»; el concepto
+ * ocupa 0 a 3 renglones y a veces queda pegado al importe o cortado por el pie de hoja. Por eso no
+ * se lee por renglones: se quitan encabezado y pie de cada hoja, se corta el texto en cada inicio
+ * de movimiento y de cada trozo se toman los DOS últimos importes. No hay columna de débito/crédito:
+ * el signo sale del saldo anterior (el del encabezado para el primero). Controles bloqueantes:
+ * saldo encadenado, saldo final y cantidades/importes del pie («Débitos / Créditos»).
+ */
+const IMP = /-?\d{1,3}(?:\.\d{3})*,\d{2}-?/g
+export function leerMunicipalPdfTexto(texto: string): Lectura {
+  const errores: string[] = []
+  const vacio = (e: string): Lectura => ({ movimientos: [], errores: [e], control: { n: 0, okSaldo: 0, creditos: 0, debitos: 0, saldoInicial: null, saldoFinal: null } })
+  let t = texto.replace(/\r/g, '')
+  const ant = t.match(/Saldo resumen anterior al:\s*\d{2}\/\d{2}\/\d{4}\s+(-?[\d.]+,\d{2}-?)/)
+  if (!/Resumen de Cuenta Corriente/.test(t) || !ant) return vacio('No parece un resumen de cuenta del Banco Municipal (no se encontró «Saldo resumen anterior al»)')
+  const saldoInicial = aCentavos(ant[1])
+  // Pie y encabezado de cada hoja (el encabezado se repite igual en todas).
+  t = t.replace(/C\.U\.I\.T\.:[\s\S]{0,160}?P.gina\s*\d+\s*\/\s*\d+/g, '\n')
+  t = t.replace(/Resumen de Cuenta Corriente[\s\S]*?Fecha\s+Comprobante\s+Concepto\s+D.bitos\s+Cr.ditos\s+Saldos/g, '\n')
+  // Fin de los movimientos: «Saldo: X» y el cuadro «Débitos / Créditos — Importe Cantidad Importe Cantidad».
+  const fin = t.match(/(?:^|\n)\s*Saldo:\s*(-?[\d.]+,\d{2}-?)/)
+  if (!fin || fin.index == null) return vacio('No se encontró la línea «Saldo:» al final de los movimientos')
+  const cuerpo = t.slice(0, fin.index)
+  const pie = t.slice(fin.index).match(/Importe\s+Cantidad\s+Importe\s+Cantidad\s+([\d.]+,\d{2})\s+(\d+)\s+([\d.]+,\d{2})\s+(\d+)/)
+  const saldoPie = aCentavos(fin[1])
+
+  const inicios = Array.from(cuerpo.matchAll(/(?:^|\s)(\d{2})\/(\d{2})\/(\d{4})\s+(\d{1,12})(?=\s)/g))
+  const movs: MovLeido[] = []
+  let saldo = saldoInicial, ok = 0
+  inicios.forEach((m, k) => {
+    const fecha = fechaIso(m[1], m[2], m[3])
+    const desde = m.index! + m[0].length
+    const trozo = cuerpo.slice(desde, k + 1 < inicios.length ? inicios[k + 1].index : cuerpo.length)
+    const imps = Array.from(trozo.matchAll(IMP))
+    if (imps.length < 2) { errores.push(`Movimiento sin importe el ${fecha}`); return }
+    const [mi, ms] = imps.slice(-2)
+    const importe = Math.abs(aCentavos(mi[0].replace(/-$/, '')))
+    const s = aCentavos(ms[0])
+    // Signo: el que encadena con el saldo anterior. Si ninguno encadena, error bloqueante.
+    let imp: number | null = null, sal = s
+    for (const cand of [s, -s]) {
+      if (saldo + importe === cand) { imp = importe; sal = cand; break }
+      if (saldo - importe === cand) { imp = -importe; sal = cand; break }
+    }
+    if (imp == null) { errores.push(`El saldo no cierra en el movimiento ${k + 1} (${fecha})`); imp = s - saldo >= 0 ? importe : -importe }
+    else ok++
+    saldo = sal
+    const lineas = trozo.slice(0, mi.index).split('\n').map((l) => l.trim().replace(/\s+/g, ' ')).filter(Boolean)
+    const primera = lineas[0] ?? ''
+    const cod = primera.match(/^(\d+)\s*-\s*\1\s*-\s*/)
+    const concepto = (cod ? primera.slice(cod[0].length) : primera).replace(/-\s*$/, '').trim()
+    const resto = lineas.slice(1).map((l) => l.replace(/-\s*$/, '').trim()).filter(Boolean)
+    movs.push({ fecha, importe: imp, saldo: sal, tipo: concepto, codigo: cod?.[1] ?? null, comprobante: m[4],
+      descripcion: [cod ? `${cod[1]} - ${concepto}` : concepto, ...resto].join(' | '), origenArchivo: 'municipal_pdf' })
+  })
+  const creditos = movs.filter((x) => x.importe > 0).reduce((a, x) => a + x.importe, 0)
+  const debitos = movs.filter((x) => x.importe < 0).reduce((a, x) => a + x.importe, 0)
+  if (saldo !== saldoPie) errores.push('El saldo final no coincide con el del resumen')
+  let totalesDelBanco: { creditos: number; debitos: number; saldo: number } | null = null
+  if (pie) {
+    const [dImp, dN, cImp, cN] = [aCentavos(pie[1]), Number(pie[2]), aCentavos(pie[3]), Number(pie[4])]
+    totalesDelBanco = { creditos: cImp, debitos: -dImp, saldo: saldoPie }
+    const nC = movs.filter((x) => x.importe > 0).length, nD = movs.filter((x) => x.importe < 0).length
+    if (cImp !== creditos || cN !== nC) errores.push(`El total de créditos no coincide con el del resumen (${nC} leídos, el banco dice ${cN})`)
+    if (dImp !== -debitos || dN !== nD) errores.push(`El total de débitos no coincide con el del resumen (${nD} leídos, el banco dice ${dN})`)
+  }
+  // Sin el cuadro del pie alcanza con el saldo encadenado de punta a punta (inicial del encabezado → «Saldo:»).
+  return { movimientos: movs, errores, control: { n: movs.length, okSaldo: ok, creditos, debitos, saldoInicial, saldoFinal: saldo, totalesDelBanco } }
 }
 
 /** Pone un archivo en orden cronológico (hay CSV del más nuevo al más viejo). En un solo día decide la continuidad del saldo. */
