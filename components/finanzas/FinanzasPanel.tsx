@@ -1,0 +1,97 @@
+'use client'
+/**
+ * Mis finanzas — espacio privado del titular (contenedor y navegación propia).
+ *
+ * Todo pasa por /api/finanzas/* (sesión del titular, sin caché, con constancia de acceso).
+ * Nada se guarda en el navegador: ni localStorage, ni sessionStorage, ni caché del service
+ * worker, ni el HTML de la página (los datos llegan sólo por API). El PDF se convierte a
+ * texto acá mismo. Nada se manda a servicios externos.
+ *
+ * Sin alertas ni evaluaciones sobre gastos personales, socios, aguinaldo ni DReI: se
+ * clasifican y se muestran como cualquier categoría (decisión del titular).
+ */
+import { useCallback, useEffect, useState } from 'react'
+import { Leyenda, api, cargarTablero, periodoPorDefecto, type Cuenta, type Destino, type Tablero } from './comun'
+import Resumen from './Resumen'
+import Flujo from './Flujo'
+import Resultado from './Resultado'
+import Clientes from './Clientes'
+import Simulador from './Simulador'
+import { AltaCuenta, Importar, Lista, Parametros, Reglas } from './Operacion'
+import { mesesEntre } from '@/lib/finanzas/tablero'
+
+export type Seccion = 'resumen' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
+const ANALISIS: Seccion[] = ['resumen', 'flujo', 'resultado', 'clientes', 'simulador']
+
+export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionInicial?: Seccion } = {}) {
+  const [seccion, setSeccion] = useState<Seccion>(seccionInicial)
+  const [estado, setEstado] = useState<{ bandeja: number; cuentas: Cuenta[] } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [periodo, setPeriodo] = useState(periodoPorDefecto)
+  const [tablero, setTablero] = useState<Tablero | null>(null)
+  const [errTablero, setErrTablero] = useState<string | null>(null)
+  const [cargando, setCargando] = useState(false)
+  const [destino, setDestino] = useState<Destino | null>(null)
+  const [version, setVersion] = useState(0)
+
+  const recargar = useCallback(() => { api('estado').then(setEstado).catch((e) => setError(e.message)); setVersion((v) => v + 1) }, [])
+  useEffect(recargar, [recargar])
+  useEffect(() => {
+    if (periodo.desde > periodo.hasta) return
+    let vivo = true
+    setCargando(true); setErrTablero(null)
+    cargarTablero(periodo.desde, periodo.hasta).then((t) => { if (vivo) setTablero(t) }).catch((e) => { if (vivo) setErrTablero(e.message) }).finally(() => { if (vivo) setCargando(false) })
+    return () => { vivo = false }
+  }, [periodo.desde, periodo.hasta, version])
+
+  const ir = (d: Destino) => { setDestino(d); setSeccion(d.seccion) }
+  const elegir = (s: Seccion) => { setDestino(null); setSeccion(s) }
+
+  if (error) return <div className="card" style={{ padding: 16 }}>{error}</div>
+  if (!estado) return <div className="card" style={{ padding: 16 }}>Cargando…</div>
+  const alias = new Map(estado.cuentas.map((c) => [c.id, c.alias]))
+  const menu: [Seccion, string][] = [
+    ['resumen', 'Resumen'], ['flujo', 'Flujo de caja'], ['resultado', 'Resultado y costos'], ['clientes', 'Clientes'], ['simulador', 'Simulador de paritaria'],
+    ['bandeja', `Pendientes (${estado.bandeja})`], ['movimientos', 'Movimientos'], ['importar', 'Importar'], ['reglas', 'Reglas'], ['parametros', 'Parámetros'],
+  ]
+  const analisis = ANALISIS.includes(seccion)
+  const drill = destino?.seccion === 'movimientos' ? destino : null
+  const precarga = destino?.seccion === 'parametros' ? destino : null
+
+  return (
+    <div style={{ display: 'grid', gap: 12, minWidth: 0, maxWidth: '100%' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+        <h2 style={{ margin: 0 }}>🔒 Mis finanzas</h2>
+        <span style={{ fontSize: 12, opacity: 0.7 }}>Sólo vos lo ves. Cada apertura queda registrada.</span>
+      </div>
+      <nav aria-label="Secciones de Mis finanzas" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2, flexWrap: 'wrap' }}>
+        {menu.map(([k, t]) => <button key={k} className={seccion === k ? 'btn btn-primary' : 'btn'} aria-current={seccion === k ? 'page' : undefined} style={{ whiteSpace: 'nowrap' }} onClick={() => elegir(k)}>{t}</button>)}
+      </nav>
+      {(analisis || seccion === 'parametros') && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <label style={{ fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }}>Desde <input type="month" value={periodo.desde} max={periodo.hasta} onChange={(e) => e.target.value && setPeriodo({ ...periodo, desde: e.target.value })} /></label>
+          <label style={{ fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }}>Hasta <input type="month" value={periodo.hasta} min={periodo.desde} onChange={(e) => e.target.value && setPeriodo({ ...periodo, hasta: e.target.value })} /></label>
+          <button className="btn" onClick={() => setPeriodo(periodoPorDefecto())}>Últimos 12 meses</button>
+          {cargando && <span style={{ fontSize: 12, opacity: 0.7 }}>Actualizando…</span>}
+          {analisis && <Leyenda />}
+        </div>
+      )}
+      {estado.cuentas.length === 0 && <AltaCuenta onListo={recargar} />}
+      {analisis && (errTablero ? <div className="card" style={{ padding: 12 }}>{errTablero}</div>
+        : !tablero ? <div className="card" style={{ padding: 12 }}>Cargando…</div>
+        : <div style={{ display: 'grid', gap: 12, opacity: cargando ? 0.6 : 1, transition: 'opacity .2s' }}>
+            {tablero.avisos.length > 0 && <div style={{ fontSize: 12, opacity: 0.75 }}>{tablero.avisos.join(' · ')}</div>}
+            {seccion === 'resumen' && <Resumen t={tablero} bandeja={estado.bandeja} />}
+            {seccion === 'flujo' && <Flujo t={tablero} ir={ir} />}
+            {seccion === 'resultado' && <Resultado t={tablero} ir={ir} />}
+            {seccion === 'clientes' && <Clientes t={tablero} />}
+            {seccion === 'simulador' && <Simulador t={tablero} />}
+          </div>)}
+      {seccion === 'bandeja' && <Lista estadoFiltro="bandeja" alias={alias} onCambio={recargar} />}
+      {seccion === 'movimientos' && <Lista key={drill ? JSON.stringify(drill) : 'libre'} alias={alias} onCambio={recargar} inicial={drill ?? undefined} />}
+      {seccion === 'importar' && <Importar cuentas={estado.cuentas} onListo={recargar} />}
+      {seccion === 'reglas' && <Reglas />}
+      {seccion === 'parametros' && <Parametros key={precarga ? `${precarga.mes}-${precarga.clave}` : 'libre'} meses={mesesEntre(`${periodo.desde}-01`, `${periodo.hasta}-01`)} precarga={precarga} onGuardado={recargar} />}
+    </div>
+  )
+}

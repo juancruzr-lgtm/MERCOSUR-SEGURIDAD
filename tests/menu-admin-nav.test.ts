@@ -19,6 +19,7 @@ const CLAVES: Array<keyof PermisosMenuAdmin> = [
 /** Ítems agregados después de la reagrupación: no existían en el menú anterior. */
 const NUEVOS: Record<string, (p: PermisosMenuAdmin) => boolean> = {
   costos_supervision: p => p.veCostosSupervision,
+  finanzas_privado: p => Boolean(p.finanzasTitular),
 }
 
 /** Todas las combinaciones de permisos (2^13 = 8192). */
@@ -80,7 +81,7 @@ const GRUPO_ESPERADO: Record<string, string> = {
   supervisiones: 'Supervisión', salidas_anticipadas: 'Supervisión', supervisores_guardia: 'Supervisión',
   evaluacion_supervisores: 'Supervisión', protocolos: 'Supervisión',
   gestion_administracion: 'Administración', reportes: 'Administración',
-  liquidacion: 'Finanzas', facturacion: 'Finanzas',
+  liquidacion: 'Finanzas', facturacion: 'Finanzas', finanzas_privado: 'Finanzas',
   tablero_gerencia: 'Gerencia', costos_supervision: 'Gerencia',
   servicios_objetivo: 'Configuración', turnos_base: 'Configuración', configuracion_guiada: 'Configuración',
   checklists: 'Configuración', zonas_operativas: 'Configuración', referencias_ia: 'Configuración',
@@ -121,6 +122,12 @@ describe('menú admin por grupos', () => {
       }
     }
     expect(distintas).toBe(0)
+  })
+
+  it('Mis finanzas: sólo el titular (la base); ni Gerencia ni admin pleno con todos los permisos', () => {
+    const ids = (p: PermisosMenuAdmin) => construirNavAdmin(p).flatMap(s => s.items.map(i => i.id))
+    expect(ids(TODO)).not.toContain('finanzas_privado')
+    expect(ids({ ...NADA, finanzasTitular: true })).toContain('finanzas_privado')
   })
 
   it('nombres: sólo cambian Programación y Turnos Base', () => {

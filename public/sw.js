@@ -25,6 +25,9 @@ const RUTAS_SIN_CACHE = [
   '/realtime/v1/',
   '/functions/v1/',
   '/api/',
+  // Espacio privado de Finanzas (titular): ni la página ni sus respuestas RSC se guardan.
+  '/dashboard/finanzas',
+  '/finanzas',
   // Archivos con hash: ya los guarda la caché HTTP del navegador (immutable).
   // Duplicarlos acá sólo ocupaba espacio y no se borraba nunca.
   '/_next/static/',

@@ -1,0 +1,73 @@
+// Tablero del titular: flujo, resultado devengado, clientes, base del simulador.
+// Lee las tablas privadas (fin_*) y, sólo para calcular ingresos, horas y sueldos, las de
+// Facturación y Liquidación CON LA SESIÓN DEL TITULAR (sus permisos de siempre; no se tocan).
+import type { NextRequest } from 'next/server'
+import { clienteTitular, errorBase, responder } from '../_comun'
+import { fetchPaginado } from '@/lib/fetch-paginado'
+import { armarTablero, type Entrada } from '@/lib/finanzas/tablero'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+
+const mesDe = (d: string | null | undefined) => (d ? `${d.slice(0, 7)}-01` : null)
+
+export async function GET(req: NextRequest) {
+  const c = await clienteTitular(req, 'ver_tablero')
+  if ('respuesta' in c) return c.respuesta
+  const p = req.nextUrl.searchParams
+  const hoy = new Date().toISOString().slice(0, 7)
+  const desde = `${(p.get('desde') ?? `${Number(hoy.slice(0, 4)) - 1}-${hoy.slice(5, 7)}`).slice(0, 7)}-01`
+  const hasta = `${(p.get('hasta') ?? hoy).slice(0, 7)}-01`
+  const finHasta = new Date(Date.parse(hasta) + 32 * 864e5).toISOString().slice(0, 8) + '01'
+  const db = c.db
+  const avisos: string[] = []
+  // Las fuentes de otras secciones son opcionales: si alguna no se puede leer, el tablero sigue y lo avisa.
+  const opcional = async <T,>(nombre: string, f: () => Promise<T[]>): Promise<T[]> => {
+    try { return await f() } catch { avisos.push(`No se pudo leer ${nombre}`); return [] }
+  }
+  try {
+    const { data: cuentas, error } = await db.from('fin_cuentas').select('id, banco')
+    if (error) return errorBase(error)
+    const banco = new Map((cuentas ?? []).map((x: any) => [x.id, x.banco]))
+    const [resumen, historico, parametros] = await Promise.all([
+      fetchPaginado<any>((a, b) => db.from('fin_resumen_mes').select('*').gte('mes', desde).lt('mes', finHasta).order('mes').range(a, b)),
+      fetchPaginado<any>((a, b) => db.from('fin_historico').select('mes, ambito, banco, concepto, valor_c, naturaleza, fuente').gte('mes', desde).lt('mes', finHasta).order('mes').range(a, b)),
+      fetchPaginado<any>((a, b) => db.from('fin_parametros_mes').select('mes, clave, valor, naturaleza').gte('mes', desde).lt('mes', finHasta).order('mes').range(a, b)),
+    ])
+    const emisionDesde = new Date(Date.parse(desde) - 62 * 864e5).toISOString().slice(0, 10)
+    const emisionHasta = new Date(Date.parse(finHasta) + 62 * 864e5).toISOString().slice(0, 10)
+    const [comps, cargos, aprob, horasHist, periodos] = await Promise.all([
+      opcional('la facturación', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes')
+        .select('tipo, neto_c, total_c, servicio_desde, fecha_emision, fact_clientes(razon_social), receptor_nombre')
+        .eq('ambiente', 'produccion').is('archivado_at', null).gte('fecha_emision', emisionDesde).lt('fecha_emision', emisionHasta).order('id').range(a, b))),
+      opcional('los remitos', () => fetchPaginado<any>((a, b) => db.from('fact_cargos').select('fecha, periodo, importe_c, fact_clientes(razon_social)')
+        .is('anulado_at', null).gte('fecha', emisionDesde).lt('fecha', emisionHasta).order('id').range(a, b))),
+      opcional('las horas aprobadas', () => fetchPaginado<any>((a, b) => db.from('fact_horas_aprobaciones')
+        .select('periodo_desde, minutos_aprobados, minutos_facturar, fact_contratos(fact_clientes(razon_social))')
+        .is('anulado_at', null).gte('periodo_desde', desde).lt('periodo_desde', finHasta).order('id').range(a, b))),
+      opcional('las horas facturadas', () => fetchPaginado<any>((a, b) => db.from('fact_horas_historicas').select('mes, horas_total')
+        .gte('mes', desde.slice(0, 7)).lte('mes', hasta.slice(0, 7)).order('mes').range(a, b))),
+      opcional('la liquidación', () => fetchPaginado<any>((a, b) => db.from('liquidacion_periodo').select('id, mes, liquidacion_resultado_visual(id, vigente)')
+        .gte('mes', desde.slice(0, 7)).lte('mes', hasta.slice(0, 10)).order('mes').range(a, b))),
+    ])
+    const vigentes = periodos.flatMap((pp: any) => (pp.liquidacion_resultado_visual ?? []).filter((v: any) => v.vigente).map((v: any) => ({ id: v.id, mes: mesDe(pp.mes)! })))
+    const liquidaciones = await opcional('el resultado de la liquidación', async () => Promise.all(vigentes.map(async (v) => {
+      const filas = await fetchPaginado<any>((a, b) => db.from('liquidacion_resultado_fila').select('neto, imponible, no_imponible').eq('resultado_id', v.id).order('id').range(a, b))
+      const s = (k: string) => Math.round(filas.reduce((x, f) => x + Number(f[k] ?? 0), 0) * 100)
+      return { mes: v.mes, neto_c: s('neto'), imponible_c: s('imponible'), no_imponible_c: s('no_imponible') }
+    })))
+    const cli = (x: any) => x?.razon_social ?? 'Sin cliente'
+    const entrada: Entrada = {
+      resumen: resumen.map((r: any) => ({ mes: mesDe(r.mes)!, banco: banco.get(r.cuenta_id) ?? 'otro', categoria: r.categoria, tratamiento: r.tratamiento, estado: r.estado, cantidad: r.cantidad, total_c: Number(r.total_c) })),
+      historico: historico.map((h: any) => ({ ...h, mes: mesDe(h.mes)!, valor_c: Number(h.valor_c) })),
+      parametros: parametros.map((x: any) => ({ mes: mesDe(x.mes)!, clave: x.clave, valor: Number(x.valor), naturaleza: x.naturaleza })),
+      comprobantes: comps.map((x: any) => ({ mes: mesDe(x.servicio_desde ?? x.fecha_emision)!, cliente: x.fact_clientes ? cli(x.fact_clientes) : (x.receptor_nombre ?? 'Sin cliente'), tipo: x.tipo, neto_c: Number(x.neto_c ?? 0), total_c: Number(x.total_c ?? 0) })),
+      remitos: cargos.map((x: any) => ({ mes: mesDe(/^\d{4}-\d{2}/.test(x.periodo ?? '') ? x.periodo : x.fecha)!, cliente: cli(x.fact_clientes), importe_c: Number(x.importe_c) })),
+      horasCliente: aprob.map((x: any) => ({ mes: mesDe(x.periodo_desde)!, cliente: cli(x.fact_contratos?.fact_clientes), horas: Number(x.minutos_facturar ?? x.minutos_aprobados ?? 0) / 60 })),
+      horasMes: horasHist.map((x: any) => ({ mes: mesDe(x.mes)!, horas: Number(x.horas_total) })),
+      liquidaciones,
+    }
+    return responder({ desde, hasta, avisos, ...armarTablero(entrada, desde, hasta) })
+  } catch (e: any) { return errorBase(e) }
+}

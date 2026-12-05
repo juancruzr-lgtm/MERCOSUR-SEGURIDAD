@@ -68,9 +68,12 @@ export async function POST(req: NextRequest) {
     if (l.errores.some(e => e.motivo.startsWith('El saldo no cierra'))) {
       return responder({ error: 'El saldo del extracto no cierra línea a línea; no se importó nada', errores: l.errores }, 400)
     }
-    const { data, error } = await c.usuario.rpc('fact_extracto_importar', { p_cuenta_id: cuentaId, p_nombre: nombre, p_sha256: sha, p_documento_id: null, p_filas: l.filas })
+    // Los débitos (sueldos, retiros, compras, socios…) no se guardan en Cobranzas: viven sólo en el
+    // espacio privado de Finanzas. El saldo ya se verificó arriba con el extracto completo.
+    const creditos = l.filas.filter(f => f.importe_c > 0)
+    const { data, error } = await c.usuario.rpc('fact_extracto_importar', { p_cuenta_id: cuentaId, p_nombre: nombre, p_sha256: sha, p_documento_id: null, p_filas: creditos })
     if (error) return errorRpc(error)
-    return responder({ ...(data as object), errores: l.errores, saldo_verificado: l.saldoVerificado })
+    return responder({ ...(data as object), errores: l.errores, saldo_verificado: l.saldoVerificado, debitos_omitidos: l.filas.length - creditos.length })
   }
   return responder({ error: 'Tipo de importación inválido' }, 400)
 }

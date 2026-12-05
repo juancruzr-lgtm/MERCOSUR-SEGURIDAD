@@ -131,6 +131,7 @@ import SalidasAnticipadasPanel from '@/components/supervisiones/SalidasAnticipad
 import EvaluacionSupervisoresPanel from '@/components/supervisiones/EvaluacionSupervisoresPanel'
 import EvaluacionVigiladoresAvance from '@/components/desempeno/EvaluacionVigiladoresAvance'
 import { useAccesoLegajoSupervisores } from '@/components/supervisiones/useAccesoLegajoSupervisores'
+import { useTitularFinanzas } from '@/components/finanzas/useTitularFinanzas'
 // Mismo panel de configuración que usa el legajo del objetivo. Se monta también
 // en la solapa Rondas para poder editar rondas y puntos sin entrar objetivo por
 // objetivo. No es un editor nuevo: es el que ya existía.
@@ -193,6 +194,8 @@ const AsistenciaMap = dynamic(() => import('@/components/asistencia/AsistenciaMa
 
 // Tablero de Gerencia: oculto salvo NEXT_PUBLIC_TABLERO_GERENCIA=1 (vista previa, sin envíos).
 const TableroGerenciaPanel = dynamic(() => import('@/components/tablero-gerencia/TableroGerenciaInicio'), { ssr: false })
+// Mis finanzas: espacio privado del titular (fin_titulares). Datos sólo por /api/finanzas, nunca en el HTML.
+const FinanzasPanel = dynamic(() => import('@/components/finanzas/FinanzasPanel'), { ssr: false })
 const ConfiguracionGuiadaPanel = dynamic(() => import('@/components/configuracion-guiada/ConfiguracionGuiadaPanel'), { ssr: false })
 const TableroAdministracionPanel = dynamic(() => import('@/components/gestion-admin/TableroAdministracionPanel'), { ssr: false })
 const PaginaGps = dynamic(() => import('@/components/gps/PaginaGps'), {
@@ -14578,6 +14581,8 @@ export default function AppPage({ perfilInicial }: { perfilInicial?: Usuario | n
   // Legajos y evaluaciones de supervisores: sólo la lista de autorizaciones
   // individuales de la base, independiente del cargo (JC 19/10).
   const veLegajoSupervisores = useAccesoLegajoSupervisores(user)
+  // Mis finanzas: lo decide la base (titular único); ningún puesto ni admin pleno alcanza.
+  const finanzasTitular = useTitularFinanzas(user?.id)
 
   const cargarDatosAdmin = useCallback(async (sujeto?: { rol?: string | null; puesto_organizacional?: string | null } | null) => {
     setLoading(true)
@@ -14873,6 +14878,7 @@ const esGuardia = esRolGuardia(user.rol)
     configuracionGuiadaVisible: configuracionGuiadaVisible(),
     gestionAdministracionVisible: gestionAdministracionVisible(),
     veCostosSupervision: esGerenciaReal(user) || esAdminPleno(user),
+    finanzasTitular,
   })
 
   // Secciones que esta persona puede abrir por URL: las del menú y los accesos
@@ -14885,7 +14891,7 @@ const esGuardia = esRolGuardia(user.rol)
   ])
   // Evaluación de supervisores se habilita con una consulta a la base: mientras
   // no responde no se manda al Panel (la pantalla igual no se dibuja sin permiso).
-  const seccionesPendientes = new Set<string>(veLegajoSupervisores ? [] : ['evaluacion_supervisores'])
+  const seccionesPendientes = new Set<string>([...(veLegajoSupervisores ? [] : ['evaluacion_supervisores']), ...(finanzasTitular ? [] : ['finanzas_privado'])])
 
   const novedadesUrgentes = novedades.filter(n => n.prioridad === 'urgente' && n.estado !== 'resuelta').length
   const modoMenu = modoMenuAdmin(esPantallaChicaAdmin, menuColapsado)
@@ -15010,6 +15016,7 @@ const esGuardia = esRolGuardia(user.rol)
               )}
               {page === 'evaluacion_supervisores' && veLegajoSupervisores && <EvaluacionSupervisoresPanel verRanking={veLegajoSupervisores} />}
               {page === 'costos_supervision' && (esGerenciaReal(user) || esAdminPleno(user)) && <CostosSupervisionPanel />}
+              {page === 'finanzas_privado' && finanzasTitular && <FinanzasPanel />}
               {page === 'salidas_anticipadas' && (
                 <SalidasAnticipadasPanel />
               )}
