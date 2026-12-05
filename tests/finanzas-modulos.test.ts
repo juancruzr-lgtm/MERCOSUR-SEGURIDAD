@@ -223,19 +223,14 @@ describe('costos y equilibrio', () => {
 describe('BEE: formatos de fecha y reportes sin saldo', () => {
   it('reporte con «Fecha Valor» en MM/DD/AAAA: fechas correctas', async () => {
     const { leerMunicipalBee } = await import('@/lib/finanzas/lectores')
-    const t = 'Cuenta;CUIT Cuenta;Fecha;Fecha Valor;Monto;Descripción;Saldo
-CC $ 1;30000000007;11/27/2026;11/27/2026;100,00;281-Créd. Demo;200,00
-CC $ 1;30000000007;11/28/2026;11/28/2026;-50,00;796 - H2H-Débito por Compra;150,00
-'
+    const t = 'Cuenta;CUIT Cuenta;Fecha;Fecha Valor;Monto;Descripción;Saldo\nCC $ 1;30000000007;11/27/2026;11/27/2026;100,00;281-Créd. Demo;200,00\nCC $ 1;30000000007;11/28/2026;11/28/2026;-50,00;796 - H2H-Débito por Compra;150,00\n'
     const r = leerMunicipalBee(t)
     expect(r.movimientos.map((m) => m.fecha)).toEqual(['2026-11-27', '2026-11-28'])
     expect(r.movimientos[1].codigo).toBe('796')
   })
   it('un listado sin saldo no se importa', async () => {
     const { leerMunicipalBee } = await import('@/lib/finanzas/lectores')
-    const r = leerMunicipalBee('Cuenta;CUIT Cuenta;Fecha;Fecha Valor;Monto;Descripción
-CC $ 1;30000000007;11/27/2026;11/27/2026;100,00;281-Créd. Demo
-')
+    const r = leerMunicipalBee('Cuenta;CUIT Cuenta;Fecha;Fecha Valor;Monto;Descripción\nCC $ 1;30000000007;11/27/2026;11/27/2026;100,00;281-Créd. Demo\n')
     expect(r.movimientos).toHaveLength(0)
     expect(r.errores[0]).toMatch(/saldo/)
   })
