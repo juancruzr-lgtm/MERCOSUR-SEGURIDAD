@@ -19,7 +19,8 @@ export interface Valor { v: number | null; nat: Naturaleza; fuente: string }
 export interface FilaResumen { mes: string; banco: string; categoria: string | null; tratamiento: string; estado: string; cantidad: number; total_c: number }
 export interface FilaHistorico { mes: string; ambito: 'flujo' | 'resultado' | 'respaldo'; banco: string | null; concepto: string; valor_c: number; naturaleza: string; fuente: string }
 export interface Parametro { mes: string; clave: string; valor: number; naturaleza: string }
-export interface Comprobante { mes: string; cliente: string; tipo: number; neto_c: number; total_c: number }
+/** mes = mes de servicio; `deducido` = el comprobante no lo informa y se toma el mes anterior a la emisión (se factura a mes vencido). */
+export interface Comprobante { mes: string; cliente: string; tipo: number; neto_c: number; total_c: number; deducido?: boolean }
 export interface Remito { mes: string; cliente: string; importe_c: number }
 export interface HorasCliente { mes: string; cliente: string; horas: number }
 export interface Liquidacion { mes: string; neto_c: number; imponible_c: number; no_imponible_c: number }
@@ -28,6 +29,8 @@ export interface Entrada {
   resumen: FilaResumen[]; historico: FilaHistorico[]; parametros: Parametro[]
   comprobantes: Comprobante[]; remitos: Remito[]; horasCliente: HorasCliente[]; horasMes: { mes: string; horas: number }[]
   liquidaciones: Liquidacion[]
+  /** Desde este mes (inclusive) la facturación todavía no se emitió completa: los ingresos son parciales. */
+  facturacionAbiertaDesde?: string
 }
 
 /** Categorías que forman la ESTRUCTURA (gastos reales del mes que no son sueldos, cargas ni impuestos). */
@@ -125,9 +128,13 @@ export function resultadoDelMes(mes: string, e: Entrada, flujo: MesFlujo, tasaCa
   // Ingresos devengados por mes de servicio: comprobantes + remitos; o el valor del análisis.
   const comps = e.comprobantes.filter((c) => c.mes === mes)
   const rem = e.remitos.filter((r) => r.mes === mes)
+  const abierta = e.facturacionAbiertaDesde != null && mes >= e.facturacionAbiertaDesde
+  const deducidos = comps.filter((c) => c.deducido).length
   const ingresos = pv('facturado_neto', 'INGRESOS', 'análisis') ?? (comps.length
-    ? V(sumar(comps, netoComprobante) + sumar(rem, (r) => r.importe_c), 'real', 'Facturación (comprobantes por mes de servicio) + remitos')
-    : NADA('sin comprobantes del mes'))
+    ? V(sumar(comps, netoComprobante) + sumar(rem, (r) => r.importe_c), abierta ? 'estimado' : 'real',
+      abierta ? 'PARCIAL: la facturación de este mes de servicio todavía no se emitió completa'
+        : `Facturación por mes de servicio + remitos${deducidos ? ` (${deducidos} comprobante(s) sin período: mes anterior a la emisión)` : ''}`)
+    : NADA(abierta ? 'facturación del mes todavía no emitida' : 'sin comprobantes del mes'))
   const liq = e.liquidaciones.find((l) => l.mes === mes)
   const sueldos = pv('sueldo_neto', 'SUELDO NETO', 'análisis') ?? (liq ? V(liq.neto_c, 'real', 'Liquidación (resultado de Visual vigente)') : NADA('liquidación del mes sin importar'))
   const extras = pv('extras', 'EXTRAS', 'análisis') ?? NADA('cargar «extras» del mes')
@@ -143,7 +150,7 @@ export function resultadoDelMes(mes: string, e: Entrada, flujo: MesFlujo, tasaCa
   const horasMes = e.horasMes.find((h) => h.mes === mes)?.horas
   const horas = pv('horas', 'HORAS', 'análisis') ?? (horasMes ? V(horasMes * 100, 'real', 'horas facturadas del mes') : NADA())
   const comp = [sueldos, extras, cargas, aguinaldo, otros, estructura, drei, iibb]
-  const completo = ingresos.v != null && sueldos.v != null && cargas.v != null && estructura.v != null
+  const completo = !abierta && ingresos.v != null && sueldos.v != null && cargas.v != null && estructura.v != null
   const costo = completo ? sumar(comp, (c) => c.v ?? 0) : null
   const resultado = completo && costo != null ? ingresos.v! - costo : null
   const h = horas.v != null ? horas.v / 100 : null
