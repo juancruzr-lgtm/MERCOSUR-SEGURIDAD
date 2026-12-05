@@ -106,6 +106,8 @@ export interface MesResultado {
   precioHora: number | null; costoHora: number | null; completo: boolean
   /** Resultado informado por un análisis manual (cuando no se pueden reconstruir los componentes). */
   resultadoHistorico: number | null
+  resultadoHistoricoNat: Naturaleza | null
+  resultadoHistoricoFuente: string | null
 }
 
 const V = (v: number | null, nat: Naturaleza, fuente: string): Valor => ({ v, nat, fuente })
@@ -150,7 +152,7 @@ export function resultadoDelMes(mes: string, e: Entrada, flujo: MesFlujo, tasaCa
     mes, ingresos, sueldos, extras, cargas, aguinaldo, otros, estructura, drei, iibb, horas,
     costo, resultado, margen: resultado != null && ingresos.v ? resultado / ingresos.v : null,
     precioHora: ingresos.v != null && h ? ingresos.v / h : null, costoHora: costo != null && h ? costo / h : null,
-    completo, resultadoHistorico: rh ? Number(rh.valor_c) : null,
+    completo, resultadoHistorico: rh ? Number(rh.valor_c) : null, resultadoHistoricoNat: rh ? natDe(rh.naturaleza) : null, resultadoHistoricoFuente: rh ? rh.fuente : null,
   }
 }
 
