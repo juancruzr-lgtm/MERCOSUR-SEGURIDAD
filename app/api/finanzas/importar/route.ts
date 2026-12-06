@@ -68,7 +68,12 @@ export async function POST(req: NextRequest) {
   const malos = bloqueantes(lectura)
   if (!lectura.movimientos.length || malos.length) return responder({ error: 'El archivo no pasó los controles de lectura: no se importó nada', errores: malos.length ? malos : lectura.errores }, 400)
 
-  const desde = lectura.movimientos[0].fecha, hasta = lectura.movimientos[lectura.movimientos.length - 1].fecha
+  // El período que declara el resumen manda sobre el primer y último movimiento: así un mes cuyo
+  // primer movimiento es el día 6 igual queda cubierto.
+  const primero = lectura.movimientos[0].fecha, ultimo = lectura.movimientos[lectura.movimientos.length - 1].fecha
+  const per = lectura.control.periodo
+  const desde = per && per.desde < primero ? per.desde : primero
+  const hasta = per && per.hasta > ultimo ? per.hasta : ultimo
   const ya = await fetchPaginado<{ fecha: string }>((a, b) => db.from('fin_movimientos').select('fecha').eq('cuenta_id', cuenta.id).gte('fecha', desde).lte('fecha', hasta).order('fecha').range(a, b))
   const enBase = Object.entries(ya.reduce<Record<string, number>>((acc, r) => ((acc[r.fecha] = (acc[r.fecha] ?? 0) + 1), acc), {})).map(([fecha, cantidad]) => ({ fecha, cantidad }))
   const reglas = await reglasActivas(db, k)
