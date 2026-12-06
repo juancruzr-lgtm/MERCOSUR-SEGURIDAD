@@ -92,7 +92,9 @@ describe('leerMunicipalPdfTexto', () => {
     const corte = (anterior: string) => RESUMEN.replace('08/01/2026 0 145', `Saldo: 700,20\n${anterior}\n08/01/2026 0 145`)
     // Sin fecha y sin el resto del encabezado (como en el resumen real) y con el encabezado completo.
     for (const t of [corte('Saldo resumen anterior al: 700,20\nHOJA Nro: 2\nFecha Comprobante Concepto Débitos Créditos Saldos'),
-      corte(`${PIE(1, 2)}\n${CAB('Saldo resumen anterior al: 07/01/2026 700,20\n')}`)]) {
+      corte(`${PIE(1, 2)}\n${CAB('Saldo resumen anterior al: 07/01/2026 700,20\n')}`),
+      // Orden de pdf.js: «Saldo:» pegado al renglón anterior y el encabezado parcial en otro orden.
+      RESUMEN.replace('1.200,50 700,20\n08/01/2026 0 145', '1.200,50 700,20 Saldo: 700,20 HOJA Nro: 2 Fecha Comprobante Concepto Débitos Créditos Saldos Saldo resumen anterior al: 700,20\n08/01/2026 0 145')]) {
       const l = leerMunicipalPdfTexto(t)
       expect(l.errores).toEqual([])
       expect(l.control).toMatchObject({ n: 6, okSaldo: 6, saldoFinal: 50000 })
