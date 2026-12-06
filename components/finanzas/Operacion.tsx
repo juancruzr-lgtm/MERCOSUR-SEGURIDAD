@@ -125,7 +125,7 @@ export function Importar({ cuentas, onListo }: { cuentas: Cuenta[]; onListo: () 
   const cuentaDe = (f: File): Cuenta | undefined => {
     if (cuenta !== 'auto') return cuentas.find((c) => c.id === cuenta)
     const n = f.name.toLowerCase()
-    const banco = /^\d{6,}_rc_me_|bee|^[0-9a-f]{16}\.(csv|txt)$/.test(n) ? 'municipal' : /galicia|^extracto_/.test(n) ? 'galicia' : null
+    const banco = /^\d{6,}_rc_me_|bee|^[0-9a-f]{16}\.(csv|txt)$/.test(n) ? 'municipal' : /galicia|extracto/.test(n) ? 'galicia' : null
     const deBanco = cuentas.filter((c) => c.banco === banco && c.activa !== false)
     return deBanco.length === 1 ? deBanco[0] : undefined
   }
