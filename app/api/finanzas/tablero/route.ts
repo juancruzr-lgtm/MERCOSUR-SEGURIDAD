@@ -63,8 +63,12 @@ export async function GET(req: NextRequest) {
     // Cobertura de los extractos (fechas que abarca cada archivo importado, por banco).
     const imps = await fetchPaginado<any>((a, b) => db.from('fin_importaciones').select('cuenta_id, desde, hasta').eq('tipo', 'extracto').not('desde', 'is', null).order('id').range(a, b))
     const cobertura = imps.map((x: any) => ({ banco: String(banco.get(x.cuenta_id) ?? ''), desde: x.desde, hasta: x.hasta })).filter((x) => x.banco)
+    // Gastos personales de la familia: detalle por mes (van fuera del operativo, a la vista).
+    const pers = await opcional('el detalle de gastos personales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('fecha, detalle, importe_c')
+      .eq('tratamiento', 'personal').neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b)))
     const entrada: Entrada = {
       cobertura,
+      personalDetalle: pers.map((x: any) => ({ mes: mesDe(x.fecha)!, detalle: x.detalle ?? '', total_c: Number(x.importe_c) })),
       resumen: resumen.map((r: any) => ({ mes: mesDe(r.mes)!, banco: banco.get(r.cuenta_id) ?? 'otro', categoria: r.categoria, tratamiento: r.tratamiento, estado: r.estado, cantidad: r.cantidad, total_c: Number(r.total_c) })),
       historico: historico.map((h: any) => ({ ...h, mes: mesDe(h.mes)!, valor_c: Number(h.valor_c) })),
       parametros: parametros.map((x: any) => ({ mes: mesDe(x.mes)!, clave: x.clave, valor: Number(x.valor), naturaleza: x.naturaleza })),

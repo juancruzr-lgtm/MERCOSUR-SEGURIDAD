@@ -33,6 +33,8 @@ export interface Entrada {
   cobertura?: { banco: string; desde: string; hasta: string }[]
   /** Desde este mes (inclusive) la facturación todavía no se emitió completa: los ingresos son parciales. */
   facturacionAbiertaDesde?: string
+  /** Gastos personales de la familia (clasificados) por mes y detalle: van fuera del operativo, a la vista. */
+  personalDetalle?: { mes: string; detalle: string; total_c: number }[]
 }
 
 /** Categorías que forman la ESTRUCTURA (gastos reales del mes que no son sueldos, cargas ni impuestos). */
@@ -56,6 +58,8 @@ export interface MesFlujo {
   cobros: number; pagosOperativos: number; flujoOperativo: number
   inversiones: number; traspasos: number; socios: number; personales: number; deudaVieja: number; pendientes: number; pendientesCant: number
   porCategoria: { categoria: string; total: number }[]
+  /** Detalle de los gastos personales de la familia (fuera del operativo). */
+  personalesDetalle: { detalle: string; total: number }[]
 }
 
 const diaMs = 864e5
@@ -69,7 +73,7 @@ export function mesCubierto(mes: string, banco: string, cob: { banco: string; de
   return unidos.some(([a, b]) => a <= ini + 3 * diaMs && b >= fin - 3 * diaMs)
 }
 
-export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico' | 'cobertura'>): MesFlujo {
+export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico' | 'cobertura' | 'personalDetalle'>): MesFlujo {
   const todas = e.resumen.filter((f) => f.mes === mes)
   const hayHistorico = e.historico.some((x) => x.mes === mes && x.ambito === 'flujo' && x.banco === 'consolidado')
   // Galicia es la cuenta operativa: sin sus movimientos el mes está incompleto. Si hay histórico
@@ -83,7 +87,7 @@ export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico
     filas = filas.filter((f) => !(f.banco === 'municipal' && f.categoria === 'COBROS'))
       .concat([{ mes, banco: 'municipal', categoria: 'COBROS MUNICIPAL (análisis histórico)', tratamiento: 'operativo', estado: 'clasificado', cantidad: 0, total_c: Number(munHist.valor_c) }])
   }
-  const base: MesFlujo = { mes, fuente: 'sin_datos', cobros: 0, pagosOperativos: 0, flujoOperativo: 0, inversiones: 0, traspasos: 0, socios: 0, personales: 0, deudaVieja: 0, pendientes: 0, pendientesCant: 0, porCategoria: [] }
+  const base: MesFlujo = { mes, fuente: 'sin_datos', cobros: 0, pagosOperativos: 0, flujoOperativo: 0, inversiones: 0, traspasos: 0, socios: 0, personales: 0, deudaVieja: 0, pendientes: 0, pendientesCant: 0, porCategoria: [], personalesDetalle: [] }
   if (filas.length) {
     const porCat = new Map<string, number>()
     for (const f of filas) {
@@ -92,7 +96,8 @@ export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico
       if (f.tratamiento === 'traspaso_propio') { base.traspasos += t; continue }
       if (f.tratamiento === 'inversion') { base.inversiones += t; continue }
       if (f.tratamiento === 'socio') { base.socios += t; continue }
-      if (f.tratamiento === 'personal') base.personales += t
+      // Decisión del titular (05/12/2026): los gastos personales de la familia van FUERA del operativo.
+      if (f.tratamiento === 'personal') { base.personales += t; continue }
       if (f.tratamiento === 'deuda_vieja') base.deudaVieja += t
       if (f.categoria === 'COBROS' || (t > 0 && f.tratamiento === 'operativo')) base.cobros += t
       else base.pagosOperativos += t
@@ -101,6 +106,9 @@ export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico
     base.fuente = completo ? 'extractos' : 'extractos_parcial'
     base.flujoOperativo = base.cobros + base.pagosOperativos
     base.porCategoria = Array.from(porCat, ([categoria, total]) => ({ categoria, total })).sort((a, b) => a.total - b.total)
+    const det = new Map<string, number>()
+    for (const d of e.personalDetalle ?? []) if (d.mes === mes) det.set(d.detalle || 'Sin detalle', (det.get(d.detalle || 'Sin detalle') ?? 0) + Number(d.total_c))
+    base.personalesDetalle = Array.from(det, ([detalle, total]) => ({ detalle, total })).sort((a, b) => a.total - b.total)
     return base
   }
   const h = e.historico.filter((x) => x.mes === mes && x.ambito === 'flujo' && x.banco === 'consolidado')
@@ -111,13 +119,15 @@ export function flujoDelMes(mes: string, e: Pick<Entrada, 'resumen' | 'historico
     if (x.concepto === 'FLUJO OPERATIVO') { base.flujoOperativo = t; continue }
     if (x.concepto === 'INVERSIONES NETAS') { base.inversiones = t; continue }
     if (x.concepto === 'VEHÍCULOS / SOCIOS') { base.socios = t; continue }
+    if (x.concepto === 'POSIBLES GASTOS PERSONALES') { base.personales = t; continue }
     if (x.concepto === 'COBROS') base.cobros = t
     else base.pagosOperativos += t
-    if (x.concepto === 'POSIBLES GASTOS PERSONALES') base.personales = t
     if (x.concepto === 'PLANES AFIP') base.deudaVieja = t
     base.porCategoria.push({ categoria: x.concepto, total: t })
   }
+  // El flujo operativo del histórico incluía lo personal: se lo saca para aplicar el mismo criterio.
   if (!h.some((x) => x.concepto === 'FLUJO OPERATIVO')) base.flujoOperativo = base.cobros + base.pagosOperativos
+  else base.flujoOperativo -= base.personales
   base.porCategoria.sort((a, b) => a.total - b.total)
   return base
 }

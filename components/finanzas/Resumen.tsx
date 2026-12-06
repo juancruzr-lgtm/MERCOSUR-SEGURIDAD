@@ -111,7 +111,7 @@ export default function Resumen({ t, bandeja }: { t: Tablero; bandeja: number })
 
       <Tarjeta>
         <ColumnasConLinea pregunta="¿Cuánta caja generó la operación cada mes?" nombreColumna="Flujo operativo" nombreLinea="Acumulado (meses completos)" puntos={puntos}
-          subtitulo="Sin traspasos entre cuentas propias, inversiones ni socios. «hist.» = histórico (análisis manual); «parcial» = un solo banco (incompleto, no suma al acumulado)."
+          subtitulo="Sin traspasos entre cuentas propias, inversiones, socios ni gastos personales de la familia. «hist.» = histórico (análisis manual); «parcial» = un solo banco (incompleto, no suma al acumulado)."
           tabla={{ columnas: ['Mes', 'Fuente', 'Flujo operativo', 'Acumulado'], filas: puntos.map((p, i) => [mesLargo(t.flujo[i].mes), <>{FUENTE_FLUJO[t.flujo[i].fuente]} {p.parcial && <SelloParcial />}</>, p.valor ? pesos(p.valor.v) : '—', p.linea != null ? pesos(p.linea) : '—']) }} />
       </Tarjeta>
       <Tarjeta>
