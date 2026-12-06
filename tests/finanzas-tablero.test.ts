@@ -12,7 +12,7 @@ describe('tablero', () => {
     expect(mesesEntre('2026-11-01', '2027-02-01')).toEqual(['2026-11-01', '2026-12-01', '2027-01-01', '2027-02-01'])
   })
 
-  it('flujo: extractos mandan; traspasos, inversiones, socios y pendientes fuera del operativo', () => {
+  it('flujo: extractos mandan; traspasos, inversiones, socios, personales y pendientes fuera del operativo', () => {
     const e = vacia()
     e.resumen = [
       { mes: '2026-11-01', banco: 'galicia', categoria: 'COBROS', tratamiento: 'operativo', estado: 'clasificado', cantidad: 2, total_c: 1000 },
@@ -23,8 +23,11 @@ describe('tablero', () => {
       { mes: '2026-11-01', banco: 'galicia', categoria: null, tratamiento: 'bandeja', estado: 'bandeja', cantidad: 3, total_c: -70 },
     ]
     e.historico = [{ mes: '2026-11-01', ambito: 'flujo', banco: 'consolidado', concepto: 'COBROS', valor_c: 999999, naturaleza: 'real', fuente: 'x' }]
+    e.personalDetalle = [{ mes: '2026-11-01', detalle: 'Supermercado', total_c: -15 }, { mes: '2026-11-01', detalle: 'Farmacia', total_c: -5 }, { mes: '2026-10-01', detalle: 'Otro mes', total_c: -9 }]
     const t = armarTablero(e, '2026-11-01', '2026-11-01')
-    expect(t.flujo[0]).toMatchObject({ fuente: 'extractos', cobros: 1000, pagosOperativos: -320, flujoOperativo: 680, traspasos: 500, socios: -50, personales: -20, pendientes: -70, pendientesCant: 3 })
+    expect(t.flujo[0].porCategoria.map((c) => c.categoria)).not.toContain('POSIBLES GASTOS PERSONALES')
+    expect(t.flujo[0].personalesDetalle).toEqual([{ detalle: 'Supermercado', total: -15 }, { detalle: 'Farmacia', total: -5 }])
+    expect(t.flujo[0]).toMatchObject({ fuente: 'extractos', cobros: 1000, pagosOperativos: -300, flujoOperativo: 700, traspasos: 500, socios: -50, personales: -20, pendientes: -70, pendientesCant: 3 })
   })
 
   it('un mes con sólo el banco secundario no tapa el histórico; sin histórico queda «parcial»', () => {
@@ -45,6 +48,9 @@ describe('tablero', () => {
       { mes: '2026-10-01', ambito: 'flujo', banco: 'consolidado', concepto: 'FLUJO OPERATIVO', valor_c: 200, naturaleza: 'real', fuente: 'análisis' },
     ]
     expect(armarTablero(e, '2026-10-01', '2026-10-01').flujo[0]).toMatchObject({ fuente: 'historico', cobros: 1000, flujoOperativo: 200 })
+    // Lo personal del histórico también sale del operativo.
+    e.historico.push({ mes: '2026-10-01', ambito: 'flujo', banco: 'consolidado', concepto: 'POSIBLES GASTOS PERSONALES', valor_c: -30, naturaleza: 'real', fuente: 'análisis' })
+    expect(armarTablero(e, '2026-10-01', '2026-10-01').flujo[0]).toMatchObject({ fuente: 'historico', pagosOperativos: -800, personales: -30, flujoOperativo: 230 })
   })
 
   it('resultado: componentes con naturaleza; cargas estimadas con la tasa del último F.931 real; aguinaldo manual', () => {

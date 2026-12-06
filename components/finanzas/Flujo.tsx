@@ -1,13 +1,15 @@
 'use client'
 // Mis finanzas — Flujo de caja: tabla categoría × mes (con drill-down a los movimientos) y
-// composición de los gastos. Traspasos propios, inversiones y socios van APARTE del operativo.
+// composición de los gastos. Traspasos propios, inversiones, socios y gastos personales de la
+// familia van APARTE del operativo (decisión del titular, 05/12/2026).
 import { useMemo, useState, type CSSProperties } from 'react'
 import { C, FUENTE_FLUJO, Nota, SelloParcial, TablaScroll, Tarjeta, finDeMes, flujoCompleto, mesCorto, mesLargo, pesos, pesos0, valorFlujo, type Destino, type MesFlujo, type Tablero } from './comun'
 import { BarrasH, type FilaH } from './graficos'
 
 const conMovs = (f: MesFlujo) => f.fuente === 'extractos' || f.fuente === 'extractos_parcial'
-const APARTE: { k: keyof Pick<MesFlujo, 'traspasos' | 'inversiones' | 'socios'>; t: string; trat: string }[] = [
+const APARTE: { k: keyof Pick<MesFlujo, 'traspasos' | 'inversiones' | 'socios' | 'personales'>; t: string; trat: string }[] = [
   { k: 'traspasos', t: 'Traspasos entre cuentas propias', trat: 'traspaso_propio' }, { k: 'inversiones', t: 'Inversiones', trat: 'inversion' }, { k: 'socios', t: 'Socios', trat: 'socio' },
+  { k: 'personales', t: 'Gastos personales de la familia', trat: 'personal' },
 ]
 
 export default function Flujo({ t, ir }: { t: Tablero; ir: (d: Destino) => void }) {
@@ -16,6 +18,12 @@ export default function Flujo({ t, ir }: { t: Tablero; ir: (d: Destino) => void 
     const tot = new Map<string, number>()
     for (const f of t.flujo) for (const c of f.porCategoria) tot.set(c.categoria, (tot.get(c.categoria) ?? 0) + c.total)
     return Array.from(tot).sort((a, b) => b[1] - a[1]).map(([c]) => c) // ingresos primero, después los gastos más grandes
+  }, [t.flujo])
+  // Detalle de los gastos personales de la familia (super, farmacia…), a la vista debajo del total.
+  const detallesPersonales = useMemo(() => {
+    const tot = new Map<string, number>()
+    for (const f of t.flujo) for (const d of f.personalesDetalle ?? []) tot.set(d.detalle, (tot.get(d.detalle) ?? 0) + d.total)
+    return Array.from(tot).sort((a, b) => a[1] - b[1]).map(([d]) => d)
   }, [t.flujo])
   const celda = (f: MesFlujo, v: number | undefined, destino: Destino | null) => {
     const est: CSSProperties = { textAlign: 'right', whiteSpace: 'nowrap', color: v != null && v < 0 ? 'var(--danger, #eb6263)' : undefined, opacity: f.fuente === 'extractos_parcial' ? 0.75 : undefined, fontStyle: f.fuente === 'extractos_parcial' ? 'italic' : undefined }
@@ -62,6 +70,10 @@ export default function Flujo({ t, ir }: { t: Tablero; ir: (d: Destino) => void 
               <tr><td colSpan={t.flujo.length + 1} style={{ fontWeight: 600, paddingTop: 12 }}>Fuera del operativo</td></tr>
               {APARTE.map((a) => (
                 <tr key={a.k}><td style={{ position: 'sticky', left: 0, background: C.fondo }}>{a.t}</td>{t.flujo.map((f) => <FCelda key={f.mes}>{celda(f, f[a.k], mov(f, { tratamiento: a.trat }))}</FCelda>)}</tr>
+              ))}
+              {detallesPersonales.map((d) => (
+                <tr key={'pers-' + d} style={{ opacity: 0.85 }}><td style={{ position: 'sticky', left: 0, background: C.fondo, paddingLeft: 20 }}>· {d}</td>
+                  {t.flujo.map((f) => <FCelda key={f.mes}>{celda(f, f.personalesDetalle?.find((x) => x.detalle === d)?.total, mov(f, { tratamiento: 'personal' }))}</FCelda>)}</tr>
               ))}
               <tr><td style={{ position: 'sticky', left: 0, background: C.fondo }}>Pendientes de clasificar</td>{t.flujo.map((f) => <FCelda key={f.mes}>{celda(f, f.pendientes, null)}</FCelda>)}</tr>
             </tbody>
