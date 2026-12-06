@@ -117,38 +117,74 @@ function Clasificador({ categorias, cantidad, pideMotivo, onAplicar }: { categor
 
 export function Importar({ cuentas, onListo }: { cuentas: Cuenta[]; onListo: () => void }) {
   const [tipo, setTipo] = useState('extracto')
-  const [cuenta, setCuenta] = useState(cuentas[0]?.id ?? '')
-  const [archivo, setArchivo] = useState<File | null>(null)
-  const [r, setR] = useState<any>(null)
-  const [ocupado, setOcupado] = useState(false)
-  const subir = async () => {
-    if (!archivo) return
-    setOcupado(true); setR(null)
-    try {
-      const fd = new FormData()
-      fd.set('tipo', tipo); fd.set('cuenta_id', cuenta); fd.set('archivo', archivo)
-      if (/\.pdf$/i.test(archivo.name)) fd.set('texto', await textoDePdf(archivo))
-      setR(await api('importar', { method: 'POST', body: fd })); onListo()
-    } catch (e: any) { setR({ error: e.message, errores: e.detalle?.errores }) } finally { setOcupado(false) }
+  const [cuenta, setCuenta] = useState('auto')
+  const [archivos, setArchivos] = useState<File[]>([])
+  const [res, setRes] = useState<{ nombre: string; cuenta?: string; r: any }[]>([])
+  const [ocupado, setOcupado] = useState<string | null>(null)
+  // Cuenta automática por el nombre que pone cada banco a sus archivos (si no se reconoce, hay que elegirla).
+  const cuentaDe = (f: File): Cuenta | undefined => {
+    if (cuenta !== 'auto') return cuentas.find((c) => c.id === cuenta)
+    const n = f.name.toLowerCase()
+    const banco = /^\d{6,}_rc_me_|bee|^[0-9a-f]{16}\.(csv|txt)$/.test(n) ? 'municipal' : /galicia|^extracto_/.test(n) ? 'galicia' : null
+    const deBanco = cuentas.filter((c) => c.banco === banco && c.activa !== false)
+    return deBanco.length === 1 ? deBanco[0] : undefined
   }
+  // Uno por uno, en orden de nombre (los bancos ponen la fecha en el nombre); si uno falla, sigue.
+  const subir = async () => {
+    const lista = [...archivos].sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true }))
+    setRes([])
+    let alguno = false
+    for (const archivo of lista) {
+      setOcupado(archivo.name)
+      const c = tipo === 'extracto' ? cuentaDe(archivo) : undefined
+      let r: any
+      if (tipo === 'extracto' && !c) r = { error: 'No se reconoce el banco por el nombre del archivo: elegí la cuenta y subilo aparte' }
+      else {
+        try {
+          const fd = new FormData()
+          fd.set('tipo', tipo); fd.set('cuenta_id', c?.id ?? ''); fd.set('archivo', archivo)
+          if (/\.pdf$/i.test(archivo.name)) fd.set('texto', await textoDePdf(archivo))
+          r = await api('importar', { method: 'POST', body: fd }); alguno = true
+        } catch (e: any) { r = { error: e.message, errores: e.detalle?.errores } }
+      }
+      setRes((x) => [...x, { nombre: archivo.name, cuenta: c?.alias, r }])
+    }
+    setOcupado(null)
+    if (alguno) onListo()
+  }
+  const ok = res.filter((x) => !x.r.error).length
   return (
     <div className="card" style={{ padding: 12, display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <select value={tipo} onChange={(e) => setTipo(e.target.value)}><option value="extracto">Extracto (PDF o CSV)</option><option value="echeqs_recibidos">eCheqs recibidos</option><option value="echeqs_emitidos">eCheqs emitidos</option></select>
-        {tipo === 'extracto' && <select value={cuenta} onChange={(e) => setCuenta(e.target.value)}>{cuentas.map((c) => <option key={c.id} value={c.id}>{c.alias}</option>)}</select>}
-        <input type="file" accept=".pdf,.csv,.txt" onChange={(e) => setArchivo(e.target.files?.[0] ?? null)} />
-        <button className="btn btn-primary" disabled={!archivo || ocupado || (tipo === 'extracto' && !cuenta)} onClick={subir}>{ocupado ? 'Importando…' : 'Importar'}</button>
+        {tipo === 'extracto' && <select value={cuenta} onChange={(e) => setCuenta(e.target.value)}><option value="auto">Cuenta: automática por archivo</option>{cuentas.map((c) => <option key={c.id} value={c.id}>{c.alias}</option>)}</select>}
+        <input type="file" multiple accept=".pdf,.csv,.txt" onChange={(e) => { setArchivos(Array.from(e.target.files ?? [])); setRes([]) }} />
+        <button className="btn btn-primary" disabled={!archivos.length || Boolean(ocupado)} onClick={subir}>
+          {ocupado ? `Importando ${res.length + 1} de ${archivos.length}…` : archivos.length > 1 ? `Importar ${archivos.length} archivos` : 'Importar'}</button>
       </div>
-      <Nota>Se puede subir el mismo período más de una vez (PDF y CSV, superpuestos): lo repetido no se duplica. Si el saldo o los totales del banco no cierran, no se guarda nada.</Nota>
-      {r && (r.error ? <div style={{ color: 'var(--danger, #b42318)' }}>{r.error}{r.errores?.length ? <ul>{r.errores.slice(0, 8).map((e: string, i: number) => <li key={i}>{e}</li>)}</ul> : null}</div>
-        : r.duplicado ? <div>{r.mensaje}</div>
-        : <div style={{ fontSize: 14 }}>
-            {r.cheques != null ? <>Cheques leídos: {r.cheques} · cruzados con movimientos: {r.cruzados}</> : <>
-              Leídos {r.leidos} · nuevos {r.nuevos} · ya cargados {r.ya_cargados} · conflictos de saldo {r.conflictos} · pareos entre cuentas {r.pares} · cheques cruzados {r.cruzados}
-              <div>Clasificados solos: {r.metricas?.automatizacion?.n} % de los movimientos ({r.metricas?.automatizacion?.importe} % del importe) · pendientes: {r.metricas?.pendientes?.n}</div>
-              {r.dias_distintos?.length > 0 && <div>Días donde la base ya tenía más movimientos que este archivo: {r.dias_distintos.map((d: any) => d.dia).join(', ')}</div>}
-            </>}
-          </div>)}
+      <Nota>Podés elegir varios archivos juntos: se importan de a uno, en orden, y si uno falla siguen los demás. Se puede subir el mismo período más de una vez (PDF y CSV, superpuestos): lo repetido no se duplica. Si el saldo o los totales del banco no cierran, ese archivo no se guarda.</Nota>
+      {ocupado && <div style={{ fontSize: 13 }}>Procesando {ocupado}…</div>}
+      {res.length > 0 && (
+        <TablaScroll>
+          <table style={{ fontSize: 13, width: '100%' }}>
+            <thead><tr><th style={{ textAlign: 'left' }}>Archivo</th><th style={{ textAlign: 'left' }}>Cuenta</th><th>Leídos</th><th>Nuevos</th><th>Ya cargados</th><th>Bandeja</th><th>Conflictos</th><th style={{ textAlign: 'left' }}>Resultado</th></tr></thead>
+            <tbody>{res.map(({ nombre, cuenta: al, r }, i) => (
+              <tr key={i}>
+                <td>{nombre}</td><td>{al ?? '—'}</td>
+                {r.error || r.duplicado ? <td colSpan={5} /> : r.cheques != null
+                  ? <><td style={{ textAlign: 'right' }}>{r.cheques}</td><td colSpan={4} /></>
+                  : <><td style={{ textAlign: 'right' }}>{r.leidos}</td><td style={{ textAlign: 'right' }}>{r.nuevos}</td><td style={{ textAlign: 'right' }}>{r.ya_cargados}</td>
+                    <td style={{ textAlign: 'right' }}>{r.metricas?.pendientes?.n ?? '—'}</td><td style={{ textAlign: 'right' }}>{r.conflictos}</td></>}
+                <td style={r.error ? { color: 'var(--danger, #f87171)' } : undefined}>
+                  {r.error ? <>{r.error}{r.errores?.length ? <ul style={{ margin: '2px 0 0 16px' }}>{r.errores.slice(0, 5).map((e: string, k: number) => <li key={k}>{e}</li>)}</ul> : null}</>
+                    : r.duplicado ? r.mensaje
+                    : r.cheques != null ? `OK · cruzados con movimientos: ${r.cruzados}`
+                    : `OK · pareos ${r.pares ?? 0} · clasificados solos ${r.metricas?.automatizacion?.n ?? '—'} %${r.dias_distintos?.length ? ` · días con más movimientos en la base: ${r.dias_distintos.map((d: any) => d.dia).join(', ')}` : ''}${r.avisos?.length ? ` · ${r.avisos.join(' · ')}` : ''}`}
+                </td>
+              </tr>))}</tbody>
+          </table>
+          {!ocupado && <div style={{ fontSize: 13, marginTop: 6 }}>{ok} de {res.length} archivo(s) sin error.</div>}
+        </TablaScroll>)}
     </div>
   )
 }
