@@ -56,6 +56,8 @@ describe('leerMunicipalPdfTexto', () => {
     ])
     expect(l.control).toMatchObject({ n: 6, okSaldo: 6, saldoInicial: 100000, saldoFinal: 50000, creditos: 170050, debitos: -220050 })
     expect(l.control.totalesDelBanco).toEqual({ creditos: 170050, debitos: -220050, saldo: 50000 })
+    // El período es el mes entero aunque el primer movimiento sea del día 5: decide la cobertura.
+    expect(l.control.periodo).toEqual({ desde: '2026-01-01', hasta: '2026-01-31' })
   })
 
   it('arma la descripción como el CSV (código - concepto | renglones) sin el encabezado ni el pie', () => {

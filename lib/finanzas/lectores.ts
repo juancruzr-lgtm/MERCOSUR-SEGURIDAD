@@ -34,6 +34,8 @@ export interface Lectura {
     saldoFinal: number | null
     totalesDelBanco?: { creditos: number; debitos: number; saldo: number } | null
     acuerdo?: { monto: number | null; tasa: string | null; vence: string | null } | null
+    /** Período que declara el resumen (puede empezar antes del primer movimiento): decide la cobertura del mes. */
+    periodo?: { desde: string; hasta: string } | null
   }
 }
 
@@ -231,14 +233,22 @@ export function leerMunicipalBee(texto: string): Lectura {
  * el signo sale del saldo anterior (el del encabezado para el primero). Controles bloqueantes:
  * saldo encadenado, saldo final y cantidades/importes del pie («Débitos / Créditos»).
  */
+/** Resumen mensual: desde el día siguiente al «saldo anterior» hasta fin de ese mes (o el último movimiento, si es posterior). */
+function periodoMensual(anterior: string, movs: MovLeido[]): { desde: string; hasta: string } {
+  const d = new Date(anterior + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 1)
+  const desde = d.toISOString().slice(0, 10)
+  const f = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10)
+  const ult = movs.length ? movs[movs.length - 1].fecha : f
+  return { desde, hasta: ult > f ? ult : f }
+}
 const IMP = /-?\d{1,3}(?:\.\d{3})*,\d{2}-?/g
 export function leerMunicipalPdfTexto(texto: string): Lectura {
   const errores: string[] = []
   const vacio = (e: string): Lectura => ({ movimientos: [], errores: [e], control: { n: 0, okSaldo: 0, creditos: 0, debitos: 0, saldoInicial: null, saldoFinal: null } })
   let t = texto.replace(/\r/g, '')
-  const ant = t.match(/Saldo resumen anterior al:\s*\d{2}\/\d{2}\/\d{4}\s+(-?[\d.]+,\d{2}-?)/)
+  const ant = t.match(/Saldo resumen anterior al:\s*(\d{2})\/(\d{2})\/(\d{4})\s+(-?[\d.]+,\d{2}-?)/)
   if (!/Resumen de Cuenta Corriente/.test(t) || !ant) return vacio('No parece un resumen de cuenta del Banco Municipal (no se encontró «Saldo resumen anterior al»)')
-  const saldoInicial = aCentavos(ant[1])
+  const saldoInicial = aCentavos(ant[4])
   // Pie y encabezado de cada hoja (el encabezado se repite igual en todas).
   t = t.replace(/C\.U\.I\.T\.:[\s\S]{0,160}?P.gina\s*\d+\s*\/\s*\d+/g, '\n')
   // Corte intermedio: algunos resúmenes cierran «Saldo: X» a mitad del documento y siguen con
@@ -298,7 +308,7 @@ export function leerMunicipalPdfTexto(texto: string): Lectura {
     if (dImp !== -debitos || dN !== nD) errores.push(`El total de débitos no coincide con el del resumen (${nD} leídos, el banco dice ${dN})`)
   }
   // Sin el cuadro del pie alcanza con el saldo encadenado de punta a punta (inicial del encabezado → «Saldo:»).
-  return { movimientos: movs, errores, control: { n: movs.length, okSaldo: ok, creditos, debitos, saldoInicial, saldoFinal: saldo, totalesDelBanco } }
+  return { movimientos: movs, errores, control: { n: movs.length, okSaldo: ok, creditos, debitos, saldoInicial, saldoFinal: saldo, totalesDelBanco, periodo: periodoMensual(fechaIso(ant[1], ant[2], ant[3]), movs) } }
 }
 
 /** Pone un archivo en orden cronológico (hay CSV del más nuevo al más viejo). En un solo día decide la continuidad del saldo. */
