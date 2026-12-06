@@ -60,7 +60,18 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
 
   return (
     <div className="fin-panel" style={{ display: 'grid', gap: 12, minWidth: 0, maxWidth: '100%' }}>
-      <style>{'.fin-panel select,.fin-panel input:not([type=checkbox]):not([type=radio]):not([type=file]),.fin-panel textarea{background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:4px 6px;color-scheme:dark}.fin-panel option{background:#0f172a;color:#e2e8f0}'}</style>
+      <style>{'.fin-panel select,.fin-panel input:not([type=checkbox]):not([type=radio]):not([type=file]),.fin-panel textarea{background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:4px 6px;color-scheme:dark}.fin-panel option{background:#0f172a;color:#e2e8f0}'
+        // Botones con aspecto de botón (borde, relleno, hover, presionado y deshabilitado). Los que llevan
+        // estilo en línea (p. ej. enlaces sin borde) lo conservan: el estilo en línea manda.
+        + '.fin-panel .btn,.fin-panel input[type=file]::file-selector-button{display:inline-flex;align-items:center;gap:4px;background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer;box-shadow:0 1px 2px rgba(0,0,0,.35);transition:background .12s,border-color .12s,transform .05s}'
+        + '.fin-panel .btn:hover:not(:disabled),.fin-panel input[type=file]::file-selector-button:hover{background:#334155;border-color:#64748b}'
+        + '.fin-panel .btn:active:not(:disabled){transform:translateY(1px);box-shadow:none}'
+        + '.fin-panel .btn:focus-visible{outline:2px solid #60a5fa;outline-offset:2px}'
+        + '.fin-panel .btn-primary{background:#2563eb;border-color:#3b82f6;color:#fff}'
+        + '.fin-panel .btn-primary:hover:not(:disabled){background:#1d4ed8;border-color:#60a5fa}'
+        + '.fin-panel .btn[aria-pressed=true]{background:#1e3a8a;border-color:#3b82f6}'
+        + '.fin-panel .btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}'
+        + '.fin-panel input[type=file]::file-selector-button{margin-right:8px}'}</style>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0 }}>🔒 Mis finanzas</h2>
         <span style={{ fontSize: 12, opacity: 0.7 }}>Sólo vos lo ves. Cada apertura queda registrada.</span>
