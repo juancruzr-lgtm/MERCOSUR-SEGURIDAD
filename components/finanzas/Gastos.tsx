@@ -10,7 +10,8 @@ import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo
 import { ColumnasAgrupadas, Lineas, Torta } from './graficos'
 import { Clasificador } from './Operacion'
 import { useGerente } from './Gerente'
-import { RUBROS, precioEquilibrio } from '@/lib/finanzas/gerente'
+import { RUBROS, auditoriaCosto, precioEquilibrio } from '@/lib/finanzas/gerente'
+import AuditoriaCosto, { type FocoAuditoria } from './AuditoriaCosto'
 import {
   RUBROS_GASTO, arbol, nombreRubro, personalesPorSocio, posiblesDuplicados, resumenPorMes, variaciones,
   type Clase, type LineaGasto, type Nodo, type RubroGasto,
@@ -270,11 +271,16 @@ function PagadoVsPeriodo({ meses, rm }: { meses: string[]; rm: (m: string) => RM
 
 /** Costo del período completo (tablero del gerente): sueldos, cargas, eventuales, supervisión, administración, estructura corregida e impuestos. */
 function CostoPeriodo({ ger, meses, t }: { ger: ReturnType<typeof useGerente>; meses: string[]; t: Tablero }) {
+  const [aud, setAud] = useState<{ mes: string; foco: FocoAuditoria } | null>(null)
   if (ger.error) return <Tarjeta><Nota>{ger.error}</Nota></Tarjeta>
   if (!ger.g) return <Tarjeta><Nota>Cargando el costo del período…</Nota></Tarjeta>
   const cs = ger.g.calculos.filter((c) => meses.includes(c.costo.mes))
   if (!cs.length) return null
   const directos = RUBROS.filter((r) => r.directo)
+  const todos = ger.g.calculos
+  const sel = aud ? todos.find((c) => c.costo.mes === aud.mes) : null
+  const auditoria = sel ? auditoriaCosto(sel, todos[todos.indexOf(sel) - 1] ?? null, t.flujo.find((f) => f.mes === sel.costo.mes) ?? null) : null
+  const abrir = (mes: string, foco: FocoAuditoria, txt: string) => <button type="button" title="Ver de qué se compone" onClick={() => setAud({ mes, foco })} style={{ background: 'none', border: 0, padding: 0, color: 'inherit', font: 'inherit', textDecoration: 'underline dotted', cursor: 'pointer' }}>{txt}</button>
   return (
     <Tarjeta>
       <b>Costo del período, costo por hora y equilibrio</b>
@@ -287,8 +293,9 @@ function CostoPeriodo({ ger, meses, t }: { ger: ReturnType<typeof useGerente>; m
             <tr style={{ fontWeight: 600 }}><td>Costo total</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.costo.costo)}</td>)}</tr>
             <tr><td>Estructura antes de la corrección → diferencia</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.costo.estructuraAnterior)} → {mpesos(c.costo.rubros.estructura - c.costo.estructuraAnterior)}</td>)}</tr>
             <tr><td>Horas vendidas (turnos)</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{horasTxt(c.costo.horas)}</td>)}</tr>
-            <tr><td>Costo directo por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{c.costo.horas ? pesos0(directos.reduce((a, r) => a + c.costo.rubros[r.k], 0) / c.costo.horas) : '—'}</td>)}</tr>
-            <tr><td>Costo total por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{c.costo.horas ? pesos0(c.costo.costo / c.costo.horas) : '—'}</td>)}</tr>
+            <tr><td>Costo directo por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{c.costo.horas ? abrir(c.costo.mes, 'directo', pesos0(directos.reduce((a, r) => a + c.costo.rubros[r.k], 0) / c.costo.horas)) : '—'}</td>)}</tr>
+            <tr><td>Costo indirecto por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{c.costo.horas ? abrir(c.costo.mes, 'indirecto', pesos0((c.costo.costo - directos.reduce((a, r) => a + c.costo.rubros[r.k], 0)) / c.costo.horas)) : '—'}</td>)}</tr>
+            <tr><td>Costo total por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{c.costo.horas ? abrir(c.costo.mes, 'total', pesos0(c.costo.costo / c.costo.horas)) : '—'}</td>)}</tr>
             <tr style={{ fontWeight: 600 }}><td>Precio de equilibrio por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{pesos0(precioEquilibrio(c.costo))}</td>)}</tr>
             <tr><td>Precio medio por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{c.costo.horas ? pesos0(c.costo.ingresos / c.costo.horas) : '—'}</td>)}</tr>
             <tr><td>Facturado por mes de servicio (documentado)</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.facturado, 0))}</td>)}</tr>
@@ -300,6 +307,7 @@ function CostoPeriodo({ ger, meses, t }: { ger: ReturnType<typeof useGerente>; m
           </tbody>
         </table>
       </TablaScroll>
+      {auditoria && aud && <AuditoriaCosto a={auditoria} foco={aud.foco} onCerrar={() => setAud(null)} />}
       <Nota>La rentabilidad por cliente con este mismo costo está en Tablero del gerente › Margen por cliente.</Nota>
     </Tarjeta>
   )

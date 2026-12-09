@@ -6,12 +6,14 @@
 // sólo importes, usuario_id y (si falta el usuario) el CUIL para cruzarlo.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Tablero, type Valor } from './comun'
+import type { MesFlujo } from '@/lib/finanzas/tablero'
 import Tarjetas from './Tarjetas'
+import AuditoriaCosto, { type FocoAuditoria } from './AuditoriaCosto'
 import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH } from './graficos'
 import {
   RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
   type AjusteIngreso, type CalculoMes, type CobroMes, type CostoPersona, type FacturaMes, type FilaCostoLeida, type GastoMes,
-  type HoraFacturada, type HoraTurno, type Personal, precioEquilibrio, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal } from '@/lib/finanzas/gerente'
+  type HoraFacturada, type HoraTurno, type Personal, precioEquilibrio, auditoriaCosto, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal } from '@/lib/finanzas/gerente'
 
 const INICIO = '2026-07-01'
 type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
@@ -71,8 +73,8 @@ export default function Gerente({ t }: { t: Tablero }) {
       {pest === 'horas' && <Horas g={g} meses={meses} />}
       {pest === 'cobrado' && <Cobrado g={g} />}
       {pest === 'composicion' && <Composicion g={g} />}
-      {pest === 'margen' && <Margen g={g} datos={datos} valuar={valuarSinCosto} setValuar={setValuar} onCambio={recargar} />}
-      {pest === 'gastos' && <Gastos g={g} />}
+      {pest === 'margen' && <Margen g={g} flujo={t.flujo} datos={datos} valuar={valuarSinCosto} setValuar={setValuar} onCambio={recargar} />}
+      {pest === 'gastos' && <Gastos g={g} flujo={t.flujo} />}
       {pest === 'detalle' && <DetalleGastos meses={meses} />}
       {pest === 'tarjetas' && <Tarjetas />}
       {pest === 'caja' && <Caja t={t} meses={meses} g={g} datos={datos} onCambio={recargar} />}
@@ -189,12 +191,14 @@ function Composicion({ g }: { g: G }) {
 }
 
 // ---------------------------------------------------------------- 4. Margen por cliente
-function Margen({ g, datos, valuar, setValuar, onCambio }: { g: G; datos: Datos; valuar: boolean; setValuar: (b: boolean) => void; onCambio: () => void }) {
+function Margen({ g, flujo, datos, valuar, setValuar, onCambio }: { g: G; flujo: MesFlujo[]; datos: Datos; valuar: boolean; setValuar: (b: boolean) => void; onCambio: () => void }) {
   const meses = g.calculos.map((c) => c.costo.mes)
   const [m, setMes] = usarMes(meses, [...g.calculos].reverse().find((c) => c.costo.nat === 'real')?.costo.mes)
   const c = g.calculos.find((x) => x.costo.mes === m)
+  const [foco, setFoco] = useState<FocoAuditoria | null>(null)
   if (!c) return <Tarjeta><Nota>Sin meses cerrados con horas en el período.</Nota></Tarjeta>
   const k = c.costo
+  const aud = foco ? auditoria(g, c, flujo) : null
   const filas: FilaH[] = c.clientes.filter((x) => x.margenHora != null).sort((a, b) => b.margenHora! - a.margenHora!).map((x) => ({
     etiqueta: x.cliente, color: x.margenHora! < 0 ? C.rojo : C.azul, valor: { v: x.margenHora!, nat: x.nat, fuente: k.fuente },
     tip: { titulo: x.cliente, filas: [{ etiqueta: 'precio por hora', valor: h0(x.precioHora) }, { etiqueta: 'costo por hora', valor: h0(x.costoHora), nat: x.nat }, { etiqueta: 'margen por hora', valor: h0(x.margenHora) }, { etiqueta: 'margen del mes', valor: mpesos(x.margen) }] },
@@ -223,12 +227,13 @@ function Margen({ g, datos, valuar, setValuar, onCambio }: { g: G; datos: Datos;
                   <td style={R}>{h0(x.costoHora)}</td><td style={{ ...R, color: (x.margenHora ?? 0) < 0 ? C.rojo : undefined }}><b>{h0(x.margenHora)}</b></td>
                   <td style={{ ...R, color: x.margen < 0 ? C.rojo : undefined }}>{mpesos(x.margen)}</td><td style={R}>{pct(x.margenPct)}</td></tr>))}
               <tr style={{ fontWeight: 600 }}><td>Total</td><td style={R}>{num(t.h)}</td><td style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.facturado, 0))}</td><td style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.ajuste, 0))}</td><td style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.aFacturar, 0))}</td>
-                <td style={R}>{t.h ? pesos0(t.i / t.h) : '—'}</td><td style={R}>{t.h ? pesos0(t.d / t.h) : '—'}</td><td style={R}>{t.h ? pesos0(t.ind / t.h) : '—'}</td><td style={R}>{t.h ? pesos0(t.c / t.h) : '—'}</td>
+                <td style={R}>{t.h ? pesos0(t.i / t.h) : '—'}</td><td style={R}><Abrir onClick={() => setFoco('directo')}>{t.h ? pesos0(t.d / t.h) : '—'}</Abrir></td><td style={R}><Abrir onClick={() => setFoco('indirecto')}>{t.h ? pesos0(t.ind / t.h) : '—'}</Abrir></td><td style={R}><Abrir onClick={() => setFoco('total')}>{t.h ? pesos0(t.c / t.h) : '—'}</Abrir></td>
                 <td style={R}>{t.h ? pesos0(t.m / t.h) : '—'}</td><td style={R}>{mpesos(t.m)}</td><td style={R}>{pct(t.i ? t.m / t.i : null)}</td></tr>
             </tbody>
           </table>
         </TablaScroll>
-        <Nota>Directo = sueldo de recibo + cargas + extras de cada vigilador, repartido por sus horas en cada cliente. Indirecto = supervisión, administración, estructura, aguinaldo, otros haberes y gastos de supervisores, por horas; DReI e IIBB, por lo facturado.</Nota>
+        {aud && foco && <AuditoriaCosto a={aud} foco={foco} onCerrar={() => setFoco(null)} />}
+        <Nota>Tocá el directo, el indirecto o el costo por hora del total para ver de qué se compone. Directo = sueldo de recibo + cargas + extras de cada vigilador, repartido por sus horas en cada cliente. Indirecto = supervisión, administración, estructura, aguinaldo, otros haberes y gastos de supervisores, por horas; DReI e IIBB, por lo facturado.</Nota>
       </Tarjeta>
       <Ajustes datos={datos} mes={m} onCambio={onCambio} />
     </div>
@@ -264,12 +269,14 @@ function Ajustes({ datos, mes, onCambio }: { datos: Datos; mes: string; onCambio
 }
 
 // ---------------------------------------------------------------- 5. Esquema de gastos
-function Gastos({ g }: { g: G }) {
+function Gastos({ g, flujo }: { g: G; flujo: MesFlujo[] }) {
   const meses = g.calculos.map((c) => c.costo.mes)
   const [m, setMes] = usarMes(meses, [...g.calculos].reverse().find((c) => c.costo.nat === 'real')?.costo.mes)
   const c = g.calculos.find((x) => x.costo.mes === m)
+  const [foco, setFoco] = useState<FocoAuditoria | null>(null)
   if (!c) return <Tarjeta><Nota>Sin meses cerrados en el período.</Nota></Tarjeta>
   const k = c.costo
+  const aud = foco ? auditoria(g, c, flujo) : null
   const lineas = (x: CalculoMes) => ({ precio: x.costo.horas ? x.costo.ingresos / x.costo.horas : null, costo: x.costo.horas ? x.costo.costo / x.costo.horas : null })
   return (
     <div style={{ display: 'grid', gap: 12 }}>
@@ -281,12 +288,15 @@ function Gastos({ g }: { g: G }) {
             <thead><tr><th>Rubro</th><th style={R}>Importe</th><th style={R}>% de lo facturado</th><th style={R}>Por hora</th><th>Reparto</th></tr></thead>
             <tbody>
               {RUBROS.map((r) => <tr key={r.k}><td>{r.t}{k.faltan.includes(r.k) ? <> <Sello nat="falta" /></> : null}</td><td style={R}>{mpesos(k.rubros[r.k])}</td><td style={R}>{pct(k.ingresos ? k.rubros[r.k] / k.ingresos : null)}</td><td style={R}>{k.horas ? pesos0(k.rubros[r.k] / k.horas) : '—'}</td><td style={{ fontSize: 11, opacity: 0.7 }}>{r.reparto === 'persona' ? 'directo, por persona' : r.reparto === 'horas' ? 'indirecto, por horas' : 'por lo facturado'}</td></tr>)}
-              <tr style={{ fontWeight: 600 }}><td>Costo total</td><td style={R}>{mpesos(k.costo)}</td><td style={R}>{pct(k.ingresos ? k.costo / k.ingresos : null)}</td><td style={R}>{k.horas ? pesos0(k.costo / k.horas) : '—'}</td><td /></tr>
+              <tr><td>Costo directo</td><td style={R}><Abrir onClick={() => setFoco('directo')}>{mpesos(RUBROS.filter((r) => r.directo).reduce((a, r) => a + k.rubros[r.k], 0))}</Abrir></td><td /><td style={R}>{k.horas ? pesos0(RUBROS.filter((r) => r.directo).reduce((a, r) => a + k.rubros[r.k], 0) / k.horas) : '—'}</td><td /></tr>
+              <tr><td>Costo indirecto</td><td style={R}><Abrir onClick={() => setFoco('indirecto')}>{mpesos(RUBROS.filter((r) => !r.directo).reduce((a, r) => a + k.rubros[r.k], 0))}</Abrir></td><td /><td style={R}>{k.horas ? pesos0(RUBROS.filter((r) => !r.directo).reduce((a, r) => a + k.rubros[r.k], 0) / k.horas) : '—'}</td><td /></tr>
+              <tr style={{ fontWeight: 600 }}><td>Costo total</td><td style={R}><Abrir onClick={() => setFoco('total')}>{mpesos(k.costo)}</Abrir></td><td style={R}>{pct(k.ingresos ? k.costo / k.ingresos : null)}</td><td style={R}>{k.horas ? pesos0(k.costo / k.horas) : '—'}</td><td /></tr>
               <tr><td>Ingresos</td><td style={R}>{mpesos(k.ingresos)}</td><td style={R}>100 %</td><td style={R}>{k.horas ? pesos0(k.ingresos / k.horas) : '—'}</td><td /></tr>
               <tr style={{ fontWeight: 600 }}><td>Resultado</td><td style={{ ...R, color: k.ingresos - k.costo < 0 ? C.rojo : undefined }}>{mpesos(k.ingresos - k.costo)}</td><td style={R}>{pct(k.ingresos ? (k.ingresos - k.costo) / k.ingresos : null)}</td><td style={R}>{k.horas ? pesos0((k.ingresos - k.costo) / k.horas) : '—'}</td><td /></tr>
             </tbody>
           </table>
         </TablaScroll>
+        {aud && foco && <AuditoriaCosto a={aud} foco={foco} onCerrar={() => setFoco(null)} />}
         <Correccion k={k} />
         {k.estructuraDetalle.length > 0 && <Nota>Estructura del mes en los extractos: {k.estructuraDetalle.map((d) => `${d.categoria.toLowerCase()} ${mpesos(d.total)}`).join(' · ')}.</Nota>}
       </Tarjeta>
@@ -299,6 +309,16 @@ function Gastos({ g }: { g: G }) {
       </Tarjeta>
     </div>
   )
+}
+
+/** Auditoría de un mes contra el mes anterior calculado (mismas cifras del tablero). */
+function auditoria(g: G, c: CalculoMes, flujo: MesFlujo[]) {
+  const i = g.calculos.indexOf(c)
+  return auditoriaCosto(c, i > 0 ? g.calculos[i - 1] : null, flujo.find((f) => f.mes === c.costo.mes) ?? null)
+}
+/** Importe que abre la auditoría. */
+function Abrir({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return <button type="button" onClick={onClick} title="Ver de qué se compone" style={{ background: 'none', border: 0, padding: 0, color: 'inherit', font: 'inherit', textDecoration: 'underline dotted', cursor: 'pointer' }}>{children}</button>
 }
 
 /** Estructura anterior (pagos del mes) → corregida, y su efecto en el costo por hora. */
