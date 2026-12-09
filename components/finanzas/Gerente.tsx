@@ -13,7 +13,7 @@ import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH
 import {
   RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
   type AjusteIngreso, type CalculoMes, type CobroMes, type CostoPersona, type FacturaMes, type FilaCostoLeida, type GastoMes,
-  type HoraFacturada, type HoraTurno, type Personal, precioEquilibrio, auditoriaCosto, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal } from '@/lib/finanzas/gerente'
+  type HoraFacturada, type HoraTurno, type Personal, precioEquilibrio, auditoriaCosto, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal, type GastoAnual } from '@/lib/finanzas/gerente'
 
 const INICIO = '2026-07-01'
 type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
@@ -25,6 +25,7 @@ interface Datos {
   ajustes: (AjusteIngreso & { id: string; cliente_id: string })[]; personales: Personal[]
   preciosRemito?: PrecioRemito[]
   pagosPersonal?: PagoPersonal[]
+  anuales?: GastoAnual[]
 }
 const num = (x: number) => x.toLocaleString('es-AR', { maximumFractionDigits: 0 })
 const h0 = (c: number | null | undefined) => (c == null ? '—' : pesos0(c))
@@ -328,7 +329,8 @@ function Correccion({ k }: { k: CalculoMes['costo'] }) {
   if (!dif && !k.tarjetaPersonal) return null
   const costoAnt = k.costo - dif
   const pasos: [string, number][] = [['Estructura anterior (pagado en el mes según extractos)', k.estructuraAnterior], ['− Pagos a personal (ya están en sueldos y eventuales)', -k.estructuraPersonal],
-    ['− Pago bancario de tarjetas con resumen importado', -k.tarjetaPagada], ['+ Consumos de tarjeta de la empresa del ciclo', k.tarjetaEmpresa], ['+ Consumos de tarjeta sin clasificar (se mantienen)', k.tarjetaBandeja]]
+    ['− Pago bancario de tarjetas con resumen importado', -k.tarjetaPagada], ['+ Consumos de tarjeta de la empresa del ciclo', k.tarjetaEmpresa], ['+ Consumos de tarjeta sin clasificar (se mantienen)', k.tarjetaBandeja],
+    ['− Gastos anuales pagados en el mes (quedan en la caja)', -k.anualPagado], ['+ Gastos anuales normalizados (1/12 por mes)', k.anualNormalizado]]
   return (
     <div style={{ display: 'grid', gap: 4 }}>
       <b style={{ fontSize: 13 }}>Cálculo anterior y corregido</b>

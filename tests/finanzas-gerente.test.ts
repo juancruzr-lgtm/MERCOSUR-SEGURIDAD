@@ -235,3 +235,21 @@ describe('auditoría del costo por hora', () => {
     for (const f of a.filas.filter((x) => !x.detalle)) expect(f.horaAnterior).toBe(f.hora)
   })
 })
+
+describe('gastos anuales normalizados', () => {
+  it('en el costo cuenta 1/12 por mes; el pago queda en la caja; meses previos usan el próximo pago', async () => {
+    const { anualNormalizado } = await import('@/lib/finanzas/gerente')
+    const an = [{ mes: '2026-11-01', detalle: 'Balance anual', importe_c: -120_000 }, { mes: '2026-11-01', detalle: 'Balance anual', importe_c: -120_000 }]
+    expect(anualNormalizado('2026-11-01', an)).toEqual({ pagado: 240_000, normalizado: 20_000 })
+    expect(anualNormalizado('2026-07-01', an)).toEqual({ pagado: 0, normalizado: 20_000 })
+    expect(anualNormalizado('2027-10-01', an)).toEqual({ pagado: 0, normalizado: 20_000 })
+    expect(anualNormalizado('2027-11-01', an)).toEqual({ pagado: 0, normalizado: 0 })
+  })
+  it('la estructura del mes reemplaza el pago por la cuota mensual', () => {
+    const sin = calcularMes(OCT, base())!.costo
+    const con = calcularMes(OCT, base({ anuales: [{ mes: OCT, detalle: 'Balance anual', importe_c: -12_000 }] }))!.costo
+    expect(con.anualPagado).toBe(12_000)
+    expect(con.anualNormalizado).toBe(1_000)
+    expect(con.rubros.estructura).toBe(sin.rubros.estructura - 11_000)
+  })
+})

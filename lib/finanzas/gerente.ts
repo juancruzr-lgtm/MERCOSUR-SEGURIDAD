@@ -116,6 +116,35 @@ export interface TarjetaGerente {
   consumos: { mes: string; empresa: number; bandeja: number; personal: number; aCuenta: number }[]
 }
 
+/**
+ * Gastos anuales que el titular decidió normalizar (09/12/2026): en la caja quedan en el mes en que
+ * se pagan; en el costo mensual (costo habitual, margen, equilibrio y proyecciones) cuentan 1/12 por
+ * mes. Sólo los que el titular indica: no se distribuye nada automáticamente.
+ */
+export const GASTOS_ANUALES: { categoria: string; detalle: string }[] = [
+  { categoria: 'HONORARIOS', detalle: 'Balance anual' },
+]
+export interface GastoAnual { mes: string; detalle: string; importe_c: number }
+
+/**
+ * Costo anual normalizado de un mes: por concepto, lo pagado en los 12 meses que terminan en el mes
+ * ÷ 12; si en ese lapso todavía no se pagó, el próximo pago dentro de los 11 meses siguientes ÷ 12.
+ */
+export function anualNormalizado(mes: string, anuales: GastoAnual[]): { pagado: number; normalizado: number } {
+  const n = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1
+  const x = n(mes)
+  const pagado = -anuales.filter((a) => a.mes === mes).reduce((s, a) => s + a.importe_c, 0)
+  let normalizado = 0
+  for (const d of Array.from(new Set(anuales.map((a) => a.detalle)))) {
+    const de = anuales.filter((a) => a.detalle === d)
+    const atras = -de.filter((a) => n(a.mes) <= x && n(a.mes) > x - 12).reduce((s, a) => s + a.importe_c, 0)
+    if (atras) { normalizado += atras / 12; continue }
+    const prox = de.filter((a) => n(a.mes) > x && n(a.mes) <= x + 11).sort((a, b) => a.mes.localeCompare(b.mes))[0]
+    if (prox) normalizado += -de.filter((a) => a.mes === prox.mes).reduce((s, a) => s + a.importe_c, 0) / 12
+  }
+  return { pagado: pagado || 0, normalizado: Math.round(normalizado) || 0 }
+}
+
 export interface PrecioRemito { cliente: string; desde: string; hasta: string | null; precio_c: number }
 
 export interface EntradaGerente {
@@ -144,6 +173,8 @@ export interface EntradaGerente {
   /** Movimientos de estructura que son pagos a personal de la app (ya están en el costo de personal). */
   pagosPersonal?: PagoPersonal[]
   tarjeta?: TarjetaGerente
+  /** Pagos de gastos anuales a normalizar (negativos, mes del pago). */
+  anuales?: GastoAnual[]
 }
 
 const suma = <T>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
@@ -213,6 +244,8 @@ export interface CostoMes {
   tarjetaEmpresa: number; tarjetaBandeja: number
   /** Consumos personales y percepciones a cuenta del ciclo: no son costo de la empresa. */
   tarjetaPersonal: number; tarjetaACuenta: number
+  /** Gastos anuales pagados en el mes (salen) y su costo mensual normalizado (1/12, entra). */
+  anualPagado: number; anualNormalizado: number
 }
 export interface MargenCliente {
   mes: string; cliente: string; nat: Naturaleza
@@ -295,6 +328,9 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   tot.estructura -= estructuraPersonal
   const tj = corregirTarjeta(mes, e, tot.estructura)
   tot.estructura += tj.tarjetaEmpresa + tj.tarjetaBandeja - tj.tarjetaPagada
+  const an = anualNormalizado(mes, e.anuales ?? [])
+  const anualPagado = Math.min(Math.max(0, tot.estructura), an.pagado)
+  tot.estructura += an.normalizado - anualPagado
   // IIBB: 4,5 % de lo que se le factura a cada cliente (sale directo de sus ingresos).
   const tasaIibb = r?.iibb.v != null && r.ingresos.v ? r.iibb.v / r.ingresos.v : 0.045
 
@@ -314,7 +350,7 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   const costo: CostoMes = {
     mes, nat: 'real', fuente: 'costos por persona importados + turnos del mes', tasaCargas: tasa, tasaCargasNat: tasaNat,
     rubros: tot, faltan, horas: horasTot, horasSinCosto: suma(horasSinCosto, (t) => t.horas), ingresos: ingTot, costo: costoTot, estructuraDetalle, estructuraPersonal,
-    estructuraAnterior, ...tj,
+    estructuraAnterior, ...tj, anualPagado, anualNormalizado: an.normalizado,
   }
   const lista = Array.from(porCli, ([cliente, rr]) => armarMargen(mes, cliente, 'real', horasCli.get(cliente) ?? 0, ingresosMes.get(cliente), rr))
   return { costo, clientes: lista.sort((a, b) => b.ingresos - a.ingresos) }
@@ -408,7 +444,7 @@ export function estimarMes(mes: string, e: EntradaGerente, ref: CalculoMes): Cal
   }
   const horas = suma(Array.from(horasCli.values()), (x) => x)
   return {
-    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [], estructuraPersonal: 0, estructuraAnterior: 0, ...corregirTarjeta(mes, e, 0, false) },
+    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [], estructuraPersonal: 0, estructuraAnterior: 0, ...corregirTarjeta(mes, e, 0, false), anualPagado: 0, anualNormalizado: 0 },
     clientes: lista.sort((a, b) => b.ingresos - a.ingresos),
   }
 }
@@ -593,7 +629,7 @@ export function auditoriaCosto(c: CalculoMes, ant: CalculoMes | null, flujo?: Me
   // Estructura: pagado en el mes por categoría y correcciones.
   const est = k.rubros.estructura, estA = a?.rubros.estructura ?? null
   filas.push({ grupo: 'indirecto', concepto: 'Estructura (corregida)', importe: est, hora: ph(est, k.horas), horaAnterior: a && estA != null ? ph(estA, a.horas) : null,
-    fuente: 'Extractos bancarios del mes (proveedores, tarjeta, servicios, seguros, honorarios, gastos bancarios)', formula: 'pagado en el mes − pagos a personal − pago de tarjetas con resumen + consumos de empresa del ciclo + consumos sin clasificar',
+    fuente: 'Extractos bancarios del mes (proveedores, tarjeta, servicios, seguros, honorarios, gastos bancarios)', formula: 'pagado en el mes − pagos a personal − pago de tarjetas con resumen + consumos de empresa del ciclo + consumos sin clasificar − gastos anuales pagados + gastos anuales ÷ 12',
     nat: faltaONat('estructura', 'real'), duplicacion: 'Ver el detalle: cada corrección evita una duplicación' })
   const cats = Array.from(new Set([...k.estructuraDetalle.map((d) => d.categoria), ...(a?.estructuraDetalle ?? []).map((d) => d.categoria)]))
   const dupCat: Record<string, string> = {
@@ -607,6 +643,8 @@ export function auditoriaCosto(c: CalculoMes, ant: CalculoMes | null, flujo?: Me
     ['· − Pagos a personal de la app', -k.estructuraPersonal, a ? -a.estructuraPersonal : null, 'pagos clasificados como estructura cuyo beneficiario coincide con un empleado', 'real', 'Evita contar dos veces sueldos, extras y eventuales'],
     ['· − Pago bancario de tarjetas con resumen importado', -k.tarjetaPagada, a ? -a.tarjetaPagada : null, 'débitos vinculados a un resumen (mes del débito)', 'real', 'Evita contar el pago y los consumos'],
     ['· + Consumos de tarjeta de la empresa', k.tarjetaEmpresa, a ? a.tarjetaEmpresa : null, 'consumos clasificados como empresa (mes del ciclo del resumen)', 'real', 'No: los personales y las percepciones quedan fuera'],
+    ['· − Gastos anuales pagados en el mes (quedan en la caja)', -k.anualPagado, a ? -a.anualPagado : null, 'pagos de conceptos anuales indicados por el titular (p. ej. balance anual)', 'real', 'Evita cargar todo el gasto anual en el mes del pago'],
+    ['· + Gastos anuales normalizados (1/12 por mes)', k.anualNormalizado, a ? a.anualNormalizado : null, 'pago anual ÷ 12 (pagado en los 12 meses previos, o el próximo pago)', 'estimado', 'No: reemplaza al pago del mes'],
     ['· + Consumos de tarjeta sin clasificar', k.tarjetaBandeja, a ? a.tarjetaBandeja : null, 'consumos todavía sin clasificar: se mantienen hasta que el titular decida', 'estimado', 'Posible: pueden ser personales'],
   ]
   for (const [concepto, v, va, formula, nat, dup] of corr) filas.push({ grupo: 'indirecto', detalle: true, concepto, importe: v, hora: ph(v, k.horas), horaAnterior: a && va != null ? ph(va, a.horas) : null,
@@ -633,6 +671,7 @@ export function auditoriaCosto(c: CalculoMes, ant: CalculoMes | null, flujo?: Me
     { control: 'Gastos personales de tarjeta excluidos', ok: true, detalle: `personales del ciclo ${m(k.tarjetaPersonal)} fuera del costo · percepciones a cuenta ${m(k.tarjetaACuenta)} fuera · sin clasificar ${m(k.tarjetaBandeja)} dentro (pendientes de clasificar)` },
     { control: 'Gastos personales y retiros del banco excluidos', ok: true, detalle: `personales ${m(Math.abs(flujo?.personales ?? 0))} y retiros de socios ${m(Math.abs(flujo?.socios ?? 0))} fuera del costo` },
     { control: 'Eventuales sin duplicar', ok: k.horasSinCosto ? null : true, detalle: `estimados ${m(k.rubros.sin_costo)} (${Math.round(k.horasSinCosto).toLocaleString('es-AR')} h) · pagos a personal restados de la estructura ${m(k.estructuraPersonal)}. Revisar pagos a personas en proveedores que no coinciden con el personal de la app.` },
+    { control: 'Gasto pagado y costo mensual normalizado', ok: true, detalle: `gastos anuales pagados en el mes ${m(k.anualPagado)} (en la caja) · costo mensual normalizado ${m(k.anualNormalizado)} (en el costo)` },
     { control: 'Rubros sin dato en el mes', ok: k.faltan.length === 0, detalle: k.faltan.length ? `cuentan 0: ${k.faltan.map((r) => RUBROS.find((x) => x.k === r)?.t).join(', ')}` : 'ninguno' },
   ]
   return { mes: k.mes, mesAnterior: a?.mes ?? null, horas: k.horas, horasAnterior: a?.horas ?? null, filas, directo, indirecto, costo: k.costo, controles }

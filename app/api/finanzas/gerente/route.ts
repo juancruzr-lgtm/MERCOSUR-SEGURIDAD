@@ -6,7 +6,7 @@ import type { NextRequest } from 'next/server'
 import { clienteTitular, errorBase, responder } from '../_comun'
 import { fetchPaginado } from '@/lib/fetch-paginado'
 import { huella } from '@/lib/finanzas/cifrado'
-import { horasTurno, hoyArgentina, esPagoAPersonal } from '@/lib/finanzas/gerente'
+import { GASTOS_ANUALES, horasTurno, hoyArgentina, esPagoAPersonal } from '@/lib/finanzas/gerente'
 import { cargarTarjetas } from '@/lib/finanzas/servidor'
 import { tarjetaPorMes } from '@/lib/finanzas/tarjetas'
 
@@ -80,6 +80,12 @@ export async function GET(req: NextRequest) {
       opcional('la asignación de socios', () => fetchPaginado<any>((a, b) => db.from('fin_movimiento_socio').select('movimiento_id, socio_id').order('movimiento_id').range(a, b))),
     ])
 
+    // Gastos anuales (decisión del titular): pagos de 12 meses antes a 12 meses después, para normalizar.
+    const anualDesde = new Date(Date.parse(desde) - 366 * 864e5).toISOString().slice(0, 10)
+    const anualHasta = new Date(Date.parse(finHasta) + 366 * 864e5).toISOString().slice(0, 10)
+    const anuales = await opcional('los gastos anuales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('fecha, categoria, detalle, importe_c')
+      .eq('tratamiento', 'operativo').neq('estado', 'bandeja').in('detalle', GASTOS_ANUALES.map((g) => g.detalle)).gte('fecha', anualDesde).lt('fecha', anualHasta).order('id').range(a, b)))
+
     // Tarjetas: pagos vinculados (mes del débito) y consumos del ciclo, sin descifrar comercios.
     let tarjeta: { pagos: { mes: string; importe_c: number }[]; consumos: ReturnType<typeof tarjetaPorMes> } | undefined
     const personalesTarjeta: any[] = []
@@ -130,6 +136,7 @@ export async function GET(req: NextRequest) {
       preciosRemito: tarifasRemito.map((x: any) => ({ cliente: cliDeContrato.get(x.contrato_id) ?? 'Sin cliente', desde: x.vigencia_desde, hasta: x.vigencia_hasta ?? null,
         precio_c: Math.round(Number(x.precio) * 100 / (x.tratamiento_iva === 'incluido' ? 1 + Number(x.alicuota_iva ?? 0) / 100 : 1)) })),
       // Sólo id, mes e importe: los nombres se comparan acá y no viajan.
+      anuales: anuales.filter((x: any) => GASTOS_ANUALES.some((g) => g.categoria === x.categoria && g.detalle === x.detalle)).map((x: any) => ({ mes: mesDe(x.fecha), detalle: x.detalle, importe_c: Number(x.importe_c) })),
       pagosPersonal: proveedores.filter((x: any) => esPagoAPersonal(x.detalle, personal.map((p: any) => ({ nombre: p.nombre ?? '', apellido: p.apellido ?? '' }))))
         .map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), importe_c: Number(x.importe_c) })),
       ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),
