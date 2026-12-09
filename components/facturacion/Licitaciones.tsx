@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { leer, rpc } from '@/lib/facturacion/datos'
 import { numeroVisible } from '@/lib/facturacion/comprobantes'
 import { diasEntre } from '@/lib/facturacion/estado-cobro'
+import { objetivosLigables } from '@/lib/facturacion/licitaciones-objetivos'
 import { S, fecha, pesos, useAccion } from './comun'
 
 const TIPO: Record<string, string> = { licitacion: 'Licitación', orden_compra: 'Orden de compra', presupuesto: 'Presupuesto' }
@@ -31,14 +32,17 @@ export function estadoLicitacion(l: any) {
 export default function Licitaciones() {
   const [lista, setLista] = useState<any[]>([])
   const [objetivos, setObjetivos] = useState<any[]>([])
+  const [conHoras, setConHoras] = useState<Set<string>>(new Set())
   const [abierta, setAbierta] = useState<string | null>(null)
   const [verTodas, setVerTodas] = useState(false)
   const [buscar, setBuscar] = useState('')
   const { ocupado, correr, Mensaje } = useAccion()
 
   async function cargar() {
-    const [l, o] = await Promise.all([rpc<any[]>('fact_licitaciones_resumen', {}), leer('objetivos', q => q.order('nombre'), 'id, nombre, cliente, estado, es_prueba')])
+    const [l, o, pf] = await Promise.all([rpc<any[]>('fact_licitaciones_resumen', {}), leer('objetivos', q => q.order('nombre'), 'id, nombre, cliente, estado, es_prueba'),
+      leer('fact_prefacturas', q => q.not('estado', 'in', '(emitida,descartada)'), 'objetivos_incluidos')])
     setLista(l ?? []); setObjetivos(o.filter((x: any) => !x.es_prueba))
+    setConHoras(new Set<string>(pf.flatMap((p: any) => p.objetivos_incluidos ?? [])))
   }
   useEffect(() => { correr(cargar) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -80,7 +84,7 @@ export default function Licitaciones() {
                 <td style={{ ...S.td, color: '#fbbf24', fontSize: 12 }}>{l.alertas.join(' · ')}</td>
               </tr>,
               abierta === l.id && <tr key={`${l.id}-d`}><td colSpan={10} style={{ padding: 0 }}>
-                <Detalle l={l} objetivos={objetivos} alCambiar={() => correr(cargar)} />
+                <Detalle l={l} objetivos={objetivos} conHoras={conHoras} alCambiar={() => correr(cargar)} />
               </td></tr>,
             ]
           })}
@@ -92,7 +96,7 @@ export default function Licitaciones() {
   )
 }
 
-function Detalle({ l, objetivos, alCambiar }: { l: any; objetivos: any[]; alCambiar: () => void }) {
+function Detalle({ l, objetivos, conHoras, alCambiar }: { l: any; objetivos: any[]; conHoras: Set<string>; alCambiar: () => void }) {
   const [d, setD] = useState<{ turnos: any[]; facturado: any[] } | null>(null)
   const [editar, setEditar] = useState(false)
   const [sel, setSel] = useState<string[]>(l.objetivos.map((o: any) => o.id))
@@ -123,7 +127,7 @@ function Detalle({ l, objetivos, alCambiar }: { l: any; objetivos: any[]; alCamb
   const objs = useMemo(() => Array.from(new Map((d?.turnos ?? []).map(t => [t.objetivo_id, t.objetivo])).entries()), [d])
   const celda = (mes: string, id: string) => (d?.turnos ?? []).find(t => t.mes === mes && t.objetivo_id === id)
   const deMes = (mes: string) => (d?.turnos ?? []).filter(t => t.mes === mes)
-  const candidatos = objetivos.filter(o => sel.includes(o.id) || (o.estado === 'activo' && (!filtro || `${o.nombre} ${o.cliente ?? ''}`.toLowerCase().includes(filtro.toLowerCase()))))
+  const candidatos = objetivosLigables(objetivos, { elegidos: sel, conHoras, filtro })
 
   function guardar() {
     correr(async () => {
@@ -165,7 +169,7 @@ function Detalle({ l, objetivos, alCambiar }: { l: any; objetivos: any[]; alCamb
           <input style={S.input} placeholder="Filtrar objetivos" value={filtro} onChange={e => setFiltro(e.target.value)} /></div>
         <div style={{ maxHeight: 220, overflow: 'auto', marginTop: 4, columns: 2, fontSize: 13 }}>
           {candidatos.map(o => <label key={o.id} style={{ display: 'block' }}>
-            <input type="checkbox" checked={sel.includes(o.id)} onChange={e => setSel(e.target.checked ? [...sel, o.id] : sel.filter(x => x !== o.id))} /> {o.nombre} <span style={S.sub}>{o.cliente ?? ''}</span></label>)}
+            <input type="checkbox" checked={sel.includes(o.id)} onChange={e => setSel(e.target.checked ? [...sel, o.id] : sel.filter(x => x !== o.id))} /> {o.nombre} <span style={S.sub}>{o.cliente ?? ''}{o.estado !== 'activo' ? ' · inactivo' + (conHoras.has(o.id) ? ', con horas para facturar' : '') : ''}</span></label>)}
         </div>
         <button style={{ ...S.btn, marginTop: 6 }} disabled={ocupado} onClick={guardar}>Guardar</button>
       </div>}
