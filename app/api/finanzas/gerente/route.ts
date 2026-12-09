@@ -1,0 +1,169 @@
+// Tablero del gerente: los datos que el tablero general no trae (horas por cliente y persona,
+// costo por persona, deuda, cobros, gastos de supervisores, socios y ajustes de ingreso).
+// Siempre con la SESIÓN DEL TITULAR (RLS); nada de nombres de personas ni CUIL en la respuesta:
+// las personas viajan sólo como usuario_id.
+import type { NextRequest } from 'next/server'
+import { clienteTitular, errorBase, responder } from '../_comun'
+import { fetchPaginado } from '@/lib/fetch-paginado'
+import { huella } from '@/lib/finanzas/cifrado'
+import { horasTurno, hoyArgentina } from '@/lib/finanzas/gerente'
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+export const maxDuration = 60
+
+const NO_CUENTAN = ['reemplazado', 'anulado', 'cancelado']
+const mesDe = (d: string) => `${d.slice(0, 7)}-01`
+export async function GET(req: NextRequest) {
+  const c = await clienteTitular(req, 'ver_tablero_gerente')
+  if ('respuesta' in c) return c.respuesta
+  const p = req.nextUrl.searchParams
+  const desde = `${(p.get('desde') ?? '2026-07').slice(0, 7)}-01`
+  const hasta = `${(p.get('hasta') ?? hoyArgentina().slice(0, 7)).slice(0, 7)}-01`
+  const finHasta = new Date(Date.parse(hasta) + 32 * 864e5).toISOString().slice(0, 8) + '01'
+  const db = c.db
+  const avisos: string[] = []
+  const opcional = async <T,>(nombre: string, f: () => Promise<T[]>): Promise<T[]> => {
+    try { return await f() } catch { avisos.push(`No se pudo leer ${nombre}`); return [] }
+  }
+  try {
+    // Objetivo → cliente: contrato vigente del objetivo (el último); si no tiene, el texto del objetivo.
+    const [objetivos, vinculos, clientes, contratos] = await Promise.all([
+      fetchPaginado<any>((a, b) => db.from('objetivos').select('id, cliente, es_prueba').order('id').range(a, b)),
+      fetchPaginado<any>((a, b) => db.from('fact_contrato_objetivos').select('objetivo_id, desde, contrato_id').is('anulado_at', null).order('id').range(a, b)),
+      fetchPaginado<any>((a, b) => db.from('fact_clientes').select('id, razon_social').order('id').range(a, b)),
+      fetchPaginado<any>((a, b) => db.from('fact_contratos').select('id, cliente_id, dias_vencimiento, estado').order('id').range(a, b)),
+    ])
+    const nombreCli = new Map(clientes.map((x: any) => [x.id, x.razon_social as string]))
+    const cliDeContrato = new Map(contratos.map((k: any) => [k.id, nombreCli.get(k.cliente_id) ?? 'Sin cliente']))
+    const ultimo = new Map<string, { desde: string; cliente: string }>()
+    for (const v of vinculos) {
+      const prev = ultimo.get(v.objetivo_id)
+      if (!prev || (v.desde ?? '') > prev.desde) ultimo.set(v.objetivo_id, { desde: v.desde ?? '', cliente: cliDeContrato.get(v.contrato_id) ?? 'Sin cliente' })
+    }
+    const prueba = new Set(objetivos.filter((o: any) => o.es_prueba).map((o: any) => o.id))
+    const cliDeObj = new Map(objetivos.map((o: any) => [o.id, ultimo.get(o.id)?.cliente ?? `${o.cliente ?? 'Sin cliente'} (sin contrato)`]))
+    const plazos: Record<string, number> = {}
+    for (const k of contratos) if (k.dias_vencimiento != null && k.estado !== 'finalizado') {
+      const n = nombreCli.get(k.cliente_id); if (n) plazos[n] = Math.max(plazos[n] ?? 0, Number(k.dias_vencimiento))
+    }
+
+    const [turnos, aprob, costos, gastosSup, saldos, cobros, retenciones, facturas, ajustes, personales, socios, asignados] = await Promise.all([
+      fetchPaginado<any>((a, b) => db.from('turnos').select('objetivo_id, fecha, hora_inicio, hora_fin, estado, guardia_id, guardia_real_id')
+        .gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b)),
+      opcional('las horas aprobadas', () => fetchPaginado<any>((a, b) => db.from('fact_horas_aprobaciones').select('periodo_desde, minutos_aprobados, minutos_facturar, contrato_id')
+        .is('anulado_at', null).gte('periodo_desde', desde).lt('periodo_desde', finHasta).order('id').range(a, b))),
+      opcional('los costos por persona', () => fetchPaginado<any>((a, b) => db.from('fin_costo_persona_mes').select('mes, usuario_id, bloque, sueldo_c, extras_c, origen')
+        .gte('mes', desde).lt('mes', finHasta).order('id').range(a, b))),
+      opcional('los gastos de supervisores', () => fetchPaginado<any>((a, b) => db.from('gastos_supervisores').select('fecha, monto')
+        .eq('estado', 'registrado').gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
+      opcional('los saldos de facturas', () => fetchPaginado<any>((a, b) => db.from('fact_v_saldos').select('comprobante_id, cliente_id, fecha_emision, vto_pago, total_c, saldo_c')
+        .gt('saldo_c', 0).order('comprobante_id').range(a, b))),
+      opcional('los cobros', () => fetchPaginado<any>((a, b) => db.from('fact_cobros').select('cliente_id, fecha, importe_c')
+        .is('anulado_at', null).gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
+      opcional('las retenciones', () => fetchPaginado<any>((a, b) => db.from('fact_retenciones').select('cliente_id, fecha, importe_c')
+        .is('anulado_at', null).gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
+      opcional('la facturación', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes').select('cliente_id, receptor_nombre, tipo, fecha_emision, total_c')
+        .eq('ambiente', 'produccion').is('archivado_at', null).gte('fecha_emision', desde).lt('fecha_emision', finHasta).order('id').range(a, b))),
+      opcional('los ajustes de ingreso', () => fetchPaginado<any>((a, b) => db.from('fin_ingreso_ajuste').select('id, mes, cliente_id, importe_c, motivo')
+        .gte('mes', desde).lt('mes', finHasta).order('id').range(a, b))),
+      opcional('los gastos personales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, detalle, importe_c, tratamiento')
+        .in('tratamiento', ['personal', 'socio']).neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
+      opcional('los socios', () => fetchPaginado<any>((a, b) => db.from('fin_socios').select('id, nombre, orden, activo').order('orden').range(a, b))),
+      opcional('la asignación de socios', () => fetchPaginado<any>((a, b) => db.from('fin_movimiento_socio').select('movimiento_id, socio_id').order('movimiento_id').range(a, b))),
+    ])
+
+    // Horas por (mes, cliente, persona). Se agregan acá: no viajan turnos sueltos.
+    const h = new Map<string, { mes: string; cliente: string; usuario_id: string | null; horas: number }>()
+    for (const t of turnos) {
+      if (NO_CUENTAN.includes(t.estado) || prueba.has(t.objetivo_id)) continue
+      const mes = mesDe(t.fecha), cliente = cliDeObj.get(t.objetivo_id) ?? 'Sin cliente', uid = t.guardia_real_id ?? t.guardia_id ?? null
+      const k = `${mes}|${cliente}|${uid}`
+      const x = h.get(k) ?? { mes, cliente, usuario_id: uid, horas: 0 }
+      x.horas += horasTurno(t.hora_inicio, t.hora_fin); h.set(k, x)
+    }
+    const socioDe = new Map(asignados.map((a: any) => [a.movimiento_id, a.socio_id]))
+    const nombreSocio = new Map(socios.map((s: any) => [s.id, s.nombre]))
+    const NC = new Set([3, 8, 203, 13, 53, 113])
+    const cli = (id: string | null, alt?: string | null) => (id ? nombreCli.get(id) : null) ?? alt ?? 'Sin cliente'
+    const origenes = Array.from(new Set(costos.map((x: any) => `${x.mes.slice(0, 7)}: ${x.origen}`))).sort()
+
+    return responder({
+      desde, hasta, hoy: hoyArgentina(), avisos, origenes, plazos,
+      socios: socios.filter((s: any) => s.activo).map((s: any) => ({ id: s.id, nombre: s.nombre })),
+      clientes: clientes.map((x: any) => ({ id: x.id, nombre: x.razon_social })),
+      turnos: Array.from(h.values()),
+      horasFacturadas: aprob.map((x: any) => ({ mes: mesDe(x.periodo_desde), cliente: cliDeContrato.get(x.contrato_id) ?? 'Sin cliente', horas: Number(x.minutos_facturar ?? x.minutos_aprobados ?? 0) / 60 })),
+      costos: costos.map((x: any) => ({ mes: mesDe(x.mes), usuario_id: x.usuario_id, bloque: x.bloque, sueldo_c: Number(x.sueldo_c), extras_c: Number(x.extras_c) })),
+      gastosSupervisores: gastosSup.map((x: any) => ({ mes: mesDe(x.fecha), total_c: Math.round(Number(x.monto) * 100) })),
+      saldos: saldos.map((x: any) => ({ cliente: cli(x.cliente_id), fecha_emision: x.fecha_emision, vto: x.vto_pago, total_c: Number(x.total_c), saldo_c: Number(x.saldo_c) })),
+      cobros: [
+        ...cobros.map((x: any) => ({ mes: mesDe(x.fecha), cliente: cli(x.cliente_id), importe_c: Number(x.importe_c), tipo: 'cobro' })),
+        ...retenciones.map((x: any) => ({ mes: mesDe(x.fecha), cliente: cli(x.cliente_id), importe_c: Number(x.importe_c), tipo: 'retencion' })),
+      ],
+      facturas: facturas.map((x: any) => ({ mes: mesDe(x.fecha_emision), cliente: cli(x.cliente_id, x.receptor_nombre), total_c: (NC.has(x.tipo) ? -1 : 1) * Math.abs(Number(x.total_c ?? 0)) })),
+      ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),
+      personales: personales.map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), detalle: x.detalle ?? '', importe_c: Number(x.importe_c), tratamiento: x.tratamiento,
+        socio: socioDe.has(x.id) ? nombreSocio.get(socioDe.get(x.id)) ?? null : null })),
+    })
+  } catch (e: any) { return errorBase(e) }
+}
+
+type FilaCosto = { usuario_id?: string | null; cuil?: string | null; bloque: string; sueldo_c: number; extras_c: number; horas_liq?: number | null }
+const BLOQUES = new Set(['vigilador', 'supervisor', 'administrativo', 'baja'])
+
+/**
+ * Acciones del titular:
+ *  - costos: reemplaza el costo por persona de un mes. Las filas sin usuario se cruzan por CUIL con
+ *    los usuarios de la app; si no aparece, se guarda sólo la huella (HMAC) del CUIL, nunca el CUIL.
+ *  - socio: asigna o quita el socio de un gasto personal o retiro.
+ *  - ajuste / ajuste_borrar: ingreso devengado y no facturado de un cliente en un mes.
+ */
+export async function POST(req: NextRequest) {
+  const b = await req.json().catch(() => null) as any
+  const c = await clienteTitular(req, `gerente_${String(b?.accion ?? 'x').slice(0, 20)}`)
+  if ('respuesta' in c) return c.respuesta
+  const db = c.db
+  try {
+    if (b?.accion === 'costos') {
+      const filas = (b.filas ?? []) as FilaCosto[]
+      if (!/^\d{4}-\d{2}-01$/.test(b.mes ?? '') || !b.origen || !Array.isArray(filas) || !filas.length) return responder({ error: 'Datos inválidos' }, 400)
+      if (filas.some((f) => !BLOQUES.has(f.bloque) || !Number.isFinite(f.sueldo_c) || !Number.isFinite(f.extras_c))) return responder({ error: 'Filas inválidas' }, 400)
+      const cuiles = Array.from(new Set(filas.filter((f) => !f.usuario_id && f.cuil).map((f) => String(f.cuil).replace(/\D/g, ''))))
+      const porCuil = new Map<string, string>()
+      if (cuiles.length) {
+        const { data, error } = await db.from('usuarios').select('id, cuil').in('cuil', cuiles)
+        if (error) return errorBase(error)
+        for (const u of data ?? []) porCuil.set(String(u.cuil).replace(/\D/g, ''), u.id)
+      }
+      let sinUsuario = 0
+      const lote = filas.map((f) => {
+        const cuil = f.cuil ? String(f.cuil).replace(/\D/g, '') : ''
+        const usuario_id = f.usuario_id || porCuil.get(cuil) || null
+        if (!usuario_id) sinUsuario++
+        return { usuario_id, cuil_hmac: usuario_id ? null : (cuil ? huella(cuil) : null), bloque: f.bloque, sueldo_c: Math.round(f.sueldo_c), extras_c: Math.round(f.extras_c), horas_liq: f.horas_liq ?? null }
+      })
+      if (lote.some((f) => !f.usuario_id && !f.cuil_hmac)) return responder({ error: 'Hay filas sin usuario ni CUIL' }, 400)
+      const { data, error } = await db.rpc('fin_costos_persona_guardar', { p_mes: b.mes, p_origen: String(b.origen).slice(0, 200), p_filas: lote })
+      if (error) return errorBase(error)
+      return responder({ ...(data as object), sinUsuario })
+    }
+    if (b?.accion === 'socio') {
+      const { error } = await db.rpc('fin_movimiento_socio_asignar', { p_movimiento_id: b.movimiento_id, p_socio_id: b.socio_id ?? null })
+      if (error) return errorBase(error)
+      return responder({ ok: true })
+    }
+    if (b?.accion === 'ajuste') {
+      if (!/^\d{4}-\d{2}-01$/.test(b.mes ?? '') || !b.cliente_id || !Number.isFinite(b.importe_c) || !b.importe_c || !String(b.motivo ?? '').trim()) return responder({ error: 'Datos inválidos' }, 400)
+      const { error } = await db.from('fin_ingreso_ajuste').upsert({ mes: b.mes, cliente_id: b.cliente_id, importe_c: Math.round(b.importe_c), motivo: String(b.motivo).slice(0, 300) }, { onConflict: 'mes,cliente_id' })
+      if (error) return errorBase(error)
+      return responder({ ok: true })
+    }
+    if (b?.accion === 'ajuste_borrar') {
+      const { error } = await db.rpc('fin_ingreso_ajuste_borrar', { p_id: b.id })
+      if (error) return errorBase(error)
+      return responder({ ok: true })
+    }
+    return responder({ error: 'Acción desconocida' }, 400)
+  } catch (e: any) { return errorBase(e) }
+}

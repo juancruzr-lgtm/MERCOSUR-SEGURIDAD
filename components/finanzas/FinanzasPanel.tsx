@@ -17,11 +17,12 @@ import Flujo from './Flujo'
 import Resultado from './Resultado'
 import Clientes from './Clientes'
 import Simulador from './Simulador'
+import Gerente from './Gerente'
 import { AltaCuenta, Importar, Lista, Parametros, Reglas } from './Operacion'
 import { mesesEntre } from '@/lib/finanzas/tablero'
 
-export type Seccion = 'resumen' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
-const ANALISIS: Seccion[] = ['resumen', 'flujo', 'resultado', 'clientes', 'simulador']
+export type Seccion = 'resumen' | 'gerente' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
+const ANALISIS: Seccion[] = ['resumen', 'gerente', 'flujo', 'resultado', 'clientes', 'simulador']
 
 export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionInicial?: Seccion } = {}) {
   const [seccion, setSeccion] = useState<Seccion>(seccionInicial)
@@ -51,7 +52,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
   if (!estado) return <div className="card" style={{ padding: 16 }}>Cargando…</div>
   const alias = new Map(estado.cuentas.map((c) => [c.id, c.alias]))
   const menu: [Seccion, string][] = [
-    ['resumen', 'Resumen'], ['flujo', 'Flujo de caja'], ['resultado', 'Resultado y costos'], ['clientes', 'Clientes'], ['simulador', 'Simulador de paritaria'],
+    ['resumen', 'Resumen'], ['gerente', 'Tablero del gerente'], ['flujo', 'Flujo de caja'], ['resultado', 'Resultado y costos'], ['clientes', 'Clientes'], ['simulador', 'Simulador de paritaria'],
     ['bandeja', `Pendientes (${estado.bandeja})`], ['movimientos', 'Movimientos'], ['importar', 'Importar'], ['reglas', 'Reglas'], ['parametros', 'Parámetros'],
   ]
   const analisis = ANALISIS.includes(seccion)
@@ -94,6 +95,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
         : <div style={{ display: 'grid', gap: 12, opacity: cargando ? 0.6 : 1, transition: 'opacity .2s' }}>
             {tablero.avisos.length > 0 && <div style={{ fontSize: 12, opacity: 0.75 }}>{tablero.avisos.join(' · ')}</div>}
             {seccion === 'resumen' && <Resumen t={tablero} bandeja={estado.bandeja} />}
+            {seccion === 'gerente' && <Gerente t={tablero} />}
             {seccion === 'flujo' && <Flujo t={tablero} ir={ir} />}
             {seccion === 'resultado' && <Resultado t={tablero} ir={ir} />}
             {seccion === 'clientes' && <Clientes t={tablero} />}

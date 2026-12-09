@@ -1,0 +1,166 @@
+// Tablero del gerente: cálculo puro con datos FICTICIOS (clientes A/B, personas p1…).
+import { describe, expect, it } from 'vitest'
+import {
+  RUBROS, SIN_ASIGNAR, armarGerente, calcularMes, deudaPorCliente, estimarMes, horasTurno, hoyArgentina, leerHojaCostos, personalesPorSocio, tramoDe,
+  type EntradaGerente,
+} from '@/lib/finanzas/gerente'
+import type { MesResultado, Valor } from '@/lib/finanzas/tablero'
+
+const OCT = '2026-10-01', SEP = '2026-09-01'
+const V = (v: number | null, nat: Valor['nat'] = 'real'): Valor => ({ v, nat, fuente: 'prueba' })
+const resultado = (mes: string, o: Partial<Record<'cargas' | 'estructura' | 'aguinaldo' | 'otros' | 'drei' | 'iibb' | 'ingresos', Valor>> = {}): MesResultado => ({
+  mes, ingresos: o.ingresos ?? V(1_000_000), sueldos: V(0), extras: V(0), cargas: o.cargas ?? V(null, 'falta'), aguinaldo: o.aguinaldo ?? V(0), otros: o.otros ?? V(0),
+  estructura: o.estructura ?? V(0), drei: o.drei ?? V(0), iibb: o.iibb ?? V(45_000, 'estimado'), horas: V(null, 'falta'),
+  costo: null, resultado: null, margen: null, precioHora: null, costoHora: null, completo: false, resultadoHistorico: null, resultadoHistoricoNat: null, resultadoHistoricoFuente: null,
+})
+const base = (o: Partial<EntradaGerente> = {}): EntradaGerente => ({
+  meses: [OCT], mesEnCurso: '2026-12-01', hoy: '2026-12-09',
+  turnos: [
+    { mes: OCT, cliente: 'A', usuario_id: 'p1', horas: 75 }, { mes: OCT, cliente: 'B', usuario_id: 'p1', horas: 25 },
+    { mes: OCT, cliente: 'B', usuario_id: 'p2', horas: 100 },
+  ],
+  horasFacturadas: [], ingresos: [{ mes: OCT, cliente: 'A', ingresos: 600_000 }, { mes: OCT, cliente: 'B', ingresos: 400_000 }], ajustes: [],
+  costos: [
+    { mes: OCT, usuario_id: 'p1', bloque: 'vigilador', sueldo_c: 100_000, extras_c: 20_000 },
+    { mes: OCT, usuario_id: 'p2', bloque: 'vigilador', sueldo_c: 100_000, extras_c: 0 },
+    { mes: OCT, usuario_id: 's1', bloque: 'supervisor', sueldo_c: 40_000, extras_c: 0 },
+  ],
+  resultado: [resultado(OCT, { cargas: V(50_000), estructura: V(30_000) })], flujo: [], gastosSupervisores: [{ mes: OCT, total_c: 10_000 }],
+  saldos: [], plazos: {}, cobros: [], facturas: [], personales: [], ...o,
+})
+
+describe('utilidades', () => {
+  it('horas de turno: cruza medianoche y 24 h', () => {
+    expect(horasTurno('08:00:00', '16:00:00')).toBe(8)
+    expect(horasTurno('20:00:00', '08:00:00')).toBe(12)
+    expect(horasTurno('07:00:00', '07:00:00')).toBe(24)
+    expect(horasTurno(null, '08:00')).toBe(0)
+  })
+  it('hoy en Argentina (UTC−3)', () => {
+    expect(hoyArgentina(new Date('2026-12-10T02:00:00Z'))).toBe('2026-12-09')
+  })
+  it('tramos de antigüedad', () => {
+    expect([0, 1, 30, 31, 61, 91].map(tramoDe)).toEqual(['a vencer', '1–30 días', '1–30 días', '31–60 días', '61–90 días', 'más de 90 días'])
+  })
+})
+
+describe('lectura de la planilla de liquidación', () => {
+  const U1 = '11111111-1111-4111-8111-111111111111'
+  const hoja = [
+    ['Básico', 1], [], ['', '', '', '', '', '', '', '', '', '', ''],
+    ['LEGAJO VISUAL', 'CUIL', 'NOMBRE', 'HORAS LIQUIDABLES', 'usuario_id', 'periodo', 'SUELDO DEL MES', 'EXTRAS DEL MES'],
+    ['BLOQUE 1 - VIGILADORES'],
+    ['L1', '20-11111111-1', 'Persona ficticia', 200, U1, '2026-10', 1000.5, 100],
+    ['L2', '20222222222', 'Persona ficticia', 150, '', '2026-10', 900, 0],
+    ['L3', '', 'Sin datos', 0, '', '2026-10', 50, 0],
+    ['BLOQUE 2 - SUPERVISORES'],
+    ['L4', '20333333333', 'Persona ficticia', 0, '', '2026-10', 800, 10],
+    ['BLOQUE 3 - ADMINISTRATIVOS'],
+    ['', '', '', '', '', '', 0, 0],
+    ['TOTAL', '', '', '', '', '', 2750.5, 110],
+  ]
+  it('lee bloques, ignora TOTAL y filas sin identificación, y no devuelve nombres', () => {
+    const r = leerHojaCostos(hoja)
+    expect(r.periodo).toBe(OCT)
+    expect(r.filas).toHaveLength(3)
+    expect(r.filas[0]).toEqual({ usuario_id: U1, cuil: '20111111111', bloque: 'vigilador', sueldo_c: 100050, extras_c: 10000, horas_liq: 200 })
+    expect(r.filas[1]).toMatchObject({ usuario_id: null, cuil: '20222222222', bloque: 'vigilador' })
+    expect(r.filas[2]).toMatchObject({ bloque: 'supervisor', sueldo_c: 80000 })
+    expect(JSON.stringify(r.filas)).not.toMatch(/ficticia/i)
+    expect(r.avisos.join(' ')).toMatch(/usuario ni CUIL/)
+  })
+  it('rechaza una hoja que no es la planilla de la app', () => {
+    expect(() => leerHojaCostos([['A', 'B'], [1, 2]])).toThrow(/SUELDO DEL MES/)
+  })
+})
+
+describe('costo y margen por cliente', () => {
+  it('reparte cada vigilador por SUS horas, cargas con el F.931 real, indirecto por horas e IIBB por lo facturado', () => {
+    const c = calcularMes(OCT, base())!
+    // Cargas reales = 50.000 / sueldos 240.000.
+    expect(c.costo.tasaCargas).toBeCloseTo(50_000 / 240_000)
+    expect(c.costo.tasaCargasNat).toBe('real')
+    const a = c.clientes.find((x) => x.cliente === 'A')!, b = c.clientes.find((x) => x.cliente === 'B')!
+    // p1: 75 % en A; p2: todo en B.
+    expect(a.rubros.sueldos_vig).toBeCloseTo(75_000)
+    expect(b.rubros.sueldos_vig).toBeCloseTo(25_000 + 100_000)
+    expect(a.rubros.extras_vig).toBeCloseTo(15_000)
+    // Indirecto por horas: A tiene 75 de 200 horas.
+    expect(a.rubros.supervision).toBeCloseTo(40_000 * (1 + 50_000 / 240_000) * 75 / 200, 0)
+    expect(a.rubros.gastos_supervisores).toBeCloseTo(10_000 * 75 / 200)
+    expect(a.rubros.estructura).toBeCloseTo(30_000 * 75 / 200)
+    // IIBB 4,5 % de lo facturado a cada uno.
+    expect(a.rubros.iibb).toBeCloseTo(27_000)
+    expect(b.rubros.iibb).toBeCloseTo(18_000)
+    // La suma de los clientes es el costo del mes.
+    const suma = c.clientes.reduce((s, x) => s + x.costo, 0)
+    expect(suma).toBeCloseTo(c.costo.costo)
+    expect(c.costo.costo).toBeCloseTo(RUBROS.reduce((s, r) => s + c.costo.rubros[r.k], 0))
+    expect(a.margenHora).toBeCloseTo((600_000 - a.costo) / 75)
+    expect(a.precioHora).toBeCloseTo(8_000)
+  })
+  it('sin F.931 real: 27,3 % provisionado', () => {
+    const c = calcularMes(OCT, base({ resultado: [resultado(OCT)] }))!
+    expect(c.costo.tasaCargas).toBe(0.273)
+    expect(c.costo.tasaCargasNat).toBe('provisionado')
+  })
+  it('vigilador sin turnos va a indirecto; horas de quien no está en la liquidación se valúan (o no) al costo directo medio', () => {
+    const e = base({
+      costos: [...base().costos, { mes: OCT, usuario_id: 'p9', bloque: 'vigilador', sueldo_c: 10_000, extras_c: 0 }],
+      turnos: [...base().turnos, { mes: OCT, cliente: 'A', usuario_id: 'eventual', horas: 20 }],
+    })
+    const c = calcularMes(OCT, e)!
+    expect(c.costo.rubros.sin_turnos).toBeGreaterThan(0)
+    expect(c.costo.horasSinCosto).toBe(20)
+    const directoHora = (c.costo.rubros.sueldos_vig + c.costo.rubros.cargas_vig + c.costo.rubros.extras_vig) / 200
+    expect(c.clientes.find((x) => x.cliente === 'A')!.rubros.sin_costo).toBeCloseTo(20 * directoHora)
+    expect(calcularMes(OCT, { ...e, valuarSinCosto: false })!.costo.rubros.sin_costo).toBe(0)
+  })
+  it('ajuste de ingreso devengado suma al cliente y queda aparte', () => {
+    const c = calcularMes(OCT, base({ ajustes: [{ mes: OCT, cliente: 'B', importe_c: 50_000, motivo: 'horas × precio pactado' }] }))!
+    const b = c.clientes.find((x) => x.cliente === 'B')!
+    expect(b.facturado).toBe(400_000); expect(b.ajuste).toBe(50_000); expect(b.ingresos).toBe(450_000)
+  })
+  it('mes sin costos: estimado con el costo por hora del mes de referencia', () => {
+    const e = base({ meses: [SEP, OCT], turnos: [...base().turnos, { mes: SEP, cliente: 'A', usuario_id: 'p1', horas: 100 }], ingresos: [...base().ingresos, { mes: SEP, cliente: 'A', ingresos: 500_000 }] })
+    const ref = calcularMes(OCT, e)!
+    const est = estimarMes(SEP, e, ref)
+    expect(est.costo.nat).toBe('estimado')
+    expect(est.clientes[0].nat).toBe('estimado')
+    expect(est.costo.costo - est.costo.rubros.iibb - est.costo.rubros.drei).toBeCloseTo((ref.costo.costo - ref.costo.rubros.iibb - ref.costo.rubros.drei) / 200 * 100)
+    const g = armarGerente(e)
+    expect(g.calculos.map((x) => [x.costo.mes, x.costo.nat])).toEqual([[SEP, 'estimado'], [OCT, 'real']])
+  })
+  it('el mes en curso no se calcula: sus horas son programadas', () => {
+    const g = armarGerente(base({ mesEnCurso: OCT }))
+    expect(g.calculos).toHaveLength(0)
+    expect(g.horas.every((h) => h.programadas)).toBe(true)
+  })
+})
+
+describe('deuda y socios', () => {
+  it('antigüedad desde el vencimiento; sin vencimiento = emisión + plazo del contrato', () => {
+    const d = deudaPorCliente({ hoy: '2026-12-09', plazos: { A: 60 }, saldos: [
+      { cliente: 'A', fecha_emision: '2026-11-01', vto: null, total_c: 100, saldo_c: 100 }, // vence 31/12: a vencer
+      { cliente: 'A', fecha_emision: '2026-08-01', vto: '2026-09-01', total_c: 100, saldo_c: 40 }, // 99 días
+      { cliente: 'A', fecha_emision: '2026-08-01', vto: '2026-09-01', total_c: 100, saldo_c: 0 },
+    ] })
+    expect(d).toHaveLength(1)
+    expect(d[0].total).toBe(140)
+    expect(d[0].tramos['a vencer']).toBe(100)
+    expect(d[0].tramos['más de 90 días']).toBe(40)
+    expect(d[0].plazo).toBe(60)
+  })
+  it('personales y retiros por socio; sin socio = familia sin asignar', () => {
+    const s = personalesPorSocio({ meses: [OCT], personales: [
+      { id: '1', mes: OCT, detalle: 'x', importe_c: -100, tratamiento: 'personal', socio: 'Socio 1' },
+      { id: '2', mes: OCT, detalle: 'y', importe_c: -300, tratamiento: 'socio', socio: 'Socio 2' },
+      { id: '3', mes: OCT, detalle: 'z', importe_c: -50, tratamiento: 'personal', socio: null },
+    ] })
+    expect(s).toEqual(expect.arrayContaining([
+      { mes: OCT, socio: 'Socio 1', personales: 100, retiros: 0 },
+      { mes: OCT, socio: 'Socio 2', personales: 0, retiros: 300 },
+      { mes: OCT, socio: SIN_ASIGNAR, personales: 50, retiros: 0 },
+    ]))
+  })
+})
