@@ -292,6 +292,7 @@ function CostoPeriodo({ ger, meses, t }: { ger: ReturnType<typeof useGerente>; m
             {RUBROS.filter((r) => cs.some((c) => c.costo.rubros[r.k])).map((r) => <tr key={r.k}><td>{r.t}</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.costo.rubros[r.k])}</td>)}</tr>)}
             <tr style={{ fontWeight: 600 }}><td>Costo total</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.costo.costo)}</td>)}</tr>
             <tr><td>Estructura antes de la corrección → diferencia</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.costo.estructuraAnterior)} → {mpesos(c.costo.rubros.estructura - c.costo.estructuraAnterior)}</td>)}</tr>
+            <tr><td>Gastos anuales: pagado en el mes → costo mensual normalizado</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.costo.anualPagado)} → {mpesos(c.costo.anualNormalizado)}</td>)}</tr>
             <tr><td>Horas vendidas (turnos)</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{horasTxt(c.costo.horas)}</td>)}</tr>
             <tr><td>Costo directo por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{c.costo.horas ? abrir(c.costo.mes, 'directo', pesos0(directos.reduce((a, r) => a + c.costo.rubros[r.k], 0) / c.costo.horas)) : '—'}</td>)}</tr>
             <tr><td>Costo indirecto por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{c.costo.horas ? abrir(c.costo.mes, 'indirecto', pesos0((c.costo.costo - directos.reduce((a, r) => a + c.costo.rubros[r.k], 0)) / c.costo.horas)) : '—'}</td>)}</tr>
