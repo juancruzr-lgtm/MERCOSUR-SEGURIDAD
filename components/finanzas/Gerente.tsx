@@ -6,7 +6,7 @@
 // sólo importes, usuario_id y (si falta el usuario) el CUIL para cruzarlo.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Tablero, type Valor } from './comun'
-import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, type FilaH } from './graficos'
+import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH } from './graficos'
 import {
   RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
   type AjusteIngreso, type CalculoMes, type CobroMes, type CostoPersona, type FacturaMes, type FilaCostoLeida, type GastoMes,
@@ -153,10 +153,8 @@ function Composicion({ g }: { g: G }) {
   const c = g.calculos.find((x) => x.costo.mes === m)
   if (!c) return <Tarjeta><Nota>Sin meses cerrados en el período.</Nota></Tarjeta>
   const tot = c.costo.ingresos, th = c.costo.horas
-  const fmtP = (v: number) => `${(v / 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })} %`
-  const filas: FilaH[] = c.clientes.filter((x) => x.ingresos > 0).map((x) => ({ etiqueta: x.cliente, color: C.azul,
-    valor: { v: tot ? (x.ingresos / tot) * 10000 : 0, nat: 'real', fuente: 'ingresos del cliente ÷ ingresos del mes' },
-    tip: { titulo: x.cliente, filas: [{ etiqueta: 'de lo facturado', valor: pct(tot ? x.ingresos / tot : null) }, { etiqueta: 'de las horas', valor: pct(th ? x.horas / th : null) }, { etiqueta: 'ingresos', valor: mpesos(x.ingresos) }] } }))
+  const porciones = c.clientes.filter((x) => x.ingresos > 0).map((x) => ({ etiqueta: x.cliente, valor: x.ingresos,
+    tip: { titulo: x.cliente, filas: [{ etiqueta: 'de lo facturado', valor: pct(tot ? x.ingresos / tot : null) }, { etiqueta: 'de las horas', valor: pct(th ? x.horas / th : null) }, { etiqueta: 'ingresos', valor: mpesos(x.ingresos) }, ...(x.aFacturar ? [{ etiqueta: 'a facturar (estimado)', valor: mpesos(x.aFacturar), nat: 'estimado' as const }] : [])] } }))
   const clientes = Array.from(new Set(g.calculos.flatMap((k) => k.clientes.map((x) => x.cliente))))
   const part = (k: CalculoMes, cli: string) => { const x = k.clientes.find((y) => y.cliente === cli); return k.costo.ingresos && x ? x.ingresos / k.costo.ingresos : null }
   clientes.sort((a, b) => (part(c, b) ?? 0) - (part(c, a) ?? 0))
@@ -164,7 +162,7 @@ function Composicion({ g }: { g: G }) {
     <div style={{ display: 'grid', gap: 12 }}>
       <Tarjeta>
         <SelMes meses={meses} mes={m} setMes={setMes} />
-        <BarrasH pregunta={`¿Cómo se compone lo facturado en ${mesLargo(m)}?`} subtitulo={`Participación de cada cliente en ${mpesos(tot)} (facturación + remitos + ajustes).`} filas={filas} fmt={fmtP}
+        <Torta pregunta={`¿Cómo se componen las ventas de ${mesLargo(m)}?`} subtitulo={`Participación de cada cliente en ${mpesos(tot)} (facturación + remitos + ajustes + a facturar estimado).`} porciones={porciones}
           tabla={{ columnas: ['Cliente', '% facturado', '% horas', 'Ingresos'], filas: c.clientes.map((x) => [x.cliente, pct(tot ? x.ingresos / tot : null), pct(th ? x.horas / th : null), mpesos(x.ingresos)]) }} />
       </Tarjeta>
       <Tarjeta>
@@ -207,14 +205,14 @@ function Margen({ g, datos, valuar, setValuar, onCambio }: { g: G; datos: Datos;
           tabla={{ columnas: ['Cliente', 'Margen por hora'], filas: filas.map((f) => [f.etiqueta, pesos0(f.valor.v!)]) }} />
         <TablaScroll>
           <table className="table" style={{ fontSize: 12 }}>
-            <thead><tr><th>Cliente</th><th style={R}>Horas</th><th style={R}>Facturado</th><th style={R}>Ajuste</th><th style={R}>Precio/h</th><th style={R}>Directo/h</th><th style={R}>Indirecto/h</th><th style={R}>Costo/h</th><th style={R}>Margen/h</th><th style={R}>Margen</th><th style={R}>%</th></tr></thead>
+            <thead><tr><th>Cliente</th><th style={R}>Horas</th><th style={R}>Facturado</th><th style={R}>Ajuste</th><th style={R}>A facturar (est.)</th><th style={R}>Precio/h</th><th style={R}>Directo/h</th><th style={R}>Indirecto/h</th><th style={R}>Costo/h</th><th style={R}>Margen/h</th><th style={R}>Margen</th><th style={R}>%</th></tr></thead>
             <tbody>
               {c.clientes.map((x) => (
-                <tr key={x.cliente}><td>{x.cliente}</td><td style={R}>{num(x.horas)}</td><td style={R}>{mpesos(x.facturado)}</td><td style={R}>{x.ajuste ? mpesos(x.ajuste) : '—'}</td>
+                <tr key={x.cliente}><td>{x.cliente}</td><td style={R}>{num(x.horas)}</td><td style={R}>{mpesos(x.facturado)}</td><td style={R}>{x.ajuste ? mpesos(x.ajuste) : '—'}</td><td style={R}>{x.aFacturar ? <>{mpesos(x.aFacturar)} <Sello nat="estimado" /></> : '—'}</td>
                   <td style={R}>{h0(x.precioHora)}</td><td style={R}>{x.horas ? pesos0(x.directo / x.horas) : '—'}</td><td style={R}>{x.horas ? pesos0(x.indirecto / x.horas) : '—'}</td>
                   <td style={R}>{h0(x.costoHora)}</td><td style={{ ...R, color: (x.margenHora ?? 0) < 0 ? C.rojo : undefined }}><b>{h0(x.margenHora)}</b></td>
                   <td style={{ ...R, color: x.margen < 0 ? C.rojo : undefined }}>{mpesos(x.margen)}</td><td style={R}>{pct(x.margenPct)}</td></tr>))}
-              <tr style={{ fontWeight: 600 }}><td>Total</td><td style={R}>{num(t.h)}</td><td style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.facturado, 0))}</td><td style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.ajuste, 0))}</td>
+              <tr style={{ fontWeight: 600 }}><td>Total</td><td style={R}>{num(t.h)}</td><td style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.facturado, 0))}</td><td style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.ajuste, 0))}</td><td style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.aFacturar, 0))}</td>
                 <td style={R}>{t.h ? pesos0(t.i / t.h) : '—'}</td><td style={R}>{t.h ? pesos0(t.d / t.h) : '—'}</td><td style={R}>{t.h ? pesos0(t.ind / t.h) : '—'}</td><td style={R}>{t.h ? pesos0(t.c / t.h) : '—'}</td>
                 <td style={R}>{t.h ? pesos0(t.m / t.h) : '—'}</td><td style={R}>{mpesos(t.m)}</td><td style={R}>{pct(t.i ? t.m / t.i : null)}</td></tr>
             </tbody>

@@ -166,7 +166,9 @@ export interface CostoMes {
 }
 export interface MargenCliente {
   mes: string; cliente: string; nat: Naturaleza
-  horas: number; facturado: number; ajuste: number; ingresos: number
+  horas: number; facturado: number; ajuste: number
+  /** Estimado: horas del mes × precio por hora del último mes facturado, mientras falte la factura. */
+  aFacturar: number; ingresos: number
   directo: number; indirecto: number; costo: number
   rubros: Record<Rubro, number>
   precioHora: number | null; costoHora: number | null; margenHora: number | null
@@ -262,21 +264,42 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   return { costo, clientes: lista.sort((a, b) => b.ingresos - a.ingresos) }
 }
 
-function ingresosPorCliente(mes: string, e: Pick<EntradaGerente, 'ingresos' | 'ajustes'>) {
-  const m = new Map<string, { facturado: number; ajuste: number; ingresos: number }>()
-  const get = (c: string) => { let x = m.get(c); if (!x) { x = { facturado: 0, ajuste: 0, ingresos: 0 }; m.set(c, x) } return x }
+type IngresoMes = { facturado: number; ajuste: number; aFacturar: number; ingresos: number }
+
+/**
+ * Ingresos de cada cliente en el mes = facturado (por mes de servicio) + ajustes manuales
+ * + «a facturar»: si el cliente tiene horas en el mes y todavía no tiene factura ni ajuste
+ * (p. ej. abonos que se facturan el 1° o el 25 del mes siguiente), se estima con sus horas ×
+ * su precio por hora del último mes anterior que sí tiene factura. Rotulado «estimado».
+ */
+function ingresosPorCliente(mes: string, e: Pick<EntradaGerente, 'ingresos' | 'ajustes' | 'turnos'>) {
+  const m = new Map<string, IngresoMes>()
+  const get = (c: string) => { let x = m.get(c); if (!x) { x = { facturado: 0, ajuste: 0, aFacturar: 0, ingresos: 0 }; m.set(c, x) } return x }
   for (const i of e.ingresos) if (i.mes === mes) { const x = get(i.cliente); x.facturado += i.ingresos; x.ingresos += i.ingresos }
   for (const a of e.ajustes) if (a.mes === mes) { const x = get(a.cliente); x.ajuste += a.importe_c; x.ingresos += a.importe_c }
+  const horas = (cli: string, mm: string) => suma(e.turnos.filter((t) => t.cliente === cli && t.mes === mm), (t) => t.horas)
+  const facturado = (cli: string, mm: string) => suma(e.ingresos.filter((i) => i.cliente === cli && i.mes === mm), (i) => i.ingresos)
+  for (const cli of Array.from(new Set(e.turnos.filter((t) => t.mes === mes).map((t) => t.cliente)))) {
+    const x = m.get(cli)
+    if (x && (x.facturado || x.ajuste)) continue
+    const h = horas(cli, mes)
+    if (!h) continue
+    const previos = Array.from(new Set(e.ingresos.filter((i) => i.cliente === cli && i.mes < mes).map((i) => i.mes))).sort().reverse()
+    const ref = previos.find((mm) => facturado(cli, mm) > 0 && horas(cli, mm) > 0)
+    if (!ref) continue
+    const v = Math.round(h * (facturado(cli, ref) / horas(cli, ref)))
+    const y = get(cli); y.aFacturar += v; y.ingresos += v
+  }
   return m
 }
 
-function armarMargen(mes: string, cliente: string, nat: Naturaleza, horas: number, ing: { facturado: number; ajuste: number; ingresos: number } | undefined, rr: Record<Rubro, number>): MargenCliente {
+function armarMargen(mes: string, cliente: string, nat: Naturaleza, horas: number, ing: IngresoMes | undefined, rr: Record<Rubro, number>): MargenCliente {
   const directo = suma(RUBROS.filter((x) => x.directo), (x) => rr[x.k])
   const costo = suma(RUBROS, (x) => rr[x.k])
   const ingresos = ing?.ingresos ?? 0
   const margen = ingresos - costo
   return {
-    mes, cliente, nat, horas, facturado: ing?.facturado ?? 0, ajuste: ing?.ajuste ?? 0, ingresos,
+    mes, cliente, nat, horas, facturado: ing?.facturado ?? 0, ajuste: ing?.ajuste ?? 0, aFacturar: ing?.aFacturar ?? 0, ingresos,
     directo, indirecto: costo - directo, costo, rubros: rr,
     precioHora: horas ? ingresos / horas : null, costoHora: horas ? costo / horas : null, margenHora: horas ? margen / horas : null,
     margen, margenPct: ingresos ? margen / ingresos : null,

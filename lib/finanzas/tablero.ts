@@ -44,6 +44,16 @@ const NC = new Set([3, 8, 203, 13, 53, 113]) // notas de crédito A, B, FCE A…
 const B = new Set([6, 7, 8, 206, 207, 208]) // comprobantes B: total ÷ 1,21
 export const TASA_IIBB = 0.045
 
+/**
+ * Fecha que define el mes de servicio de un comprobante con período: el centro del período.
+ * Un período del 26/10 al 25/11 es de noviembre, no de octubre.
+ */
+export function centroPeriodo(desde: string, hasta?: string | null): string {
+  if (!hasta || hasta <= desde) return desde
+  const d = Date.parse(desde + 'T12:00:00Z'), h = Date.parse(hasta + 'T12:00:00Z')
+  return new Date(d + Math.floor((h - d) / 864e5 / 2) * 864e5).toISOString().slice(0, 10)
+}
+
 /** Ingreso neto de un comprobante según el criterio vigente (A y FCE: neto; B: total ÷ 1,21; NC resta). */
 export function netoComprobante(c: Pick<Comprobante, 'tipo' | 'neto_c' | 'total_c'>): number {
   const base = B.has(c.tipo) ? Math.round(c.total_c / 1.21) : c.neto_c
