@@ -85,7 +85,7 @@ export interface FacturaMes { mes: string; cliente: string; total_c: number }
 export interface Personal { id: string; mes: string; detalle: string; importe_c: number; tratamiento: 'personal' | 'socio'; socio: string | null; fuente?: 'banco' | 'tarjeta' }
 
 /** Normaliza un texto para comparar nombres: minúsculas, sin tildes, espacios simples. */
-export const normalizarNombre = (s: string | null | undefined) => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/s+/g, ' ').trim()
+export const normalizarNombre = (s: string | null | undefined) => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 
 /**
  * ¿El beneficiario (detalle del movimiento) es una persona del personal de la app? Coincide si el

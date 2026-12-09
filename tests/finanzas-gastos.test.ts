@@ -181,3 +181,24 @@ describe('liquidación anulada (regresión)', () => {
     expect(r).toEqual([{ id: 'buena', mes: '2026-08' }, { id: 'v3', mes: '2026-09' }])
   })
 })
+
+describe('ruta del gerente (regresión)', () => {
+  it('cada consulta del Promise.all llega a su variable (mismo orden)', () => {
+    const src = readFileSync('app/api/finanzas/gerente/route.ts', 'utf8')
+    const ini = src.indexOf('const [turnos,')
+    const vars = src.slice(ini + 7, src.indexOf(']', ini)).split(',').map((s) => s.trim())
+    const bloque = src.slice(ini, src.indexOf('\n    ])', ini))
+    const nombres = Array.from(bloque.matchAll(/opcional\('([^']+)'/g)).map((m) => m[1])
+    const esperado: Record<string, string> = {
+      'las horas aprobadas': 'aprob', 'los costos por persona': 'costos', 'los gastos de supervisores': 'gastosSup', 'los saldos de facturas': 'saldos', 'los cobros': 'cobros',
+      'las retenciones': 'retenciones', 'la facturación': 'facturas', 'las tarifas por hora de remito': 'tarifasRemito', 'los ajustes de ingreso': 'ajustes',
+      'los gastos personales': 'personales', 'los pagos a proveedores': 'proveedores', 'el personal': 'personal', 'los socios': 'socios', 'la asignación de socios': 'asignados',
+    }
+    expect(vars[0]).toBe('turnos')
+    expect(nombres.map((n) => esperado[n])).toEqual(vars.slice(1))
+  })
+  it('normalizarNombre colapsa espacios y no toca letras', async () => {
+    const { normalizarNombre } = await import('@/lib/finanzas/gerente')
+    expect(normalizarNombre('  Sosa   Gómez ')).toBe('sosa gomez')
+  })
+})
