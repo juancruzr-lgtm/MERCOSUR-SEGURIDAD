@@ -7,6 +7,8 @@ import { clienteTitular, errorBase, responder } from '../_comun'
 import { fetchPaginado } from '@/lib/fetch-paginado'
 import { huella } from '@/lib/finanzas/cifrado'
 import { horasTurno, hoyArgentina, esPagoAPersonal } from '@/lib/finanzas/gerente'
+import { cargarTarjetas } from '@/lib/finanzas/servidor'
+import { tarjetaPorMes } from '@/lib/finanzas/tarjetas'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -78,6 +80,23 @@ export async function GET(req: NextRequest) {
       opcional('la asignación de socios', () => fetchPaginado<any>((a, b) => db.from('fin_movimiento_socio').select('movimiento_id, socio_id').order('movimiento_id').range(a, b))),
     ])
 
+    // Tarjetas: pagos vinculados (mes del débito) y consumos del ciclo, sin descifrar comercios.
+    let tarjeta: { pagos: { mes: string; importe_c: number }[]; consumos: ReturnType<typeof tarjetaPorMes> } | undefined
+    const personalesTarjeta: any[] = []
+    try {
+      const tj = await cargarTarjetas(db, null)
+      tarjeta = { pagos: tj.pv.filter((x) => x.fecha).map((x) => ({ mes: mesDe(x.fecha), importe_c: x.importe_c })), consumos: tarjetaPorMes(tj.valuados) }
+      const nombreSoc = new Map(socios.map((s: any) => [s.id, s.nombre]))
+      const g = new Map<string, any>()
+      for (const x of tj.valuados) {
+        if ((x.tratamiento !== 'personal' && x.tratamiento !== 'socio') || x.mes < desde || x.mes >= finHasta) continue
+        const k = `${x.mes}|${x.socio_id ?? ''}|${x.tratamiento}`
+        const y = g.get(k) ?? { id: 'tarjeta:' + k, mes: x.mes, detalle: 'Consumos de tarjeta', importe_c: 0, tratamiento: x.tratamiento, socio: x.socio_id ? nombreSoc.get(x.socio_id) ?? null : null, fuente: 'tarjeta' }
+        y.importe_c -= x.pesos_c; g.set(k, y)
+      }
+      personalesTarjeta.push(...Array.from(g.values()))
+    } catch { avisos.push('No se pudieron leer los resúmenes de tarjeta') }
+
     // Horas por (mes, cliente, persona). Se agregan acá: no viajan turnos sueltos.
     const h = new Map<string, { mes: string; cliente: string; usuario_id: string | null; horas: number }>()
     for (const t of turnos) {
@@ -114,8 +133,9 @@ export async function GET(req: NextRequest) {
       pagosPersonal: proveedores.filter((x: any) => esPagoAPersonal(x.detalle, personal.map((p: any) => ({ nombre: p.nombre ?? '', apellido: p.apellido ?? '' }))))
         .map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), importe_c: Number(x.importe_c) })),
       ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),
-      personales: personales.map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), detalle: x.detalle ?? '', importe_c: Number(x.importe_c), tratamiento: x.tratamiento,
-        socio: socioDe.has(x.id) ? nombreSocio.get(socioDe.get(x.id)) ?? null : null })),
+      personales: [...personales.map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), detalle: x.detalle ?? '', importe_c: Number(x.importe_c), tratamiento: x.tratamiento,
+        socio: socioDe.has(x.id) ? nombreSocio.get(socioDe.get(x.id)) ?? null : null, fuente: 'banco' })), ...personalesTarjeta],
+      tarjeta,
     })
   } catch (e: any) { return errorBase(e) }
 }

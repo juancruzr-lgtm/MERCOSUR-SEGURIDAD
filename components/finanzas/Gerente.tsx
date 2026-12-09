@@ -6,6 +6,7 @@
 // sólo importes, usuario_id y (si falta el usuario) el CUIL para cruzarlo.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Tablero, type Valor } from './comun'
+import Tarjetas from './Tarjetas'
 import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH } from './graficos'
 import {
   RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
@@ -13,7 +14,7 @@ import {
   type HoraFacturada, type HoraTurno, type Personal, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal } from '@/lib/finanzas/gerente'
 
 const INICIO = '2026-07-01'
-type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'detalle' | 'caja' | 'costos'
+type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
 interface Datos {
   desde: string; hasta: string; hoy: string; avisos: string[]; origenes: string[]; plazos: Record<string, number>
   socios: { id: string; nombre: string }[]; clientes: { id: string; nombre: string }[]
@@ -54,7 +55,7 @@ export default function Gerente({ t }: { t: Tablero }) {
   if (error) return <Tarjeta>{error}</Tarjeta>
   if (!datos || !g) return <Tarjeta>Cargando…</Tarjeta>
 
-  const pestanas: [Pestana, string][] = [['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['detalle', 'Detalle de gastos'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
+  const pestanas: [Pestana, string][] = [['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['detalle', 'Detalle de gastos'], ['tarjetas', 'Gastos con tarjeta'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <nav aria-label="Tablero del gerente" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -67,6 +68,7 @@ export default function Gerente({ t }: { t: Tablero }) {
       {pest === 'margen' && <Margen g={g} datos={datos} valuar={valuarSinCosto} setValuar={setValuar} onCambio={recargar} />}
       {pest === 'gastos' && <Gastos g={g} />}
       {pest === 'detalle' && <DetalleGastos meses={meses} />}
+      {pest === 'tarjetas' && <Tarjetas />}
       {pest === 'caja' && <Caja t={t} meses={meses} g={g} datos={datos} onCambio={recargar} />}
       {pest === 'costos' && <Costos datos={datos} onListo={recargar} />}
     </div>
@@ -279,6 +281,7 @@ function Gastos({ g }: { g: G }) {
             </tbody>
           </table>
         </TablaScroll>
+        <Correccion k={k} />
         {k.estructuraDetalle.length > 0 && <Nota>Estructura del mes en los extractos: {k.estructuraDetalle.map((d) => `${d.categoria.toLowerCase()} ${mpesos(d.total)}`).join(' · ')}.</Nota>}
       </Tarjeta>
       <Tarjeta>
@@ -288,6 +291,28 @@ function Gastos({ g }: { g: G }) {
             { nombre: 'Costo por hora', color: C.naranja, valores: g.calculos.map((x) => { const l = lineas(x); return l.costo == null ? null : { v: l.costo, nat: x.costo.nat, fuente: x.costo.fuente } }) }]}
           tabla={{ columnas: ['Mes', 'Horas', 'Precio/h', 'Costo/h', 'Margen/h'], filas: g.calculos.map((x) => { const l = lineas(x); return [mesLargo(x.costo.mes), num(x.costo.horas), h0(l.precio), h0(l.costo), l.precio != null && l.costo != null ? pesos0(l.precio - l.costo) : '—'] }) }} />
       </Tarjeta>
+    </div>
+  )
+}
+
+/** Estructura anterior (pagos del mes) → corregida, y su efecto en el costo por hora. */
+function Correccion({ k }: { k: CalculoMes['costo'] }) {
+  const corregida = k.rubros.estructura
+  const dif = corregida - k.estructuraAnterior
+  if (!dif && !k.tarjetaPersonal) return null
+  const costoAnt = k.costo - dif
+  const pasos: [string, number][] = [['Estructura anterior (pagado en el mes según extractos)', k.estructuraAnterior], ['− Pagos a personal (ya están en sueldos y eventuales)', -k.estructuraPersonal],
+    ['− Pago bancario de tarjetas con resumen importado', -k.tarjetaPagada], ['+ Consumos de tarjeta de la empresa del ciclo', k.tarjetaEmpresa], ['+ Consumos de tarjeta sin clasificar (se mantienen)', k.tarjetaBandeja]]
+  return (
+    <div style={{ display: 'grid', gap: 4 }}>
+      <b style={{ fontSize: 13 }}>Cálculo anterior y corregido</b>
+      <table className="table" style={{ fontSize: 12, maxWidth: 640 }}><tbody>
+        {pasos.filter(([, v]) => v).map(([t, v]) => <tr key={t}><td>{t}</td><td style={R}>{mpesos(v)}</td></tr>)}
+        <tr style={{ fontWeight: 600 }}><td>Estructura corregida</td><td style={R}>{mpesos(corregida)}</td></tr>
+        <tr><td>Costo total: anterior → corregido</td><td style={R}>{mpesos(costoAnt)} → {mpesos(k.costo)}</td></tr>
+        {k.horas > 0 && <tr><td>Costo por hora = precio de equilibrio: anterior → corregido</td><td style={R}>{pesos0(costoAnt / k.horas)} → {pesos0(k.costo / k.horas)}</td></tr>}
+      </tbody></table>
+      {(k.tarjetaPersonal > 0 || k.tarjetaACuenta > 0) && <Nota>Fuera del costo: consumos personales con tarjeta {mpesos(k.tarjetaPersonal)} (en Caja, por socio){k.tarjetaACuenta ? ` y percepciones a cuenta ${mpesos(k.tarjetaACuenta)}` : ''}. Los débitos de tarjeta sin resumen importado siguen por lo pagado.</Nota>}
     </div>
   )
 }
@@ -333,8 +358,8 @@ function Caja({ t, meses, g, datos, onCambio }: { t: Tablero; meses: string[]; g
             <thead><tr><th>Detalle</th><th>Tipo</th><th style={R}>Importe</th><th>Socio</th></tr></thead>
             <tbody>{datos.personales.filter((p) => p.mes === m).sort((a, b) => a.importe_c - b.importe_c).map((p) => (
               <tr key={p.id}><td>{p.detalle || 'Sin detalle'}</td><td>{p.tratamiento === 'socio' ? 'retiro' : 'gasto personal'}</td><td style={R}>{mpesos(-p.importe_c)}</td>
-                <td><select value={p.socio ? idSocio.get(p.socio) ?? '' : ''} onChange={(e) => asignar(p.id, e.target.value)} disabled={!datos.socios.length}>
-                  <option value="">{SIN_ASIGNAR}</option>{datos.socios.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}</select></td></tr>))}</tbody>
+                <td>{p.fuente === 'tarjeta' ? <span title="Se asigna por tarjeta o por consumo en Gastos de tarjetas">{p.socio ?? SIN_ASIGNAR} (tarjeta)</span> : <select value={p.socio ? idSocio.get(p.socio) ?? '' : ''} onChange={(e) => asignar(p.id, e.target.value)} disabled={!datos.socios.length}>
+                  <option value="">{SIN_ASIGNAR}</option>{datos.socios.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}</select>}</td></tr>))}</tbody>
           </table>
         </TablaScroll>
         {msg && <Nota>{msg}</Nota>}

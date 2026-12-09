@@ -81,7 +81,7 @@ export interface GastoMes { mes: string; total_c: number }
 export interface SaldoComprobante { cliente: string; fecha_emision: string; vto: string | null; total_c: number; saldo_c: number }
 export interface CobroMes { mes: string; cliente: string; importe_c: number; tipo: 'cobro' | 'retencion' }
 export interface FacturaMes { mes: string; cliente: string; total_c: number }
-export interface Personal { id: string; mes: string; detalle: string; importe_c: number; tratamiento: 'personal' | 'socio'; socio: string | null }
+export interface Personal { id: string; mes: string; detalle: string; importe_c: number; tratamiento: 'personal' | 'socio'; socio: string | null; fuente?: 'banco' | 'tarjeta' }
 
 /** Normaliza un texto para comparar nombres: minúsculas, sin tildes, espacios simples. */
 export const normalizarNombre = (s: string | null | undefined) => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/s+/g, ' ').trim()
@@ -102,6 +102,18 @@ export function esPagoAPersonal(detalle: string | null | undefined, personal: { 
 
 /** Pagos a personal clasificados como proveedores (estructura): se restan de la estructura del tablero del gerente. */
 export interface PagoPersonal { id: string; mes: string; importe_c: number }
+
+/**
+ * Tarjeta de crédito: el pago bancario está en la estructura (criterio de caja) y se reemplaza por
+ * los consumos del resumen que son de la empresa (mes del ciclo). Los consumos sin clasificar se
+ * mantienen en la estructura hasta que el titular los clasifique; los personales salen.
+ */
+export interface TarjetaGerente {
+  /** Débitos bancarios vinculados a un resumen importado (negativos, mes del débito). */
+  pagos: { mes: string; importe_c: number }[]
+  /** Consumos del ciclo en pesos (positivos, mes del ciclo del resumen). */
+  consumos: { mes: string; empresa: number; bandeja: number; personal: number; aCuenta: number }[]
+}
 
 export interface PrecioRemito { cliente: string; desde: string; hasta: string | null; precio_c: number }
 
@@ -130,6 +142,7 @@ export interface EntradaGerente {
   preciosRemito?: PrecioRemito[]
   /** Movimientos de estructura que son pagos a personal de la app (ya están en el costo de personal). */
   pagosPersonal?: PagoPersonal[]
+  tarjeta?: TarjetaGerente
 }
 
 const suma = <T>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
@@ -191,6 +204,14 @@ export interface CostoMes {
   estructuraDetalle: { categoria: string; total: number }[]
   /** Pagos a personal que estaban en estructura y se restaron (ya están en sueldos, extras o eventuales). */
   estructuraPersonal: number
+  /** Estructura antes de las correcciones (la del resultado: pagos del mes en los extractos). */
+  estructuraAnterior: number
+  /** Pago bancario de tarjetas vinculado a un resumen: sale de la estructura (se reemplaza por los consumos). */
+  tarjetaPagada: number
+  /** Consumos de la empresa del ciclo (entran a la estructura) y sin clasificar (se mantienen). */
+  tarjetaEmpresa: number; tarjetaBandeja: number
+  /** Consumos personales y percepciones a cuenta del ciclo: no son costo de la empresa. */
+  tarjetaPersonal: number; tarjetaACuenta: number
 }
 export interface MargenCliente {
   mes: string; cliente: string; nat: Naturaleza
@@ -268,8 +289,11 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
     tot[rubro] = v ?? 0
   }
   deResultado('estructura', 'estructura'); deResultado('aguinaldo', 'aguinaldo'); deResultado('otros', 'otros'); deResultado('drei', 'drei')
+  const estructuraAnterior = tot.estructura
   const estructuraPersonal = Math.min(tot.estructura, Math.max(0, -suma((e.pagosPersonal ?? []).filter((p) => p.mes === mes), (p) => p.importe_c)))
   tot.estructura -= estructuraPersonal
+  const tj = corregirTarjeta(mes, e, tot.estructura)
+  tot.estructura += tj.tarjetaEmpresa + tj.tarjetaBandeja - tj.tarjetaPagada
   // IIBB: 4,5 % de lo que se le factura a cada cliente (sale directo de sus ingresos).
   const tasaIibb = r?.iibb.v != null && r.ingresos.v ? r.iibb.v / r.ingresos.v : 0.045
 
@@ -289,9 +313,22 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   const costo: CostoMes = {
     mes, nat: 'real', fuente: 'costos por persona importados + turnos del mes', tasaCargas: tasa, tasaCargasNat: tasaNat,
     rubros: tot, faltan, horas: horasTot, horasSinCosto: suma(horasSinCosto, (t) => t.horas), ingresos: ingTot, costo: costoTot, estructuraDetalle, estructuraPersonal,
+    estructuraAnterior, ...tj,
   }
   const lista = Array.from(porCli, ([cliente, rr]) => armarMargen(mes, cliente, 'real', horasCli.get(cliente) ?? 0, ingresosMes.get(cliente), rr))
   return { costo, clientes: lista.sort((a, b) => b.ingresos - a.ingresos) }
+}
+
+/** Corrección de tarjeta de un mes. Sin estructura del mes no se resta el pago (no hay de dónde). */
+function corregirTarjeta(mes: string, e: EntradaGerente, estructura: number, aplicar = true) {
+  const pagos = -suma((e.tarjeta?.pagos ?? []).filter((p) => p.mes === mes), (p) => p.importe_c)
+  const c = (e.tarjeta?.consumos ?? []).find((x) => x.mes === mes)
+  const hay = aplicar && (pagos > 0 || Boolean(c))
+  return {
+    tarjetaPagada: hay ? Math.min(Math.max(0, estructura), Math.max(0, pagos)) : 0,
+    tarjetaEmpresa: hay ? c?.empresa ?? 0 : 0, tarjetaBandeja: hay ? c?.bandeja ?? 0 : 0,
+    tarjetaPersonal: c?.personal ?? 0, tarjetaACuenta: c?.aCuenta ?? 0,
+  }
 }
 
 type IngresoMes = { facturado: number; ajuste: number; aFacturar: number; ingresos: number }
@@ -370,7 +407,7 @@ export function estimarMes(mes: string, e: EntradaGerente, ref: CalculoMes): Cal
   }
   const horas = suma(Array.from(horasCli.values()), (x) => x)
   return {
-    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [], estructuraPersonal: 0 },
+    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [], estructuraPersonal: 0, estructuraAnterior: 0, ...corregirTarjeta(mes, e, 0, false) },
     clientes: lista.sort((a, b) => b.ingresos - a.ingresos),
   }
 }
