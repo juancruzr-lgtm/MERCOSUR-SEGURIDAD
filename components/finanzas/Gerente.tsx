@@ -30,6 +30,7 @@ interface Datos {
   eventualesPersonas?: { mes: string; usuario_id: string; nombre: string; horas: number }[]
   pagosLaborales?: PagoLaboral[]
   nombresConciliacion?: Record<string, string>
+  recibosFuera?: { mes: string; usuario_id: string | null; neto_c: number; imponible_c: number; horas: number }[]
   candidatosEventuales?: { movimiento_id: string; fecha: string; importe_c: number; detalle: string; usuario_id: string; periodo: string }[]
 }
 const num = (x: number) => x.toLocaleString('es-AR', { maximumFractionDigits: 0 })
@@ -44,6 +45,7 @@ export function useGerente(t: Tablero) {
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
   const [valuarSinCosto, setValuar] = useState(true)
+  const [repartirNoTrabajadas, setRepartir] = useState(false)
   useEffect(() => {
     let vivo = true
     setError(null)
@@ -54,15 +56,15 @@ export function useGerente(t: Tablero) {
 
   const meses = useMemo(() => t.meses.filter((m) => m >= desde), [t.meses, desde])
   const g = useMemo(() => datos && armarGerente({
-    ...datos, meses, mesEnCurso: `${datos.hoy.slice(0, 7)}-01`, valuarSinCosto,
+    ...datos, meses, mesEnCurso: `${datos.hoy.slice(0, 7)}-01`, valuarSinCosto, repartirNoTrabajadas,
     ingresos: t.clientes.map((c) => ({ mes: c.mes, cliente: c.cliente, ingresos: c.ingresos })),
     resultado: t.resultado, flujo: t.flujo,
-  }), [datos, meses, t, valuarSinCosto])
-  return { desde, meses, datos, g, error, recargar, valuarSinCosto, setValuar }
+  }), [datos, meses, t, valuarSinCosto, repartirNoTrabajadas])
+  return { desde, meses, datos, g, error, recargar, valuarSinCosto, setValuar, repartirNoTrabajadas, setRepartir }
 }
 
 export default function Gerente({ t }: { t: Tablero }) {
-  const { meses, datos, g, error, recargar, valuarSinCosto, setValuar } = useGerente(t)
+  const { meses, datos, g, error, recargar, valuarSinCosto, setValuar, repartirNoTrabajadas, setRepartir } = useGerente(t)
   const [pest, setPest] = useState<Pestana>('margen')
 
   if (t.hasta < INICIO) return <Tarjeta><Nota>El tablero del gerente arranca en julio de 2026: elegí un período que lo incluya.</Nota></Tarjeta>
@@ -79,7 +81,7 @@ export default function Gerente({ t }: { t: Tablero }) {
       {pest === 'horas' && <Horas g={g} meses={meses} />}
       {pest === 'cobrado' && <Cobrado g={g} />}
       {pest === 'composicion' && <Composicion g={g} />}
-      {pest === 'margen' && <Margen g={g} flujo={t.flujo} datos={datos} valuar={valuarSinCosto} setValuar={setValuar} onCambio={recargar} />}
+      {pest === 'margen' && <Margen g={g} flujo={t.flujo} datos={datos} valuar={valuarSinCosto} setValuar={setValuar} repartir={repartirNoTrabajadas} setRepartir={setRepartir} onCambio={recargar} />}
       {pest === 'gastos' && <Gastos g={g} flujo={t.flujo} />}
       {pest === 'eventuales' && <Eventuales g={g} datos={datos} onCambio={recargar} />}
       {pest === 'detalle' && <DetalleGastos meses={meses} />}
@@ -198,7 +200,7 @@ function Composicion({ g }: { g: G }) {
 }
 
 // ---------------------------------------------------------------- 4. Margen por cliente
-function Margen({ g, flujo, datos, valuar, setValuar, onCambio }: { g: G; flujo: MesFlujo[]; datos: Datos; valuar: boolean; setValuar: (b: boolean) => void; onCambio: () => void }) {
+function Margen({ g, flujo, datos, valuar, setValuar, repartir, setRepartir, onCambio }: { g: G; flujo: MesFlujo[]; datos: Datos; valuar: boolean; setValuar: (b: boolean) => void; repartir: boolean; setRepartir: (b: boolean) => void; onCambio: () => void }) {
   const meses = g.calculos.map((c) => c.costo.mes)
   const [m, setMes] = usarMes(meses, [...g.calculos].reverse().find((c) => c.costo.nat === 'real')?.costo.mes)
   const c = g.calculos.find((x) => x.costo.mes === m)
@@ -219,6 +221,7 @@ function Margen({ g, flujo, datos, valuar, setValuar, onCambio }: { g: G; flujo:
           <Sello nat={k.nat} titulo={k.fuente} />
           <span style={{ fontSize: 12, opacity: 0.8 }}>Cargas {pct(k.tasaCargas, 2)} <Sello nat={k.tasaCargasNat} titulo={k.tasaCargasNat === 'real' ? 'F.931 del mes ÷ sueldos de recibo' : 'sin F.931 real del mes'} /></span>
           <label style={{ fontSize: 12, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={valuar} onChange={(e) => setValuar(e.target.checked)} /> Valuar horas de personas sin liquidación ({num(k.horasSinCosto)} h)</label>
+          <label style={{ fontSize: 12, display: 'flex', gap: 4, alignItems: 'center' }} title="Quien cobra el mes completo con pocas horas de turno: el exceso sobre 1,3 × la mediana por hora pasa a indirecto"><input type="checkbox" checked={repartir} onChange={(e) => setRepartir(e.target.checked)} /> Repartir entre todos el sueldo de horas no trabajadas ({k.noTrabajadas.n} vigiladores, {mpesos(k.noTrabajadas.exceso)})</label>
         </div>
         {k.nat === 'estimado' && <Nota>Este mes no tiene sueldos por persona importados: el costo es {k.fuente}.</Nota>}
         {k.faltan.length > 0 && <Nota>Sin dato en el mes (cuentan 0): {k.faltan.map((r) => RUBROS.find((x) => x.k === r)?.t).join(', ')}.</Nota>}
@@ -321,7 +324,7 @@ function Gastos({ g, flujo }: { g: G; flujo: MesFlujo[] }) {
 // ---------------------------------------------------------------- Eventuales (un costo, una vez)
 function Eventuales({ g, datos, onCambio }: { g: G; datos: Datos; onCambio: () => void }) {
   const [msg, setMsg] = useState<string | null>(null)
-  const meses = g.calculos.filter((c) => c.costo.eventuales.length || (datos.pagosLaborales ?? []).some((p) => p.mesPago === c.costo.mes)).map((c) => c.costo.mes)
+  const meses = g.calculos.filter((c) => c.costo.eventuales.length || c.costo.noTrabajadas.n || (datos.pagosLaborales ?? []).some((p) => p.mesPago === c.costo.mes)).map((c) => c.costo.mes)
   const [m, setMes] = usarMes(meses, meses[meses.length - 1])
   const c = g.calculos.find((x) => x.costo.mes === m)
   const personas = (datos.eventualesPersonas ?? []).filter((p) => p.mes === m)
@@ -373,6 +376,14 @@ function Eventuales({ g, datos, onCambio }: { g: G; datos: Datos; onCambio: () =
           <td><button className="btn btn-primary" style={{ fontSize: 11 }} onClick={() => confirmar(x.movimiento_id, x.detalle, x.periodo, false)}>Pago completo de {mesCorto(x.periodo)}</button> <button className="btn" style={{ fontSize: 11 }} onClick={() => confirmar(x.movimiento_id, x.detalle, x.periodo, true)}>Pago parcial</button></td></tr>)}</tbody></table>
       </>}
       <PagosAPersonal pagos={(datos.pagosLaborales ?? []).filter((p) => p.mesPago === m)} nombre={nombre} />
+      {k.noTrabajadas.n > 0 && <>
+        <b style={{ fontSize: 13 }}>Vigiladores que cobran el mes con pocas horas de turno</b>
+        <Nota>Costo laboral (neto + extras + cargas) frente a sus horas de turnos. Mediana del mes {pesos0(k.noTrabajadas.mediana)}/h; umbral 1,3 × = {pesos0(k.noTrabajadas.umbralHora)}/h. Puede ser licencia, vacaciones, ausencia paga o turnos que faltan cargar: mientras tanto el exceso {k.noTrabajadas.aplicado ? 'se reparte entre todos los clientes' : 'lo cargan sus clientes'}.</Nota>
+        <table className="table" style={{ fontSize: 12 }}><thead><tr><th>Persona</th><th style={R}>Horas de turnos</th><th style={R}>Costo por hora</th><th style={R}>Exceso sobre el umbral</th><th>Clientes</th></tr></thead>
+          <tbody>{k.noTrabajadas.personas.map((x) => <tr key={x.usuario_id}><td>{nombre(x.usuario_id)}</td><td style={R}>{num(x.horas)}</td><td style={R}>{pesos0(x.costoHora)}</td><td style={R}>{mpesos(x.exceso)}</td>
+            <td>{k.personasVig.find((p) => p.usuario_id === x.usuario_id)?.clientes.map((c) => `${c.cliente} ${Math.round(c.horas)} h`).join(' · ')}</td></tr>)}</tbody></table>
+      </>}
+      {k.recibosFuera.n > 0 && <Nota>Recibos del estudio fuera de la planilla de sueldos: {k.recibosFuera.n} por {mpesos(k.recibosFuera.neto)} de neto ({(datos.recibosFuera ?? []).filter((r) => r.mes === m).map((r) => `${nombre(r.usuario_id)}${r.horas ? ` (${Math.round(r.horas)} h)` : ''}`).join(', ')}). Costo laboral pendiente de determinar.</Nota>}
       {msg && <Nota>{msg}</Nota>}
     </Tarjeta>
   )
