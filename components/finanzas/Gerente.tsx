@@ -13,7 +13,7 @@ import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH
 import {
   RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
   type AjusteIngreso, type CalculoMes, type CobroMes, type CostoPersona, type FacturaMes, type FilaCostoLeida, type GastoMes,
-  type HoraFacturada, type HoraTurno, type Personal, precioEquilibrio, auditoriaCosto, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal, type GastoAnual, type PagoEventual, detalleEventual, leerDetalleEventual, CAT_EVENTUALES } from '@/lib/finanzas/gerente'
+  type HoraFacturada, type HoraTurno, type Personal, precioEquilibrio, auditoriaCosto, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal, type GastoAnual, type PagoEventual, type PagoLaboral, detalleEventual, leerDetalleEventual, CAT_EVENTUALES } from '@/lib/finanzas/gerente'
 
 const INICIO = '2026-07-01'
 type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'eventuales' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
@@ -28,6 +28,8 @@ interface Datos {
   anuales?: GastoAnual[]
   eventuales?: (PagoEventual & { fecha: string; detalle: string })[]
   eventualesPersonas?: { mes: string; usuario_id: string; nombre: string; horas: number }[]
+  pagosLaborales?: PagoLaboral[]
+  nombresConciliacion?: Record<string, string>
   candidatosEventuales?: { movimiento_id: string; fecha: string; importe_c: number; detalle: string; usuario_id: string; periodo: string }[]
 }
 const num = (x: number) => x.toLocaleString('es-AR', { maximumFractionDigits: 0 })
@@ -67,7 +69,7 @@ export default function Gerente({ t }: { t: Tablero }) {
   if (error) return <Tarjeta>{error}</Tarjeta>
   if (!datos || !g) return <Tarjeta>Cargando…</Tarjeta>
 
-  const pestanas: [Pestana, string][] = [['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['eventuales', 'Eventuales'], ['detalle', 'Detalle de gastos'], ['tarjetas', 'Gastos con tarjeta'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
+  const pestanas: [Pestana, string][] = [['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['eventuales', 'Personal y eventuales'], ['detalle', 'Detalle de gastos'], ['tarjetas', 'Gastos con tarjeta'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <nav aria-label="Tablero del gerente" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -319,11 +321,11 @@ function Gastos({ g, flujo }: { g: G; flujo: MesFlujo[] }) {
 // ---------------------------------------------------------------- Eventuales (un costo, una vez)
 function Eventuales({ g, datos, onCambio }: { g: G; datos: Datos; onCambio: () => void }) {
   const [msg, setMsg] = useState<string | null>(null)
-  const meses = g.calculos.filter((c) => c.costo.eventuales.length).map((c) => c.costo.mes)
+  const meses = g.calculos.filter((c) => c.costo.eventuales.length || (datos.pagosLaborales ?? []).some((p) => p.mesPago === c.costo.mes)).map((c) => c.costo.mes)
   const [m, setMes] = usarMes(meses, meses[meses.length - 1])
   const c = g.calculos.find((x) => x.costo.mes === m)
   const personas = (datos.eventualesPersonas ?? []).filter((p) => p.mes === m)
-  const nombre = (uid: string | null) => personas.find((p) => p.usuario_id === uid)?.nombre ?? (uid ? '(persona)' : '(sin identificar)')
+  const nombre = (uid: string | null) => personas.find((p) => p.usuario_id === uid)?.nombre ?? (uid ? datos.nombresConciliacion?.[uid] ?? '(persona)' : '(sin identificar)')
   const confirmar = async (movId: string, detalleOriginal: string, periodo: string, parcial: boolean) => {
     setMsg(null)
     try {
@@ -370,9 +372,27 @@ function Eventuales({ g, datos, onCambio }: { g: G; datos: Datos; onCambio: () =
         <table className="table" style={{ fontSize: 12 }}><tbody>{cand.map((x) => <tr key={x.movimiento_id + x.usuario_id}><td>{x.fecha.split('-').reverse().join('/')}</td><td>{x.detalle}</td><td>{nombre(x.usuario_id)}</td><td style={R}>{mpesos(x.importe_c)}</td>
           <td><button className="btn btn-primary" style={{ fontSize: 11 }} onClick={() => confirmar(x.movimiento_id, x.detalle, x.periodo, false)}>Pago completo de {mesCorto(x.periodo)}</button> <button className="btn" style={{ fontSize: 11 }} onClick={() => confirmar(x.movimiento_id, x.detalle, x.periodo, true)}>Pago parcial</button></td></tr>)}</tbody></table>
       </>}
+      <PagosAPersonal pagos={(datos.pagosLaborales ?? []).filter((p) => p.mesPago === m)} nombre={nombre} />
       {msg && <Nota>{msg}</Nota>}
     </Tarjeta>
   )
+}
+
+function PagosAPersonal({ pagos, nombre }: { pagos: PagoLaboral[]; nombre: (uid: string | null) => string }) {
+  if (!pagos.length) return null
+  const T: Record<PagoLaboral['tipo'], string> = { liquidado: 'Ya en la liquidación: no suma', eventual: 'Eventual: reemplaza/estima sus horas', sin_costo_laboral: 'Sin costo laboral en el período: queda como costo, revisar' }
+  const orden = [...pagos].sort((a, b) => a.tipo.localeCompare(b.tipo) || nombre(a.usuario_id).localeCompare(nombre(b.usuario_id)) || a.fecha.localeCompare(b.fecha))
+  return <>
+    <b style={{ fontSize: 13 }}>Transferencias del mes a personas del padrón (ambos bancos)</b>
+    <Nota>Se identifican por CUIL o por nombre, en cualquier categoría (proveedores, honorarios, servicios, bandeja…). Los sueldos, extras, adelantos y reintegros de alguien liquidado ya están en la liquidación y no se suman a la estructura. Se imputan al mes anterior si se pagan hasta el día 15 y esa persona estaba liquidada o trabajó como eventual en ese mes.</Nota>
+    <TablaScroll>
+      <table className="table" style={{ fontSize: 12 }}>
+        <thead><tr><th>Fecha</th><th>Persona</th><th>Categoría</th><th style={R}>Importe</th><th>Período</th><th>Identificado por</th><th>Tratamiento</th></tr></thead>
+        <tbody>{orden.map((p) => <tr key={p.id}><td>{p.fecha.split('-').reverse().join('/')}</td><td>{nombre(p.usuario_id)}</td><td>{p.bandeja ? 'bandeja' : p.categoria}</td><td style={R}>{mpesos(p.importe_c)}</td><td>{mesCorto(p.periodo)}</td><td>{p.por === 'cuil' ? 'CUIL' : 'nombre'}</td>
+          <td style={{ color: p.tipo === 'sin_costo_laboral' ? C.rojo : undefined }}>{T[p.tipo]}</td></tr>)}</tbody>
+      </table>
+    </TablaScroll>
+  </>
 }
 
 /** Auditoría de un mes contra el mes anterior calculado (mismas cifras del tablero). */

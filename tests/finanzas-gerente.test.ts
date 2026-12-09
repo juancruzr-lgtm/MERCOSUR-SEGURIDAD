@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   RUBROS, SIN_ASIGNAR, armarGerente, calcularMes, deudaPorCliente, estimarMes, horasTurno, hoyArgentina, leerHojaCostos, personalesPorSocio, tramoDe,
   type EntradaGerente,
- detalleEventual, leerDetalleEventual } from '@/lib/finanzas/gerente'
+ detalleEventual, leerDetalleEventual, conciliarLaborales, resumenLaborales } from '@/lib/finanzas/gerente'
 import type { MesResultado, Valor } from '@/lib/finanzas/tablero'
 
 const OCT = '2026-10-01', SEP = '2026-09-01'
@@ -133,6 +133,13 @@ describe('costo y margen por cliente', () => {
     expect(c.costo.estructuraEventuales).toBe(Math.min(6_000, antes.costo.rubros.estructura))
     expect(c.costo.rubros.estructura).toBeCloseTo(antes.costo.rubros.estructura - c.costo.estructuraEventuales)
     expect(c.clientes.reduce((x, y) => x + y.costo, 0)).toBeCloseTo(c.costo.costo)
+  })
+  it('conciliación laboral: liquidado, eventual o sin costo; hasta el día 15 se imputa al mes anterior', () => {
+    const P = (id: string, fecha: string, uid: string) => ({ id, fecha, importe_c: 100, categoria: 'PROVEEDORES', bandeja: false, usuario_id: uid, por: 'cuil' as const })
+    const r = conciliarLaborales([P('a', '2026-11-05', 'liq'), P('b', '2026-11-20', 'liq'), P('c', '2026-11-03', 'ev'), P('d', '2026-11-10', 'nadie')],
+      new Set(['2026-10-01|liq', '2026-11-01|liq']), new Set(['2026-10-01|ev']))
+    expect(r.map((x) => [x.id, x.tipo, x.periodo])).toEqual([['a', 'liquidado', '2026-10-01'], ['b', 'liquidado', '2026-11-01'], ['c', 'eventual', '2026-10-01'], ['d', 'sin_costo_laboral', '2026-11-01']])
+    expect(resumenLaborales('2026-11-01', r)).toEqual({ liquidado: 200, eventual: 100, sinCosto: 100, nSinCosto: 1, enBandeja: 0 })
   })
   it('detalle de eventual: ida y vuelta', () => {
     expect(leerDetalleEventual(detalleEventual('2026-10-01', 'X Y', true))).toEqual({ periodo: '2026-10-01', parcial: true, nombre: 'X Y' })
