@@ -10,10 +10,10 @@ import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH
 import {
   RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
   type AjusteIngreso, type CalculoMes, type CobroMes, type CostoPersona, type FacturaMes, type FilaCostoLeida, type GastoMes,
-  type HoraFacturada, type HoraTurno, type Personal, type SaldoComprobante, type PrecioRemito } from '@/lib/finanzas/gerente'
+  type HoraFacturada, type HoraTurno, type Personal, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto } from '@/lib/finanzas/gerente'
 
 const INICIO = '2026-07-01'
-type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'caja' | 'costos'
+type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'detalle' | 'caja' | 'costos'
 interface Datos {
   desde: string; hasta: string; hoy: string; avisos: string[]; origenes: string[]; plazos: Record<string, number>
   socios: { id: string; nombre: string }[]; clientes: { id: string; nombre: string }[]
@@ -53,7 +53,7 @@ export default function Gerente({ t }: { t: Tablero }) {
   if (error) return <Tarjeta>{error}</Tarjeta>
   if (!datos || !g) return <Tarjeta>Cargando…</Tarjeta>
 
-  const pestanas: [Pestana, string][] = [['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
+  const pestanas: [Pestana, string][] = [['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['detalle', 'Detalle de gastos'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <nav aria-label="Tablero del gerente" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -65,6 +65,7 @@ export default function Gerente({ t }: { t: Tablero }) {
       {pest === 'composicion' && <Composicion g={g} />}
       {pest === 'margen' && <Margen g={g} datos={datos} valuar={valuarSinCosto} setValuar={setValuar} onCambio={recargar} />}
       {pest === 'gastos' && <Gastos g={g} />}
+      {pest === 'detalle' && <DetalleGastos meses={meses} />}
       {pest === 'caja' && <Caja t={t} meses={meses} g={g} datos={datos} onCambio={recargar} />}
       {pest === 'costos' && <Costos datos={datos} onListo={recargar} />}
     </div>
@@ -397,5 +398,66 @@ function Costos({ datos, onListo }: { datos: Datos; onListo: () => void }) {
       </>}
       {estado && <Nota>{estado}</Nota>}
     </Tarjeta>
+  )
+}
+
+// ---------------------------------------------------------------- 6. Detalle de gastos
+const CATS_ESTRUCTURA = ['PROVEEDORES', 'TARJETA DE CRÉDITO', 'SERVICIOS', 'SEGUROS', 'HONORARIOS', 'GASTOS BANCARIOS']
+function DetalleGastos({ meses }: { meses: string[] }) {
+  const [m, setMes] = usarMes(meses, meses.filter((x) => x < `${new Date().toISOString().slice(0, 7)}-01`).pop())
+  const [todo, setTodo] = useState(false)
+  const [movs, setMovs] = useState<MovimientoGasto[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [abierto, setAbierto] = useState<string | null>(null)
+  useEffect(() => {
+    if (!m) return
+    let vivo = true
+    setMovs(null); setError(null)
+    const fin = new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10)
+    api<{ movimientos: MovimientoGasto[] }>(`movimientos?tratamiento=operativo&desde=${m}&hasta=${fin}`).then((d) => { if (vivo) setMovs(d.movimientos) }).catch((e) => { if (vivo) setError(e.message) })
+    return () => { vivo = false }
+  }, [m])
+  const cats = useMemo(() => (movs ? detalleGastos(movs, todo ? undefined : CATS_ESTRUCTURA).filter((c) => c.total_c > 0) : []), [movs, todo])
+  const total = cats.reduce((a, c) => a + c.total_c, 0)
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      <Tarjeta>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <SelMes meses={meses} mes={m} setMes={setMes} />
+          <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={todo} onChange={(e) => setTodo(e.target.checked)} /> Todos los egresos operativos (no sólo estructura)</label>
+        </div>
+        <Nota>Movimientos de los extractos clasificados como operativos y pagados en el mes (criterio de caja: puede incluir facturas de meses anteriores). Lo personal y de socios no entra; está en Caja.</Nota>
+        {error && <Nota>{error}</Nota>}
+        {!movs && !error && <div>Cargando…</div>}
+        {movs && <Torta pregunta={`¿En qué se fueron los ${mpesos(total)} de ${todo ? 'egresos operativos' : 'estructura'} de ${mesLargo(m)}?`} subtitulo="Neto de reintegros, por categoría. Pasá el mouse por cada porción."
+          porciones={cats.map((c) => ({ etiqueta: c.categoria, valor: c.total_c, tip: { titulo: c.categoria, filas: [{ etiqueta: 'neto', valor: mpesos(c.total_c) }, { etiqueta: 'movimientos', valor: String(c.n) }, ...c.grupos.slice(0, 5).map((gr) => ({ etiqueta: gr.quien, valor: mpesos(gr.total_c) }))] } }))}
+          tabla={{ columnas: ['Categoría', 'Neto', '% del total', 'Movimientos'], filas: cats.map((c) => [c.categoria, mpesos(c.total_c), pct(total ? c.total_c / total : null), String(c.n)]) }} />}
+      </Tarjeta>
+      {cats.map((c) => (
+        <Tarjeta key={c.categoria}>
+          <b>{c.categoria}: {mpesos(c.total_c)} <span style={{ fontWeight: 400, opacity: 0.7 }}>({pct(total ? c.total_c / total : null)} · {c.n} movimientos{c.reintegros_c ? ` · reintegros ${mpesos(c.reintegros_c)}` : ''})</span></b>
+          <TablaScroll>
+            <table className="table" style={{ fontSize: 12 }}>
+              <thead><tr><th>A quién / qué</th><th style={R}>Neto</th><th style={R}>% de la categoría</th><th style={R}>Movimientos</th><th /></tr></thead>
+              <tbody>
+                {c.grupos.map((gr) => {
+                  const k = c.categoria + '|' + gr.quien
+                  return [
+                    <tr key={k}><td>{gr.quien}</td><td style={R}>{mpesos(gr.total_c)}</td><td style={R}>{pct(c.total_c ? gr.total_c / c.total_c : null)}</td><td style={R}>{gr.n}</td>
+                      <td><button className="btn" style={{ fontSize: 11 }} aria-expanded={abierto === k} onClick={() => setAbierto(abierto === k ? null : k)}>{abierto === k ? 'Ocultar' : 'Ver'}</button></td></tr>,
+                    abierto === k && <tr key={k + '-d'}><td colSpan={5}>
+                      <table className="table" style={{ fontSize: 11 }}>
+                        <thead><tr><th>Fecha</th><th>Descripción del banco</th><th>Detalle</th><th style={R}>Importe</th></tr></thead>
+                        <tbody>{gr.movimientos.map((x) => <tr key={x.id}><td>{x.fecha.split('-').reverse().join('/')}</td><td>{x.descripcion ?? '—'}</td><td>{x.detalle ?? '—'}</td><td style={{ ...R, color: x.importe_c > 0 ? C.aqua : undefined }}>{mpesos(-x.importe_c)}</td></tr>)}</tbody>
+                      </table>
+                    </td></tr>,
+                  ]
+                })}
+              </tbody>
+            </table>
+          </TablaScroll>
+        </Tarjeta>
+      ))}
+    </div>
   )
 }

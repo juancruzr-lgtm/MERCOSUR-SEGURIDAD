@@ -429,3 +429,30 @@ export function armarGerente(e: EntradaGerente) {
   }
 }
 export type Gerente = ReturnType<typeof armarGerente>
+
+// ---------------------------------------------------------------- detalle de gastos
+export interface MovimientoGasto { id: string; fecha: string; importe_c: number; categoria: string | null; detalle: string | null; descripcion: string | null; contraparte: string | null; tratamiento: string | null; estado: string | null }
+export interface GrupoGasto { quien: string; total_c: number; n: number; movimientos: MovimientoGasto[] }
+export interface CategoriaGasto { categoria: string; total_c: number; egresos_c: number; reintegros_c: number; n: number; grupos: GrupoGasto[] }
+
+/** A quién o en qué se gastó: contraparte, si no el detalle, si no el comienzo de la descripción. */
+export function quienGasto(m: Pick<MovimientoGasto, 'contraparte' | 'detalle' | 'descripcion'>): string {
+  const t = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim()
+  return t(m.contraparte) || t(m.detalle) || t(m.descripcion).split(' ').slice(0, 4).join(' ') || 'Sin descripción'
+}
+
+/**
+ * Gastos operativos de un mes agrupados por categoría y, dentro, por contraparte o detalle.
+ * total_c es el costo neto (egresos − reintegros), en positivo; igual criterio que la estructura del resultado.
+ */
+export function detalleGastos(movs: MovimientoGasto[], categorias?: string[]): CategoriaGasto[] {
+  const sirve = movs.filter((m) => m.tratamiento === 'operativo' && m.estado !== 'bandeja' && m.categoria && (!categorias || categorias.includes(m.categoria)))
+  const porCat = agrupar(sirve, (m) => m.categoria!)
+  const out: CategoriaGasto[] = []
+  for (const [categoria, xs] of Array.from(porCat)) {
+    const grupos = Array.from(agrupar(xs, (m: MovimientoGasto) => quienGasto(m)), ([quien, ms]) => ({ quien, total_c: -suma(ms, (m) => m.importe_c), n: ms.length, movimientos: [...ms].sort((a, b) => a.importe_c - b.importe_c) }))
+      .sort((a, b) => b.total_c - a.total_c)
+    out.push({ categoria, total_c: -suma(xs, (m) => m.importe_c), egresos_c: -suma(xs.filter((m) => m.importe_c < 0), (m) => m.importe_c), reintegros_c: suma(xs.filter((m) => m.importe_c > 0), (m) => m.importe_c), n: xs.length, grupos })
+  }
+  return out.sort((a, b) => b.total_c - a.total_c)
+}
