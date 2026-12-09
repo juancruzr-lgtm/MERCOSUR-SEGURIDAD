@@ -97,7 +97,7 @@ export function Lista({ estadoFiltro, alias, onCambio, inicial }: { estadoFiltro
   )
 }
 
-function Clasificador({ categorias, cantidad, pideMotivo, onAplicar }: { categorias: string[]; cantidad: number; pideMotivo: boolean; onAplicar: (d: { categoria: string; detalle: string; tratamiento: string; crear_regla: string; motivo?: string }) => void }) {
+export function Clasificador({ categorias, cantidad, pideMotivo, onAplicar }: { categorias: string[]; cantidad: number; pideMotivo: boolean; onAplicar: (d: { categoria: string; detalle: string; tratamiento: string; crear_regla: string; motivo?: string }) => void }) {
   const [d, setD] = useState({ categoria: '', detalle: '', tratamiento: 'operativo', crear_regla: '', motivo: '' })
   return (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', background: 'var(--surface-2, #f5f5f5)', padding: 8, borderRadius: 8 }}>

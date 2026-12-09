@@ -11,7 +11,7 @@ import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH
 import {
   RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
   type AjusteIngreso, type CalculoMes, type CobroMes, type CostoPersona, type FacturaMes, type FilaCostoLeida, type GastoMes,
-  type HoraFacturada, type HoraTurno, type Personal, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal } from '@/lib/finanzas/gerente'
+  type HoraFacturada, type HoraTurno, type Personal, precioEquilibrio, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal } from '@/lib/finanzas/gerente'
 
 const INICIO = '2026-07-01'
 type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
@@ -29,12 +29,12 @@ const h0 = (c: number | null | undefined) => (c == null ? '—' : pesos0(c))
 const R = { textAlign: 'right' as const }
 const real = (v: number | null, fuente = ''): Valor | null => (v == null ? null : { v, nat: 'real', fuente })
 
-export default function Gerente({ t }: { t: Tablero }) {
+/** Datos y cálculo del tablero del gerente (lo reusa la sección Gastos: horas, ingresos y costo del período). */
+export function useGerente(t: Tablero) {
   const desde = t.desde < INICIO ? INICIO : t.desde
   const [datos, setDatos] = useState<Datos | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
-  const [pest, setPest] = useState<Pestana>('margen')
   const [valuarSinCosto, setValuar] = useState(true)
   useEffect(() => {
     let vivo = true
@@ -50,6 +50,12 @@ export default function Gerente({ t }: { t: Tablero }) {
     ingresos: t.clientes.map((c) => ({ mes: c.mes, cliente: c.cliente, ingresos: c.ingresos })),
     resultado: t.resultado, flujo: t.flujo,
   }), [datos, meses, t, valuarSinCosto])
+  return { desde, meses, datos, g, error, recargar, valuarSinCosto, setValuar }
+}
+
+export default function Gerente({ t }: { t: Tablero }) {
+  const { meses, datos, g, error, recargar, valuarSinCosto, setValuar } = useGerente(t)
+  const [pest, setPest] = useState<Pestana>('margen')
 
   if (t.hasta < INICIO) return <Tarjeta><Nota>El tablero del gerente arranca en julio de 2026: elegí un período que lo incluya.</Nota></Tarjeta>
   if (error) return <Tarjeta>{error}</Tarjeta>
@@ -310,7 +316,8 @@ function Correccion({ k }: { k: CalculoMes['costo'] }) {
         {pasos.filter(([, v]) => v).map(([t, v]) => <tr key={t}><td>{t}</td><td style={R}>{mpesos(v)}</td></tr>)}
         <tr style={{ fontWeight: 600 }}><td>Estructura corregida</td><td style={R}>{mpesos(corregida)}</td></tr>
         <tr><td>Costo total: anterior → corregido</td><td style={R}>{mpesos(costoAnt)} → {mpesos(k.costo)}</td></tr>
-        {k.horas > 0 && <tr><td>Costo por hora = precio de equilibrio: anterior → corregido</td><td style={R}>{pesos0(costoAnt / k.horas)} → {pesos0(k.costo / k.horas)}</td></tr>}
+        {k.horas > 0 && <tr><td>Costo total por hora: anterior → corregido</td><td style={R}>{pesos0(costoAnt / k.horas)} → {pesos0(k.costo / k.horas)}</td></tr>}
+        {k.horas > 0 && <tr><td>Precio de equilibrio por hora (IIBB y DReI suben con el precio): anterior → corregido</td><td style={R}>{h0(precioEquilibrio({ ...k, costo: costoAnt }))} → {h0(precioEquilibrio(k))}</td></tr>}
       </tbody></table>
       {(k.tarjetaPersonal > 0 || k.tarjetaACuenta > 0) && <Nota>Fuera del costo: consumos personales con tarjeta {mpesos(k.tarjetaPersonal)} (en Caja, por socio){k.tarjetaACuenta ? ` y percepciones a cuenta ${mpesos(k.tarjetaACuenta)}` : ''}. Los débitos de tarjeta sin resumen importado siguen por lo pagado.</Nota>}
     </div>

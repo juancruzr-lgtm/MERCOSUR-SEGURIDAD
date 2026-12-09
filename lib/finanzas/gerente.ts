@@ -19,6 +19,7 @@
  */
 import type { MesFlujo, MesResultado, Naturaleza } from './tablero'
 import { ESTRUCTURA } from './tablero'
+import { equilibrioBase } from './costos'
 
 export const TASA_CARGAS_PROVISIONADA = 0.273
 
@@ -518,4 +519,16 @@ export function detalleGastos(movs: MovimientoGasto[], categorias?: string[]): C
     out.push({ categoria, total_c: -suma(xs, (m) => m.importe_c), egresos_c: -suma(xs.filter((m) => m.importe_c < 0), (m) => m.importe_c), reintegros_c: suma(xs.filter((m) => m.importe_c > 0), (m) => m.importe_c), n: xs.length, grupos })
   }
   return out.sort((a, b) => b.total_c - a.total_c)
+}
+
+/**
+ * Precio de equilibrio por hora: el precio con el que el resultado del mes da cero. No es el
+ * costo total por hora, porque IIBB y DReI se pagan sobre lo facturado. Usa la fórmula única
+ * de costos.ts (equilibrioBase): costo sin esos impuestos ÷ (1 − sus tasas) ÷ horas.
+ */
+export function precioEquilibrio(k: Pick<CostoMes, 'costo' | 'horas' | 'ingresos' | 'rubros'>): number | null {
+  if (!k.horas || k.ingresos <= 0) return null
+  const r = equilibrioBase({ horas: k.horas, sueldoRem: 0, sueldoNr: 0, extras: 0, cargas: 0, aguinaldo: 0, otros: 0, indirecto: 0,
+    estructura: k.costo - k.rubros.iibb - k.rubros.drei, tIibb: k.rubros.iibb / k.ingresos, tDrei: k.rubros.drei / k.ingresos })
+  return Number.isFinite(r.equilibrio) && r.equilibrio > 0 ? r.equilibrio : null
 }
