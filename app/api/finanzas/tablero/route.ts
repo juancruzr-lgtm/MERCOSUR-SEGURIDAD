@@ -4,7 +4,7 @@
 import type { NextRequest } from 'next/server'
 import { clienteTitular, errorBase, responder } from '../_comun'
 import { fetchPaginado } from '@/lib/fetch-paginado'
-import { armarTablero, type Entrada } from '@/lib/finanzas/tablero'
+import { liquidacionesVigentes, armarTablero, centroPeriodo, type Entrada } from '@/lib/finanzas/tablero'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
     const emisionHasta = new Date(Date.parse(finHasta) + 62 * 864e5).toISOString().slice(0, 10)
     const [comps, cargos, aprob, horasHist, periodos] = await Promise.all([
       opcional('la facturación', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes')
-        .select('tipo, neto_c, total_c, servicio_desde, fecha_emision, fact_clientes(razon_social), receptor_nombre')
+        .select('tipo, neto_c, total_c, servicio_desde, servicio_hasta, fecha_emision, fact_clientes(razon_social), receptor_nombre')
         .eq('ambiente', 'produccion').is('archivado_at', null).gte('fecha_emision', emisionDesde).lt('fecha_emision', emisionHasta).order('id').range(a, b))),
       opcional('los remitos', () => fetchPaginado<any>((a, b) => db.from('fact_cargos').select('fecha, periodo, importe_c, fact_clientes(razon_social)')
         .is('anulado_at', null).gte('fecha', emisionDesde).lt('fecha', emisionHasta).order('id').range(a, b))),
@@ -50,10 +50,12 @@ export async function GET(req: NextRequest) {
         .is('anulado_at', null).gte('periodo_desde', desde).lt('periodo_desde', finHasta).order('id').range(a, b))),
       opcional('las horas facturadas', () => fetchPaginado<any>((a, b) => db.from('fact_horas_historicas').select('mes, horas_total')
         .gte('mes', desde.slice(0, 7)).lte('mes', hasta.slice(0, 7)).order('mes').range(a, b))),
-      opcional('la liquidación', () => fetchPaginado<any>((a, b) => db.from('liquidacion_periodo').select('id, mes, liquidacion_resultado_visual(id, vigente)')
+      opcional('la liquidación', () => fetchPaginado<any>((a, b) => db.from('liquidacion_periodo').select('id, mes, estado, anulado_at, updated_at, liquidacion_resultado_visual(id, vigente, version)')
         .gte('mes', desde.slice(0, 7)).lte('mes', hasta.slice(0, 10)).order('mes').range(a, b))),
     ])
-    const vigentes = periodos.flatMap((pp: any) => (pp.liquidacion_resultado_visual ?? []).filter((v: any) => v.vigente).map((v: any) => ({ id: v.id, mes: mesDe(pp.mes)! })))
+    // Una sola liquidación por mes: la del período no anulado (un período anulado conserva su
+    // resultado «vigente» como historial, pero no es el resultado del mes).
+    const vigentes = liquidacionesVigentes(periodos).map((v) => ({ id: v.id, mes: mesDe(v.mes)! }))
     const liquidaciones = await opcional('el resultado de la liquidación', async () => Promise.all(vigentes.map(async (v) => {
       const filas = await fetchPaginado<any>((a, b) => db.from('liquidacion_resultado_fila').select('neto, imponible, no_imponible').eq('resultado_id', v.id).order('id').range(a, b))
       const s = (k: string) => Math.round(filas.reduce((x, f) => x + Number(f[k] ?? 0), 0) * 100)
@@ -73,7 +75,7 @@ export async function GET(req: NextRequest) {
       historico: historico.map((h: any) => ({ ...h, mes: mesDe(h.mes)!, valor_c: Number(h.valor_c) })),
       parametros: parametros.map((x: any) => ({ mes: mesDe(x.mes)!, clave: x.clave, valor: Number(x.valor), naturaleza: x.naturaleza })),
       facturacionAbiertaDesde: mesDe(new Date(Date.now() - 10 * 864e5).toISOString())!,
-      comprobantes: comps.map((x: any) => ({ mes: x.servicio_desde ? mesDe(x.servicio_desde)! : mesAnterior(mesDe(x.fecha_emision)!), deducido: !x.servicio_desde, cliente: x.fact_clientes ? cli(x.fact_clientes) : (x.receptor_nombre ?? 'Sin cliente'), tipo: x.tipo, neto_c: Number(x.neto_c ?? 0), total_c: Number(x.total_c ?? 0) })),
+      comprobantes: comps.map((x: any) => ({ mes: x.servicio_desde ? mesDe(centroPeriodo(x.servicio_desde, x.servicio_hasta))! : mesAnterior(mesDe(x.fecha_emision)!), deducido: !x.servicio_desde, cliente: x.fact_clientes ? cli(x.fact_clientes) : (x.receptor_nombre ?? 'Sin cliente'), tipo: x.tipo, neto_c: Number(x.neto_c ?? 0), total_c: Number(x.total_c ?? 0) })),
       remitos: cargos.map((x: any) => ({ mes: mesDe(/^\d{4}-\d{2}/.test(x.periodo ?? '') ? x.periodo : x.fecha)!, cliente: cli(x.fact_clientes), importe_c: Number(x.importe_c) })),
       horasCliente: aprob.map((x: any) => ({ mes: mesDe(x.periodo_desde)!, cliente: cli(x.fact_contratos?.fact_clientes), horas: Number(x.minutos_facturar ?? x.minutos_aprobados ?? 0) / 60 })),
       horasMes: horasHist.map((x: any) => ({ mes: mesDe(x.mes)!, horas: Number(x.horas_total) })),

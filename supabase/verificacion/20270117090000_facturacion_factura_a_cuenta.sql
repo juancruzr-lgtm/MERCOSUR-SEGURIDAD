@@ -1,4 +1,4 @@
--- Verificación post-migración 20270109100000_facturacion_factura_a_cuenta. Sólo lectura; cada fila ok = true.
+-- Verificación post-migración 20270117090000_facturacion_factura_a_cuenta. Sólo lectura; cada fila ok = true.
 select 'columna factura_a_cuenta (no nula, false por defecto)' as control,
        exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'fact_contratos'
                 and column_name = 'factura_a_cuenta' and is_nullable = 'NO' and column_default = 'false') as ok;

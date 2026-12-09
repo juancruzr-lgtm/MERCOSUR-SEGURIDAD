@@ -22,7 +22,7 @@ export interface Condicion {
 export interface Regla {
   id: string
   prioridad: number
-  banco: 'galicia' | 'municipal' | 'todos'
+  banco: 'galicia' | 'municipal' | 'todos' | 'tarjeta'
   condicion: Condicion
   signo?: '+' | '-' | null
   categoria: string
@@ -58,9 +58,12 @@ export function contraparte(descripcion: string): string {
 const cacheRe = new Map<string, RegExp>()
 const re = (s: string) => { let r = cacheRe.get(s); if (!r) { r = new RegExp(s, 'i'); cacheRe.set(s, r) } return r }
 
-export function aplica(r: Regla, m: MovAClasificar, banco: 'galicia' | 'municipal'): boolean {
+export type Origen = 'galicia' | 'municipal' | 'tarjeta'
+
+/** Las reglas «tarjeta» sólo aplican a consumos de tarjeta, y a esos sólo aplican ellas. */
+export function aplica(r: Regla, m: MovAClasificar, banco: Origen): boolean {
   if (r.activa === false) return false
-  if (r.banco !== 'todos' && r.banco !== banco) return false
+  if (banco === 'tarjeta' ? r.banco !== 'tarjeta' : r.banco !== 'todos' && r.banco !== banco) return false
   if (r.signo === '+' && m.importe <= 0) return false
   if (r.signo === '-' && m.importe >= 0) return false
   const c = r.condicion
@@ -74,7 +77,7 @@ export function aplica(r: Regla, m: MovAClasificar, banco: 'galicia' | 'municipa
   return Boolean(c.re || c.tipos || c.cuit || c.codigo || c.comercio || c.nombre) // una regla vacía no aplica a todo
 }
 
-export function clasificar(m: MovAClasificar, reglas: Regla[], banco: 'galicia' | 'municipal'): Clasificacion {
+export function clasificar(m: MovAClasificar, reglas: Regla[], banco: Origen): Clasificacion {
   const orden = [...reglas].sort((a, b) => a.prioridad - b.prioridad)
   const todas = orden.filter((r) => aplica(r, m, banco))
   const ef = todas[0]

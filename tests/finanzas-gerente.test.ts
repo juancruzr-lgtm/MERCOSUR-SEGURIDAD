@@ -164,3 +164,51 @@ describe('deuda y socios', () => {
     ]))
   })
 })
+
+describe('ingresos del mes sin factura todavía («a facturar»)', () => {
+  const NOV = '2026-11-01'
+  const conNov = (ingNovB?: number) => base({
+    meses: [OCT, NOV],
+    turnos: [...base().turnos, { mes: NOV, cliente: 'A', usuario_id: 'p1', horas: 50 }, { mes: NOV, cliente: 'B', usuario_id: 'p2', horas: 125 }],
+    ingresos: [...base().ingresos, { mes: NOV, cliente: 'A', ingresos: 420_000 }, ...(ingNovB != null ? [{ mes: NOV, cliente: 'B', ingresos: ingNovB }] : [])],
+    costos: [...base().costos, ...base().costos.map((c) => ({ ...c, mes: NOV }))],
+    resultado: [resultado(OCT, { cargas: V(50_000), estructura: V(30_000) }), resultado(NOV, { cargas: V(50_000), estructura: V(30_000) })],
+  })
+  it('cliente con horas y sin factura: horas × su precio por hora del último mes facturado', () => {
+    const b = calcularMes(NOV, conNov())!.clientes.find((x) => x.cliente === 'B')!
+    // octubre: B facturó 400.000 por 125 h → 3.200 por hora; noviembre 125 h.
+    expect(b.facturado).toBe(0)
+    expect(b.aFacturar).toBe(400_000)
+    expect(b.ingresos).toBe(400_000)
+  })
+  it('por horas × precio del remito: la factura fija es una parte, el resto queda a facturar', () => {
+    const e = { ...conNov(100_000), preciosRemito: [{ cliente: 'B', desde: '2026-11-01', hasta: '2026-11-30', precio_c: 3_000 }] }
+    const b = calcularMes(NOV, e)!.clientes.find((x) => x.cliente === 'B')!
+    // 125 h × 3.000 = 375.000; ya facturado 100.000 → 275.000 a facturar (remito).
+    expect(b.facturado).toBe(100_000)
+    expect(b.aFacturar).toBe(275_000)
+    expect(b.ingresos).toBe(375_000)
+  })
+  it('si ya tiene factura del mes, no se estima nada', () => {
+    const b = calcularMes(NOV, conNov(380_000))!.clientes.find((x) => x.cliente === 'B')!
+    expect(b.aFacturar).toBe(0)
+    expect(b.ingresos).toBe(380_000)
+  })
+})
+
+describe('pagos a personal dentro de estructura', () => {
+  it('reconoce al personal por apellido y primer nombre, sin tildes ni mayúsculas', async () => {
+    const { esPagoAPersonal } = await import('@/lib/finanzas/gerente')
+    const personal = [{ nombre: 'Ana María', apellido: 'Pérez' }]
+    expect(esPagoAPersonal('PEREZ ANA', personal)).toBe(true)
+    expect(esPagoAPersonal('Transferencia a Ana Perez Gomez', personal)).toBe(true)
+    expect(esPagoAPersonal('Perez Distribuidora', personal)).toBe(false)
+    expect(esPagoAPersonal(null, personal)).toBe(false)
+  })
+  it('se restan de la estructura del mes y quedan informados', () => {
+    const e = base({ pagosPersonal: [{ id: 'm1', mes: OCT, importe_c: -12_000 }] })
+    const k = calcularMes(OCT, e)!.costo
+    expect(k.estructuraPersonal).toBe(12_000)
+    expect(k.rubros.estructura).toBe(18_000)
+  })
+})

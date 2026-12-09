@@ -177,7 +177,12 @@ export function ColumnasConLinea({ pregunta, subtitulo, puntos, nombreColumna, n
   const colores = [C.azul, C.rojo]
   const vals = puntos.flatMap((p) => [p.valor?.v, p.linea]).filter(finito)
   const ticks = ticksLindos(Math.min(0, ...vals), Math.max(0, ...vals))
-  const leyenda = [{ nombre: `${nombreColumna} (positivo)`, color: C.azul }, { nombre: `${nombreColumna} (negativo)`, color: C.rojo }, ...(puntos.some((p) => p.parcial) ? [{ nombre: 'mes parcial (incompleto)', color: C.gris }] : []), ...(nombreLinea ? [{ nombre: nombreLinea, color: C.aqua, tipo: 'linea' as const }] : [])]
+  // Sólo se distingue positivo/negativo si algún valor es negativo (horas, por ejemplo, nunca lo son).
+  const hayNegativos = puntos.some((p) => (p.valor?.v ?? 0) < 0)
+  const columnas = hayNegativos
+    ? [{ nombre: `${nombreColumna} (positivo)`, color: C.azul }, { nombre: `${nombreColumna} (negativo)`, color: C.rojo }]
+    : [{ nombre: nombreColumna, color: C.azul }]
+  const leyenda = [...columnas, ...(puntos.some((p) => p.parcial) ? [{ nombre: 'mes parcial (incompleto)', color: C.gris }] : []), ...(nombreLinea ? [{ nombre: nombreLinea, color: C.aqua, tipo: 'linea' as const }] : [])]
   return (
     <Grafico pregunta={pregunta} subtitulo={subtitulo} tabla={tabla} leyenda={leyenda} alto={250} minAncho={puntos.length * 34 + 70}>
       {(w, h, mostrar, id) => {
@@ -401,6 +406,41 @@ export function Lineas({ pregunta, subtitulo, x, series, tabla, fmt }: { pregunt
             </g>
           ))}
         </>
+      }}
+    </Grafico>
+  )
+}
+
+// ---------- torta: participación de cada parte en un total ----------
+export type Porcion = { etiqueta: string; valor: number; tip: Tip }
+const PALETA_TORTA = ['#338ced', '#e76624', '#00a888', '#eb6263', '#a78bfa', '#f2b134', '#4fc3f7', '#8bc34a', '#f06292', '#90a4ae']
+export function Torta({ pregunta, subtitulo, porciones, tabla, maxPorciones = 9 }: { pregunta: string; subtitulo?: ReactNode; porciones: Porcion[]; tabla: Tabla; maxPorciones?: number }) {
+  const ord = porciones.filter((p) => p.valor > 0).sort((a, b) => b.valor - a.valor)
+  const total = ord.reduce((a, p) => a + p.valor, 0)
+  const resto = ord.slice(maxPorciones)
+  const lista = resto.length > 1
+    ? [...ord.slice(0, maxPorciones), { etiqueta: `Otros (${resto.length})`, valor: resto.reduce((a, p) => a + p.valor, 0), tip: { titulo: 'Otros', filas: resto.map((p) => ({ etiqueta: p.etiqueta, valor: `${((p.valor / total) * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })} %` })) } }]
+    : ord
+  const color = (i: number) => PALETA_TORTA[i % PALETA_TORTA.length]
+  const leyenda = lista.map((p, i) => ({ nombre: `${p.etiqueta} · ${total ? ((p.valor / total) * 100).toLocaleString('es-AR', { maximumFractionDigits: 1 }) : 0} %`, color: color(i) }))
+  return (
+    <Grafico pregunta={pregunta} subtitulo={subtitulo} tabla={tabla} leyenda={leyenda} alto={280}>
+      {(w, h, mostrar) => {
+        const r = Math.min(h / 2 - 10, w / 2 - 10), cx = w / 2, cy = h / 2
+        let ang = -Math.PI / 2
+        return <>{lista.map((p, i) => {
+          const a = total ? (p.valor / total) * Math.PI * 2 : 0
+          const a0 = ang, a1 = ang + a; ang = a1
+          const pt = (t: number) => `${cx + r * Math.cos(t)} ${cy + r * Math.sin(t)}`
+          const d = a >= Math.PI * 2 - 1e-6
+            ? `M ${cx - r} ${cy} a ${r} ${r} 0 1 0 ${2 * r} 0 a ${r} ${r} 0 1 0 ${-2 * r} 0`
+            : `M ${cx} ${cy} L ${pt(a0)} A ${r} ${r} 0 ${a > Math.PI ? 1 : 0} 1 ${pt(a1)} Z`
+          const mid = (a0 + a1) / 2, pc = total ? p.valor / total : 0
+          return <g key={p.etiqueta} {...(mostrar(p.tip) as any)}>
+            <path d={d} style={{ fill: color(i), stroke: C.fondo, strokeWidth: 1.5 }} />
+            {pc >= 0.05 && <text x={cx + r * 0.65 * Math.cos(mid)} y={cy + r * 0.65 * Math.sin(mid) + 4} textAnchor="middle" style={{ fill: '#0b1220', fontWeight: 600, pointerEvents: 'none' }}>{(pc * 100).toLocaleString('es-AR', { maximumFractionDigits: 0 })} %</text>}
+          </g>
+        })}</>
       }}
     </Grafico>
   )
