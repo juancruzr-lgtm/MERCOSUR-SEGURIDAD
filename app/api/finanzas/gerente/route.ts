@@ -50,7 +50,7 @@ export async function GET(req: NextRequest) {
       const n = nombreCli.get(k.cliente_id); if (n) plazos[n] = Math.max(plazos[n] ?? 0, Number(k.dias_vencimiento))
     }
 
-    const [turnos, aprob, costos, gastosSup, saldos, cobros, retenciones, facturas, ajustes, personales, socios, asignados, tarifasRemito, proveedores, personal] = await Promise.all([
+    const [turnos, aprob, costos, gastosSup, saldos, cobros, retenciones, facturas, tarifasRemito, ajustes, personales, proveedores, personal, socios, asignados] = await Promise.all([
       fetchPaginado<any>((a, b) => db.from('turnos').select('objetivo_id, fecha, hora_inicio, hora_fin, estado, guardia_id, guardia_real_id')
         .gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b)),
       opcional('las horas aprobadas', () => fetchPaginado<any>((a, b) => db.from('fact_horas_aprobaciones').select('periodo_desde, minutos_aprobados, minutos_facturar, contrato_id')
