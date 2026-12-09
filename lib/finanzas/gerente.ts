@@ -83,6 +83,26 @@ export interface CobroMes { mes: string; cliente: string; importe_c: number; tip
 export interface FacturaMes { mes: string; cliente: string; total_c: number }
 export interface Personal { id: string; mes: string; detalle: string; importe_c: number; tratamiento: 'personal' | 'socio'; socio: string | null }
 
+/** Normaliza un texto para comparar nombres: minúsculas, sin tildes, espacios simples. */
+export const normalizarNombre = (s: string | null | undefined) => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/s+/g, ' ').trim()
+
+/**
+ * ¿El beneficiario (detalle del movimiento) es una persona del personal de la app? Coincide si el
+ * detalle contiene su apellido y su primer nombre. Se usa para no contar dos veces como estructura
+ * lo que ya es costo de personal (sueldos, extras o eventuales valuados).
+ */
+export function esPagoAPersonal(detalle: string | null | undefined, personal: { nombre: string; apellido: string }[]): boolean {
+  const d = normalizarNombre(detalle)
+  if (!d) return false
+  return personal.some((p) => {
+    const a = normalizarNombre(p.apellido), n = normalizarNombre(p.nombre).split(' ')[0]
+    return a.length > 2 && n.length > 2 && d.includes(a) && d.includes(n)
+  })
+}
+
+/** Pagos a personal clasificados como proveedores (estructura): se restan de la estructura del tablero del gerente. */
+export interface PagoPersonal { id: string; mes: string; importe_c: number }
+
 export interface PrecioRemito { cliente: string; desde: string; hasta: string | null; precio_c: number }
 
 export interface EntradaGerente {
@@ -108,6 +128,8 @@ export interface EntradaGerente {
   valuarSinCosto?: boolean
   /** Precio por hora (neto, centavos) de clientes que se cobran horas × precio del remito: ingreso esperado del mes. */
   preciosRemito?: PrecioRemito[]
+  /** Movimientos de estructura que son pagos a personal de la app (ya están en el costo de personal). */
+  pagosPersonal?: PagoPersonal[]
 }
 
 const suma = <T>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
@@ -167,6 +189,8 @@ export interface CostoMes {
   /** Horas de turnos hechas por personas sin costo importado (valuadas al costo directo medio). */
   horasSinCosto: number
   estructuraDetalle: { categoria: string; total: number }[]
+  /** Pagos a personal que estaban en estructura y se restaron (ya están en sueldos, extras o eventuales). */
+  estructuraPersonal: number
 }
 export interface MargenCliente {
   mes: string; cliente: string; nat: Naturaleza
@@ -244,6 +268,8 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
     tot[rubro] = v ?? 0
   }
   deResultado('estructura', 'estructura'); deResultado('aguinaldo', 'aguinaldo'); deResultado('otros', 'otros'); deResultado('drei', 'drei')
+  const estructuraPersonal = Math.min(tot.estructura, Math.max(0, -suma((e.pagosPersonal ?? []).filter((p) => p.mes === mes), (p) => p.importe_c)))
+  tot.estructura -= estructuraPersonal
   // IIBB: 4,5 % de lo que se le factura a cada cliente (sale directo de sus ingresos).
   const tasaIibb = r?.iibb.v != null && r.ingresos.v ? r.iibb.v / r.ingresos.v : 0.045
 
@@ -262,7 +288,7 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   const costoTot = suma(RUBROS, (x) => tot[x.k])
   const costo: CostoMes = {
     mes, nat: 'real', fuente: 'costos por persona importados + turnos del mes', tasaCargas: tasa, tasaCargasNat: tasaNat,
-    rubros: tot, faltan, horas: horasTot, horasSinCosto: suma(horasSinCosto, (t) => t.horas), ingresos: ingTot, costo: costoTot, estructuraDetalle,
+    rubros: tot, faltan, horas: horasTot, horasSinCosto: suma(horasSinCosto, (t) => t.horas), ingresos: ingTot, costo: costoTot, estructuraDetalle, estructuraPersonal,
   }
   const lista = Array.from(porCli, ([cliente, rr]) => armarMargen(mes, cliente, 'real', horasCli.get(cliente) ?? 0, ingresosMes.get(cliente), rr))
   return { costo, clientes: lista.sort((a, b) => b.ingresos - a.ingresos) }
@@ -344,7 +370,7 @@ export function estimarMes(mes: string, e: EntradaGerente, ref: CalculoMes): Cal
   }
   const horas = suma(Array.from(horasCli.values()), (x) => x)
   return {
-    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [] },
+    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [], estructuraPersonal: 0 },
     clientes: lista.sort((a, b) => b.ingresos - a.ingresos),
   }
 }

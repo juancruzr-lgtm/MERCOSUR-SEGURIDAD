@@ -195,3 +195,20 @@ describe('ingresos del mes sin factura todavía («a facturar»)', () => {
     expect(b.ingresos).toBe(380_000)
   })
 })
+
+describe('pagos a personal dentro de estructura', () => {
+  it('reconoce al personal por apellido y primer nombre, sin tildes ni mayúsculas', async () => {
+    const { esPagoAPersonal } = await import('@/lib/finanzas/gerente')
+    const personal = [{ nombre: 'Ana María', apellido: 'Pérez' }]
+    expect(esPagoAPersonal('PEREZ ANA', personal)).toBe(true)
+    expect(esPagoAPersonal('Transferencia a Ana Perez Gomez', personal)).toBe(true)
+    expect(esPagoAPersonal('Perez Distribuidora', personal)).toBe(false)
+    expect(esPagoAPersonal(null, personal)).toBe(false)
+  })
+  it('se restan de la estructura del mes y quedan informados', () => {
+    const e = base({ pagosPersonal: [{ id: 'm1', mes: OCT, importe_c: -12_000 }] })
+    const k = calcularMes(OCT, e)!.costo
+    expect(k.estructuraPersonal).toBe(12_000)
+    expect(k.rubros.estructura).toBe(18_000)
+  })
+})

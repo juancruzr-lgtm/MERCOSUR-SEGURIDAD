@@ -6,7 +6,7 @@ import type { NextRequest } from 'next/server'
 import { clienteTitular, errorBase, responder } from '../_comun'
 import { fetchPaginado } from '@/lib/fetch-paginado'
 import { huella } from '@/lib/finanzas/cifrado'
-import { horasTurno, hoyArgentina } from '@/lib/finanzas/gerente'
+import { horasTurno, hoyArgentina, esPagoAPersonal } from '@/lib/finanzas/gerente'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
       const n = nombreCli.get(k.cliente_id); if (n) plazos[n] = Math.max(plazos[n] ?? 0, Number(k.dias_vencimiento))
     }
 
-    const [turnos, aprob, costos, gastosSup, saldos, cobros, retenciones, facturas, ajustes, personales, socios, asignados, tarifasRemito] = await Promise.all([
+    const [turnos, aprob, costos, gastosSup, saldos, cobros, retenciones, facturas, ajustes, personales, socios, asignados, tarifasRemito, proveedores, personal] = await Promise.all([
       fetchPaginado<any>((a, b) => db.from('turnos').select('objetivo_id, fecha, hora_inicio, hora_fin, estado, guardia_id, guardia_real_id')
         .gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b)),
       opcional('las horas aprobadas', () => fetchPaginado<any>((a, b) => db.from('fact_horas_aprobaciones').select('periodo_desde, minutos_aprobados, minutos_facturar, contrato_id')
@@ -71,6 +71,9 @@ export async function GET(req: NextRequest) {
         .gte('mes', desde).lt('mes', finHasta).order('id').range(a, b))),
       opcional('los gastos personales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, detalle, importe_c, tratamiento')
         .in('tratamiento', ['personal', 'socio']).neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
+      opcional('los pagos a proveedores', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, detalle, importe_c')
+        .eq('tratamiento', 'operativo').eq('categoria', 'PROVEEDORES').neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
+      opcional('el personal', () => fetchPaginado<any>((a, b) => db.from('usuarios').select('nombre, apellido').order('id').range(a, b))),
       opcional('los socios', () => fetchPaginado<any>((a, b) => db.from('fin_socios').select('id, nombre, orden, activo').order('orden').range(a, b))),
       opcional('la asignación de socios', () => fetchPaginado<any>((a, b) => db.from('fin_movimiento_socio').select('movimiento_id, socio_id').order('movimiento_id').range(a, b))),
     ])
@@ -107,6 +110,9 @@ export async function GET(req: NextRequest) {
       // Clientes que se cobran por horas × precio del remito (la factura es una parte; el resto va en remito).
       preciosRemito: tarifasRemito.map((x: any) => ({ cliente: cliDeContrato.get(x.contrato_id) ?? 'Sin cliente', desde: x.vigencia_desde, hasta: x.vigencia_hasta ?? null,
         precio_c: Math.round(Number(x.precio) * 100 / (x.tratamiento_iva === 'incluido' ? 1 + Number(x.alicuota_iva ?? 0) / 100 : 1)) })),
+      // Sólo id, mes e importe: los nombres se comparan acá y no viajan.
+      pagosPersonal: proveedores.filter((x: any) => esPagoAPersonal(x.detalle, personal.map((p: any) => ({ nombre: p.nombre ?? '', apellido: p.apellido ?? '' }))))
+        .map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), importe_c: Number(x.importe_c) })),
       ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),
       personales: personales.map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), detalle: x.detalle ?? '', importe_c: Number(x.importe_c), tratamiento: x.tratamiento,
         socio: socioDe.has(x.id) ? nombreSocio.get(socioDe.get(x.id)) ?? null : null })),
