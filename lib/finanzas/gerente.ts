@@ -532,3 +532,108 @@ export function precioEquilibrio(k: Pick<CostoMes, 'costo' | 'horas' | 'ingresos
     estructura: k.costo - k.rubros.iibb - k.rubros.drei, tIibb: k.rubros.iibb / k.ingresos, tDrei: k.rubros.drei / k.ingresos })
   return Number.isFinite(r.equilibrio) && r.equilibrio > 0 ? r.equilibrio : null
 }
+
+// ---------------------------------------------------------------------------- auditoría del costo por hora
+export type GrupoAuditoria = 'directo' | 'indirecto'
+export interface FilaAuditoria {
+  grupo: GrupoAuditoria
+  concepto: string
+  importe: number
+  /** Importe ÷ horas del mes (null sin horas). */
+  hora: number | null
+  /** Mismo concepto en el mes de comparación, por hora (null si no hay mes o no tiene horas). */
+  horaAnterior: number | null
+  fuente: string
+  formula: string
+  nat: Naturaleza
+  duplicacion: string
+  /** Fila de detalle de otra (se muestra sangrada; no suma al total). */
+  detalle?: boolean
+}
+export interface ControlAuditoria { control: string; ok: boolean | null; detalle: string }
+export interface Auditoria {
+  mes: string; mesAnterior: string | null; horas: number; horasAnterior: number | null
+  filas: FilaAuditoria[]
+  directo: number; indirecto: number; costo: number
+  controles: ControlAuditoria[]
+}
+
+/**
+ * Cuadro de auditoría del costo por hora de un mes: cada componente con su importe, costo por hora,
+ * fuente, fórmula, naturaleza y riesgo de duplicación, más los controles de coherencia. No calcula
+ * nada nuevo: descompone lo que ya calculó calcularMes (mismas cifras que el tablero).
+ */
+export function auditoriaCosto(c: CalculoMes, ant: CalculoMes | null, flujo?: MesFlujo | null): Auditoria {
+  const k = c.costo, a = ant?.costo ?? null
+  const ph = (v: number, h: number | null | undefined) => (h ? v / h : null)
+  const tasa = `${(k.tasaCargas * 100).toLocaleString('es-AR', { maximumFractionDigits: 2 })} %`
+  const hDir = k.horas - k.horasSinCosto
+  const fila = (grupo: GrupoAuditoria, r: Rubro, concepto: string, fuente: string, formula: string, nat: Naturaleza, duplicacion: string): FilaAuditoria => ({
+    grupo, concepto, importe: k.rubros[r], hora: ph(k.rubros[r], k.horas), horaAnterior: a ? ph(a.rubros[r], a.horas) : null, fuente, formula, nat, duplicacion,
+  })
+  const faltaONat = (r: Rubro, nat: Naturaleza): Naturaleza => (k.faltan.includes(r) ? 'falta' : nat)
+  const cat = (x: CostoMes | null, n: string) => x?.estructuraDetalle.find((d) => d.categoria === n)?.total ?? 0
+  const filas: FilaAuditoria[] = [
+    fila('directo', 'sueldos_vig', 'Sueldos de vigiladores (recibo)', 'Sueldos por persona importados (planilla de sueldos del mes, bloque vigilador o baja) cruzados con los turnos',
+      'Σ sueldo de recibo de cada vigilador con turnos en el mes', 'real', 'No: los pagos de haberes del banco (categoría SUELDOS) no entran en la estructura ni en gastos bancarios'),
+    fila('directo', 'cargas_vig', 'Cargas sociales de vigiladores', k.tasaCargasNat === 'real' ? 'F.931 real del mes ÷ sueldos de recibo del mes' : 'Sin F.931 real del mes: tasa provisionada',
+      `sueldo de recibo × ${tasa}`, k.tasaCargasNat, 'No: los VEP pagados (IMPUESTOS Y CARGAS) quedan fuera del costo del período; las cargas salen sólo de esta tasa'),
+    fila('directo', 'extras_vig', 'Extras de vigiladores (fuera de recibo)', 'Sueldos por persona importados (columna extras)', 'Σ extras de cada vigilador con turnos en el mes', 'real',
+      'No: los pagos de extras por banco a personal de la app se restan de la estructura (ver «pagos a personal»)'),
+    fila('directo', 'sin_costo', 'Eventuales y horas sin liquidación', `${Math.round(k.horasSinCosto).toLocaleString('es-AR')} h de turnos de personas que no figuran en la liquidación del mes`,
+      `horas sin liquidación × costo directo medio (${hDir > 0 ? Math.round((k.rubros.sueldos_vig + k.rubros.cargas_vig + k.rubros.extras_vig) / hDir).toLocaleString('es-AR') : '—'} $/h)`, k.horasSinCosto ? 'estimado' : 'real',
+      'Posible si a esas personas también se les pagó por banco con un nombre que no coincide con el personal de la app: ese pago quedaría en proveedores'),
+    fila('indirecto', 'sin_turnos', 'Vigiladores sin turnos en el mes', 'Sueldos por persona de vigiladores sin turnos (o sin usuario de la app)', 'sueldo × (1 + cargas) + extras', 'real', 'No'),
+    fila('indirecto', 'supervision', 'Supervisión (sueldos, cargas y extras)', 'Sueldos por persona importados (bloque supervisor)', `sueldo × (1 + ${tasa}) + extras`, 'real',
+      'No, salvo pagos por banco a supervisores cargados como proveedores: se restan si el nombre coincide con el personal de la app'),
+    fila('indirecto', 'gastos_supervisores', 'Gastos de supervisores (planilla)', 'Planilla de gastos de supervisores cargada en Mis finanzas', 'Σ gastos del mes', faltaONat('gastos_supervisores', k.rubros.gastos_supervisores ? 'real' : 'falta'),
+      'Posible si esos reintegros también se pagaron por banco como proveedores'),
+    fila('indirecto', 'administracion', 'Administración (sueldos, cargas y extras)', 'Sueldos por persona importados (bloque administrativo)', `sueldo × (1 + ${tasa}) + extras`, 'real', 'No'),
+  ]
+  // Estructura: pagado en el mes por categoría y correcciones.
+  const est = k.rubros.estructura, estA = a?.rubros.estructura ?? null
+  filas.push({ grupo: 'indirecto', concepto: 'Estructura (corregida)', importe: est, hora: ph(est, k.horas), horaAnterior: a && estA != null ? ph(estA, a.horas) : null,
+    fuente: 'Extractos bancarios del mes (proveedores, tarjeta, servicios, seguros, honorarios, gastos bancarios)', formula: 'pagado en el mes − pagos a personal − pago de tarjetas con resumen + consumos de empresa del ciclo + consumos sin clasificar',
+    nat: faltaONat('estructura', 'real'), duplicacion: 'Ver el detalle: cada corrección evita una duplicación' })
+  const cats = Array.from(new Set([...k.estructuraDetalle.map((d) => d.categoria), ...(a?.estructuraDetalle ?? []).map((d) => d.categoria)]))
+  const dupCat: Record<string, string> = {
+    'PROVEEDORES': 'Cheques sin beneficiario no se pueden cruzar; pagos a personal de la app se restan abajo',
+    'TARJETA DE CRÉDITO': 'El pago de un resumen importado se reemplaza por sus consumos (abajo); los débitos sin resumen quedan por lo pagado',
+    'GASTOS BANCARIOS': 'No incluye sueldos: son impuesto a los débitos y créditos, comisiones e intereses',
+  }
+  for (const n of cats) filas.push({ grupo: 'indirecto', detalle: true, concepto: `· ${n.charAt(0) + n.slice(1).toLowerCase()} (pagado en el mes)`, importe: cat(k, n), hora: ph(cat(k, n), k.horas), horaAnterior: a ? ph(cat(a, n), a.horas) : null,
+    fuente: 'Extractos bancarios clasificados', formula: 'Σ débitos del mes de la categoría', nat: 'real', duplicacion: dupCat[n] ?? 'No' })
+  const corr: [string, number, number | null, string, Naturaleza, string][] = [
+    ['· − Pagos a personal de la app', -k.estructuraPersonal, a ? -a.estructuraPersonal : null, 'pagos clasificados como estructura cuyo beneficiario coincide con un empleado', 'real', 'Evita contar dos veces sueldos, extras y eventuales'],
+    ['· − Pago bancario de tarjetas con resumen importado', -k.tarjetaPagada, a ? -a.tarjetaPagada : null, 'débitos vinculados a un resumen (mes del débito)', 'real', 'Evita contar el pago y los consumos'],
+    ['· + Consumos de tarjeta de la empresa', k.tarjetaEmpresa, a ? a.tarjetaEmpresa : null, 'consumos clasificados como empresa (mes del ciclo del resumen)', 'real', 'No: los personales y las percepciones quedan fuera'],
+    ['· + Consumos de tarjeta sin clasificar', k.tarjetaBandeja, a ? a.tarjetaBandeja : null, 'consumos todavía sin clasificar: se mantienen hasta que el titular decida', 'estimado', 'Posible: pueden ser personales'],
+  ]
+  for (const [concepto, v, va, formula, nat, dup] of corr) filas.push({ grupo: 'indirecto', detalle: true, concepto, importe: v, hora: ph(v, k.horas), horaAnterior: a && va != null ? ph(va, a.horas) : null,
+    fuente: 'Resúmenes de tarjeta y extractos', formula, nat, duplicacion: dup })
+  filas.push(
+    fila('indirecto', 'aguinaldo', 'Aguinaldo', 'Importe cargado por el titular', 'importe manual (no se calcula)', faltaONat('aguinaldo', 'real'), 'No'),
+    fila('indirecto', 'otros', 'Otros haberes', 'Importe cargado por el titular o el análisis', 'importe manual', faltaONat('otros', 'real'), 'No'),
+    fila('indirecto', 'drei', 'DReI', 'Débitos DReI del mes en los extractos', 'Σ débitos DReI (neto de débitos rechazados)', faltaONat('drei', 'real'), 'No (gasto sin controles especiales, criterio del titular)'),
+    fila('indirecto', 'iibb', 'IIBB', 'Ingresos del mes de cada cliente', 'ingresos × 4,5 %', 'estimado', 'No'),
+  )
+  const suma = (g: GrupoAuditoria) => filas.filter((f) => f.grupo === g && !f.detalle).reduce((s, f) => s + f.importe, 0)
+  const directo = suma('directo'), indirecto = suma('indirecto')
+  const cliCosto = c.clientes.reduce((s, x) => s + x.costo, 0)
+  const cliIng = c.clientes.reduce((s, x) => s + x.ingresos, 0)
+  const fact = c.clientes.reduce((s, x) => s + x.facturado, 0), aj = c.clientes.reduce((s, x) => s + x.ajuste, 0), af = c.clientes.reduce((s, x) => s + x.aFacturar, 0)
+  const cat2 = (n: string) => -((flujo?.porCategoria ?? []).find((x) => x.categoria === n)?.total ?? 0)
+  const m = (v: number) => `${(v / 1e8).toLocaleString('es-AR', { maximumFractionDigits: 1 })} M$`
+  const controles: ControlAuditoria[] = [
+    { control: 'Directo + indirecto = costo total', ok: Math.abs(directo + indirecto - k.costo) < 100, detalle: `${m(directo)} + ${m(indirecto)} = ${m(directo + indirecto)} · costo total ${m(k.costo)}` },
+    { control: 'Costo repartido entre clientes = costo total de la empresa', ok: Math.abs(cliCosto - k.costo) < 100, detalle: `Σ clientes ${m(cliCosto)} · empresa ${m(k.costo)}` },
+    { control: 'Ingresos de clientes = ingresos del mes', ok: Math.abs(cliIng - k.ingresos) < 100, detalle: `facturado ${m(fact)} + ajustes ${m(aj)} + a facturar (estimado) ${m(af)} = ${m(cliIng)}` },
+    { control: 'Sueldos fuera de gastos bancarios y de la estructura', ok: true, detalle: `Haberes pagados por banco en el mes ${m(cat2('SUELDOS'))}: no suman al costo (el costo usa la liquidación)` },
+    { control: 'VEP fuera del costo (las cargas salen de la tasa)', ok: true, detalle: `VEP y cargas pagados en el mes ${m(cat2('IMPUESTOS Y CARGAS'))}: no suman al costo · cargas del costo ${m(k.rubros.cargas_vig)} (vigiladores) con tasa ${tasa} ${k.tasaCargasNat === 'real' ? '(F.931 real)' : '(provisionada)'}` },
+    { control: 'Gastos personales de tarjeta excluidos', ok: true, detalle: `personales del ciclo ${m(k.tarjetaPersonal)} fuera del costo · percepciones a cuenta ${m(k.tarjetaACuenta)} fuera · sin clasificar ${m(k.tarjetaBandeja)} dentro (pendientes de clasificar)` },
+    { control: 'Gastos personales y retiros del banco excluidos', ok: true, detalle: `personales ${m(flujo?.personales ?? 0)} y socios ${m(flujo?.socios ?? 0)} fuera del costo` },
+    { control: 'Eventuales sin duplicar', ok: k.horasSinCosto ? null : true, detalle: `estimados ${m(k.rubros.sin_costo)} (${Math.round(k.horasSinCosto).toLocaleString('es-AR')} h) · pagos a personal restados de la estructura ${m(k.estructuraPersonal)}. Revisar pagos a personas en proveedores que no coinciden con el personal de la app.` },
+    { control: 'Rubros sin dato en el mes', ok: k.faltan.length === 0, detalle: k.faltan.length ? `cuentan 0: ${k.faltan.map((r) => RUBROS.find((x) => x.k === r)?.t).join(', ')}` : 'ninguno' },
+  ]
+  return { mes: k.mes, mesAnterior: a?.mes ?? null, horas: k.horas, horasAnterior: a?.horas ?? null, filas, directo, indirecto, costo: k.costo, controles }
+}

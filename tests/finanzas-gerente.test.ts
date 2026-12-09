@@ -212,3 +212,26 @@ describe('pagos a personal dentro de estructura', () => {
     expect(k.rubros.estructura).toBe(18_000)
   })
 })
+
+describe('auditoría del costo por hora', () => {
+  it('descompone sin recalcular: directo + indirecto = costo; filas = rubros; clientes = empresa', async () => {
+    const { auditoriaCosto } = await import('@/lib/finanzas/gerente')
+    const e = base({ pagosPersonal: [{ id: 'm1', mes: OCT, importe_c: -12_000 }] })
+    const c = calcularMes(OCT, e)!
+    const a = auditoriaCosto(c, null, null)
+    expect(a.directo + a.indirecto).toBe(c.costo.costo)
+    const dir = RUBROS.filter((r) => r.directo).reduce((s, r) => s + c.costo.rubros[r.k], 0)
+    expect(a.directo).toBe(dir)
+    expect(a.controles.filter((x) => x.ok === false).map((x) => x.control)).toEqual([])
+    const est = a.filas.find((f) => f.concepto === '· − Pagos a personal de la app')!
+    expect(est.importe).toBe(-12_000)
+    expect(a.filas.find((f) => f.concepto === 'Cargas sociales de vigiladores')!.nat).toBe(c.costo.tasaCargasNat)
+  })
+  it('compara por hora contra el mes anterior', async () => {
+    const { auditoriaCosto } = await import('@/lib/finanzas/gerente')
+    const e = base()
+    const c = calcularMes(OCT, e)!
+    const a = auditoriaCosto(c, c, null)
+    for (const f of a.filas.filter((x) => !x.detalle)) expect(f.horaAnterior).toBe(f.hora)
+  })
+})

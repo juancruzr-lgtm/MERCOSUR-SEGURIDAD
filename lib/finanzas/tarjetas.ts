@@ -182,7 +182,10 @@ export const condicionComercio = (comercio: string) => ({ re: '^' + comercioBase
 
 // ---------------------------------------------------------------- conciliación con el banco
 export interface ResumenBase { id: string; cierre: string; vencimiento: string; cierre_anterior: string | null; total_ars_c: number; total_usd_c: number; emisor: string }
-export interface MovPago { id: string; fecha: string; importe_c: number; categoria: string | null }
+export interface MovPago { id: string; fecha: string; importe_c: number; categoria: string | null; detalle?: string | null }
+
+const MARCAS = ['visa', 'mastercard', 'amex', 'american express', 'cabal', 'naranja']
+const marcaDe = (s: string | null | undefined) => { const t = (s ?? '').toLowerCase(); return MARCAS.find((m) => t.includes(m)) ?? null }
 export interface PagoVinculado { movimiento_id: string; resumen_id: string; parte: 'pesos' | 'dolares'; importe_c: number; fecha: string }
 
 const dias = (a: string, b: string) => (Date.parse(b) - Date.parse(a)) / 864e5
@@ -192,8 +195,10 @@ export const TC_MIN = 300, TC_MAX = 10_000
 /**
  * Propone qué débitos pagaron cada resumen: la parte en pesos es el débito igual al total en pesos
  * entre el cierre y 10 días después del vencimiento; la parte en dólares, otro débito de tarjeta del
- * mismo día (±2) cuyo cociente con el total en dólares da un tipo de cambio razonable.
- * Cada movimiento se usa una vez. No inventa: si no aparece, el resumen queda sin conciliar.
+ * mismo día (±2) cuyo cociente con el total en dólares da un tipo de cambio razonable. Un débito que
+ * nombra otra marca de tarjeta no paga este resumen; entre varios candidatos se prefiere el de igual
+ * descripción que el débito en pesos, y si sigue habiendo más de uno igual de cerca queda sin vincular
+ * (para revisión). Cada movimiento se usa una vez. No inventa: si no aparece, queda sin conciliar.
  */
 export function proponerPagos(resumenes: ResumenBase[], movs: MovPago[], yaVinculados: Set<string> = new Set()): PagoVinculado[] {
   const usados = new Set(yaVinculados)
@@ -204,10 +209,15 @@ export function proponerPagos(resumenes: ResumenBase[], movs: MovPago[], yaVincu
     if (pesos) { usados.add(pesos.id); out.push({ movimiento_id: pesos.id, resumen_id: r.id, parte: 'pesos', importe_c: pesos.importe_c, fecha: pesos.fecha }) }
     if (r.total_usd_c > 0) {
       const ref = pesos?.fecha ?? r.vencimiento
-      const usd = enVentana.filter((m) => !usados.has(m.id) && m.categoria === (pesos?.categoria ?? m.categoria) && Math.abs(dias(ref, m.fecha)) <= 2)
-        .map((m) => ({ m, tc: -m.importe_c / r.total_usd_c }))
+      const marca = marcaDe(r.emisor)
+      let cand = enVentana.filter((m) => !usados.has(m.id) && m.categoria === (pesos?.categoria ?? m.categoria) && Math.abs(dias(ref, m.fecha)) <= 2)
+        .filter((m) => { const mm = marcaDe(m.detalle); return !marca || !mm || mm === marca })
+        .map((m) => ({ m, tc: -m.importe_c / r.total_usd_c, d: Math.abs(dias(ref, m.fecha)) }))
         .filter((x) => x.tc >= TC_MIN && x.tc <= TC_MAX)
-        .sort((a, b) => Math.abs(dias(ref, a.m.fecha)) - Math.abs(dias(ref, b.m.fecha)))[0]
+      if (pesos?.detalle != null && cand.some((x) => x.m.detalle === pesos.detalle)) cand = cand.filter((x) => x.m.detalle === pesos.detalle)
+      const dmin = Math.min(...cand.map((x) => x.d))
+      const cerca = cand.filter((x) => x.d === dmin)
+      const usd = cerca.length === 1 ? cerca[0] : undefined
       if (usd) { usados.add(usd.m.id); out.push({ movimiento_id: usd.m.id, resumen_id: r.id, parte: 'dolares', importe_c: usd.m.importe_c, fecha: usd.m.fecha }) }
     }
   }
