@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
       const n = nombreCli.get(k.cliente_id); if (n) plazos[n] = Math.max(plazos[n] ?? 0, Number(k.dias_vencimiento))
     }
 
-    const [turnos, aprob, costos, gastosSup, saldos, cobros, retenciones, facturas, ajustes, personales, socios, asignados] = await Promise.all([
+    const [turnos, aprob, costos, gastosSup, saldos, cobros, retenciones, facturas, ajustes, personales, socios, asignados, tarifasRemito] = await Promise.all([
       fetchPaginado<any>((a, b) => db.from('turnos').select('objetivo_id, fecha, hora_inicio, hora_fin, estado, guardia_id, guardia_real_id')
         .gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b)),
       opcional('las horas aprobadas', () => fetchPaginado<any>((a, b) => db.from('fact_horas_aprobaciones').select('periodo_desde, minutos_aprobados, minutos_facturar, contrato_id')
@@ -65,6 +65,8 @@ export async function GET(req: NextRequest) {
         .is('anulado_at', null).gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
       opcional('la facturación', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes').select('cliente_id, receptor_nombre, tipo, fecha_emision, total_c')
         .eq('ambiente', 'produccion').is('archivado_at', null).gte('fecha_emision', desde).lt('fecha_emision', finHasta).order('id').range(a, b))),
+      opcional('las tarifas por hora de remito', () => fetchPaginado<any>((a, b) => db.from('fact_tarifas').select('contrato_id, precio, tratamiento_iva, alicuota_iva, vigencia_desde, vigencia_hasta')
+        .eq('concepto', 'hora_remito').order('id').range(a, b))),
       opcional('los ajustes de ingreso', () => fetchPaginado<any>((a, b) => db.from('fin_ingreso_ajuste').select('id, mes, cliente_id, importe_c, motivo')
         .gte('mes', desde).lt('mes', finHasta).order('id').range(a, b))),
       opcional('los gastos personales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, detalle, importe_c, tratamiento')
@@ -102,6 +104,9 @@ export async function GET(req: NextRequest) {
         ...retenciones.map((x: any) => ({ mes: mesDe(x.fecha), cliente: cli(x.cliente_id), importe_c: Number(x.importe_c), tipo: 'retencion' })),
       ],
       facturas: facturas.map((x: any) => ({ mes: mesDe(x.fecha_emision), cliente: cli(x.cliente_id, x.receptor_nombre), total_c: (NC.has(x.tipo) ? -1 : 1) * Math.abs(Number(x.total_c ?? 0)) })),
+      // Clientes que se cobran por horas × precio del remito (la factura es una parte; el resto va en remito).
+      preciosRemito: tarifasRemito.map((x: any) => ({ cliente: cliDeContrato.get(x.contrato_id) ?? 'Sin cliente', desde: x.vigencia_desde, hasta: x.vigencia_hasta ?? null,
+        precio_c: Math.round(Number(x.precio) * 100 / (x.tratamiento_iva === 'incluido' ? 1 + Number(x.alicuota_iva ?? 0) / 100 : 1)) })),
       ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),
       personales: personales.map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), detalle: x.detalle ?? '', importe_c: Number(x.importe_c), tratamiento: x.tratamiento,
         socio: socioDe.has(x.id) ? nombreSocio.get(socioDe.get(x.id)) ?? null : null })),

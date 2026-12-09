@@ -10,8 +10,7 @@ import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH
 import {
   RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
   type AjusteIngreso, type CalculoMes, type CobroMes, type CostoPersona, type FacturaMes, type FilaCostoLeida, type GastoMes,
-  type HoraFacturada, type HoraTurno, type Personal, type SaldoComprobante,
-} from '@/lib/finanzas/gerente'
+  type HoraFacturada, type HoraTurno, type Personal, type SaldoComprobante, type PrecioRemito } from '@/lib/finanzas/gerente'
 
 const INICIO = '2026-07-01'
 type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'caja' | 'costos'
@@ -21,6 +20,7 @@ interface Datos {
   turnos: HoraTurno[]; horasFacturadas: HoraFacturada[]; costos: CostoPersona[]; gastosSupervisores: GastoMes[]
   saldos: SaldoComprobante[]; cobros: CobroMes[]; facturas: FacturaMes[]
   ajustes: (AjusteIngreso & { id: string; cliente_id: string })[]; personales: Personal[]
+  preciosRemito?: PrecioRemito[]
 }
 const num = (x: number) => x.toLocaleString('es-AR', { maximumFractionDigits: 0 })
 const h0 = (c: number | null | undefined) => (c == null ? '—' : pesos0(c))

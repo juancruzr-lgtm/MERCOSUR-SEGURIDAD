@@ -181,6 +181,14 @@ describe('ingresos del mes sin factura todavía («a facturar»)', () => {
     expect(b.aFacturar).toBe(400_000)
     expect(b.ingresos).toBe(400_000)
   })
+  it('por horas × precio del remito: la factura fija es una parte, el resto queda a facturar', () => {
+    const e = { ...conNov(100_000), preciosRemito: [{ cliente: 'B', desde: '2026-11-01', hasta: '2026-11-30', precio_c: 3_000 }] }
+    const b = calcularMes(NOV, e)!.clientes.find((x) => x.cliente === 'B')!
+    // 125 h × 3.000 = 375.000; ya facturado 100.000 → 275.000 a facturar (remito).
+    expect(b.facturado).toBe(100_000)
+    expect(b.aFacturar).toBe(275_000)
+    expect(b.ingresos).toBe(375_000)
+  })
   it('si ya tiene factura del mes, no se estima nada', () => {
     const b = calcularMes(NOV, conNov(380_000))!.clientes.find((x) => x.cliente === 'B')!
     expect(b.aFacturar).toBe(0)

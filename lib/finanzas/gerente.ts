@@ -83,6 +83,8 @@ export interface CobroMes { mes: string; cliente: string; importe_c: number; tip
 export interface FacturaMes { mes: string; cliente: string; total_c: number }
 export interface Personal { id: string; mes: string; detalle: string; importe_c: number; tratamiento: 'personal' | 'socio'; socio: string | null }
 
+export interface PrecioRemito { cliente: string; desde: string; hasta: string | null; precio_c: number }
+
 export interface EntradaGerente {
   meses: string[]
   /** Primer día del mes en curso (Argentina). Ese mes y los siguientes son horas programadas. */
@@ -104,6 +106,8 @@ export interface EntradaGerente {
   personales: Personal[]
   /** Valuar las horas de personas sin liquidación al costo directo medio (por defecto sí). */
   valuarSinCosto?: boolean
+  /** Precio por hora (neto, centavos) de clientes que se cobran horas × precio del remito: ingreso esperado del mes. */
+  preciosRemito?: PrecioRemito[]
 }
 
 const suma = <T>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
@@ -272,7 +276,7 @@ type IngresoMes = { facturado: number; ajuste: number; aFacturar: number; ingres
  * (p. ej. abonos que se facturan el 1° o el 25 del mes siguiente), se estima con sus horas ×
  * su precio por hora del último mes anterior que sí tiene factura. Rotulado «estimado».
  */
-function ingresosPorCliente(mes: string, e: Pick<EntradaGerente, 'ingresos' | 'ajustes' | 'turnos'>) {
+function ingresosPorCliente(mes: string, e: Pick<EntradaGerente, 'ingresos' | 'ajustes' | 'turnos' | 'preciosRemito'>) {
   const m = new Map<string, IngresoMes>()
   const get = (c: string) => { let x = m.get(c); if (!x) { x = { facturado: 0, ajuste: 0, aFacturar: 0, ingresos: 0 }; m.set(c, x) } return x }
   for (const i of e.ingresos) if (i.mes === mes) { const x = get(i.cliente); x.facturado += i.ingresos; x.ingresos += i.ingresos }
@@ -281,9 +285,17 @@ function ingresosPorCliente(mes: string, e: Pick<EntradaGerente, 'ingresos' | 'a
   const facturado = (cli: string, mm: string) => suma(e.ingresos.filter((i) => i.cliente === cli && i.mes === mm), (i) => i.ingresos)
   for (const cli of Array.from(new Set(e.turnos.filter((t) => t.mes === mes).map((t) => t.cliente)))) {
     const x = m.get(cli)
-    if (x && (x.facturado || x.ajuste)) continue
     const h = horas(cli, mes)
     if (!h) continue
+    // Por horas × precio del remito: lo esperado es horas × precio; lo que falte entre factura y remito, «a facturar».
+    const medio = mes.slice(0, 8) + '15'
+    const pr = (e.preciosRemito ?? []).find((p) => p.cliente === cli && p.desde <= medio && (!p.hasta || p.hasta >= medio))
+    if (pr) {
+      const falta = Math.round(h * pr.precio_c) - (x?.ingresos ?? 0)
+      if (falta > 0) { const y = get(cli); y.aFacturar += falta; y.ingresos += falta }
+      continue
+    }
+    if (x && (x.facturado || x.ajuste)) continue
     const previos = Array.from(new Set(e.ingresos.filter((i) => i.cliente === cli && i.mes < mes).map((i) => i.mes))).sort().reverse()
     const ref = previos.find((mm) => facturado(cli, mm) > 0 && horas(cli, mm) > 0)
     if (!ref) continue
