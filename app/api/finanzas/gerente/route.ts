@@ -6,7 +6,7 @@ import type { NextRequest } from 'next/server'
 import { clienteTitular, errorBase, responder } from '../_comun'
 import { fetchPaginado } from '@/lib/fetch-paginado'
 import { huella } from '@/lib/finanzas/cifrado'
-import { GASTOS_ANUALES, horasTurno, hoyArgentina, esPagoAPersonal } from '@/lib/finanzas/gerente'
+import { CAT_EVENTUALES, GASTOS_ANUALES, horasTurno, hoyArgentina, esPagoAPersonal, leerDetalleEventual } from '@/lib/finanzas/gerente'
 import { cargarTarjetas } from '@/lib/finanzas/servidor'
 import { tarjetaPorMes } from '@/lib/finanzas/tarjetas'
 
@@ -23,6 +23,8 @@ export async function GET(req: NextRequest) {
   const desde = `${(p.get('desde') ?? '2026-07').slice(0, 7)}-01`
   const hasta = `${(p.get('hasta') ?? hoyArgentina().slice(0, 7)).slice(0, 7)}-01`
   const finHasta = new Date(Date.parse(hasta) + 32 * 864e5).toISOString().slice(0, 8) + '01'
+  // Los pagos de un período pueden llegar hasta ~2 meses después (eventuales).
+  const finPagos = new Date(Date.parse(finHasta) + 75 * 864e5).toISOString().slice(0, 10)
   const db = c.db
   const avisos: string[] = []
   const opcional = async <T,>(nombre: string, f: () => Promise<T[]>): Promise<T[]> => {
@@ -74,8 +76,8 @@ export async function GET(req: NextRequest) {
       opcional('los gastos personales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, detalle, importe_c, tratamiento')
         .in('tratamiento', ['personal', 'socio']).neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
       opcional('los pagos a proveedores', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, detalle, importe_c')
-        .eq('tratamiento', 'operativo').eq('categoria', 'PROVEEDORES').neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
-      opcional('el personal', () => fetchPaginado<any>((a, b) => db.from('usuarios').select('nombre, apellido').order('id').range(a, b))),
+        .eq('tratamiento', 'operativo').eq('categoria', 'PROVEEDORES').neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finPagos).order('id').range(a, b))),
+      opcional('el personal', () => fetchPaginado<any>((a, b) => db.from('usuarios').select('id, nombre, apellido').order('id').range(a, b))),
       opcional('los socios', () => fetchPaginado<any>((a, b) => db.from('fin_socios').select('id, nombre, orden, activo').order('orden').range(a, b))),
       opcional('la asignación de socios', () => fetchPaginado<any>((a, b) => db.from('fin_movimiento_socio').select('movimiento_id, socio_id').order('movimiento_id').range(a, b))),
     ])
@@ -85,6 +87,10 @@ export async function GET(req: NextRequest) {
     const anualHasta = new Date(Date.parse(finHasta) + 366 * 864e5).toISOString().slice(0, 10)
     const anuales = await opcional('los gastos anuales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('fecha, categoria, detalle, importe_c')
       .eq('tratamiento', 'operativo').neq('estado', 'bandeja').in('detalle', GASTOS_ANUALES.map((g) => g.detalle)).gte('fecha', anualDesde).lt('fecha', anualHasta).order('id').range(a, b)))
+
+    // Pagos confirmados a eventuales (categoría EVENTUALES).
+    const pagosEv = await opcional('los pagos a eventuales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, detalle, importe_c')
+      .eq('categoria', CAT_EVENTUALES).eq('tratamiento', 'operativo').neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finPagos).order('id').range(a, b)))
 
     // Tarjetas: pagos vinculados (mes del débito) y consumos del ciclo, sin descifrar comercios.
     let tarjeta: { pagos: { mes: string; importe_c: number }[]; consumos: ReturnType<typeof tarjetaPorMes> } | undefined
@@ -112,6 +118,30 @@ export async function GET(req: NextRequest) {
       const x = h.get(k) ?? { mes, cliente, usuario_id: uid, horas: 0 }
       x.horas += horasTurno(t.hora_inicio, t.hora_fin); h.set(k, x)
     }
+    // Eventuales: personas con turnos que no figuran en la liquidación del mes.
+    const liquidados = new Set(costos.map((c: any) => `${mesDe(c.mes)}|${c.usuario_id}`))
+    const persona = new Map(personal.map((p: any) => [p.id, { nombre: p.nombre ?? '', apellido: p.apellido ?? '' }]))
+    const evMap = new Map<string, { mes: string; usuario_id: string; nombre: string; horas: number }>()
+    for (const x of Array.from(h.values())) {
+      if (!x.usuario_id || liquidados.has(`${x.mes}|${x.usuario_id}`)) continue
+      const p = persona.get(x.usuario_id); const k = `${x.mes}|${x.usuario_id}`
+      const y = evMap.get(k) ?? { mes: x.mes, usuario_id: x.usuario_id, nombre: p ? `${p.apellido} ${p.nombre}`.trim() : '(sin nombre)', horas: 0 }
+      y.horas += x.horas; evMap.set(k, y)
+    }
+    const eventualesPersonas = Array.from(evMap.values())
+    const esDe = (texto: string | null, uid: string) => { const p = persona.get(uid); return p ? esPagoAPersonal(texto, [p]) : false }
+    const mesMas = (mes: string, d: number) => new Date(Date.parse(mes) + d * 864e5).toISOString().slice(0, 10)
+    // Confirmados: el período sale del detalle; la persona, del nombre (entre los eventuales de ese período).
+    const eventuales = pagosEv.map((x: any) => {
+      const d = leerDetalleEventual(x.detalle)
+      const periodo = d?.periodo ?? mesDe(x.fecha)
+      const cands = eventualesPersonas.filter((p) => p.mes === periodo && esDe(d?.nombre ?? x.detalle, p.usuario_id))
+      return { id: x.id, fecha: x.fecha, mesPago: mesDe(x.fecha), periodo, usuario_id: cands.length === 1 ? cands[0].usuario_id : null, importe_c: -Number(x.importe_c), parcial: Boolean(d?.parcial), detalle: x.detalle }
+    })
+    // Candidatos: pagos a proveedores con el nombre de un eventual, desde el mes trabajado hasta 75 días después.
+    const candidatosEventuales = eventualesPersonas.flatMap((p) => proveedores
+      .filter((m: any) => m.fecha >= p.mes && m.fecha < mesMas(p.mes, 75) && Number(m.importe_c) < 0 && esDe(m.detalle, p.usuario_id))
+      .map((m: any) => ({ movimiento_id: m.id, fecha: m.fecha, importe_c: -Number(m.importe_c), detalle: m.detalle, usuario_id: p.usuario_id, periodo: p.mes })))
     const socioDe = new Map(asignados.map((a: any) => [a.movimiento_id, a.socio_id]))
     const nombreSocio = new Map(socios.map((s: any) => [s.id, s.nombre]))
     const NC = new Set([3, 8, 203, 13, 53, 113])
@@ -137,6 +167,7 @@ export async function GET(req: NextRequest) {
         precio_c: Math.round(Number(x.precio) * 100 / (x.tratamiento_iva === 'incluido' ? 1 + Number(x.alicuota_iva ?? 0) / 100 : 1)) })),
       // Sólo id, mes e importe: los nombres se comparan acá y no viajan.
       anuales: anuales.filter((x: any) => GASTOS_ANUALES.some((g) => g.categoria === x.categoria && g.detalle === x.detalle)).map((x: any) => ({ mes: mesDe(x.fecha), detalle: x.detalle, importe_c: Number(x.importe_c) })),
+      eventuales, eventualesPersonas, candidatosEventuales,
       pagosPersonal: proveedores.filter((x: any) => esPagoAPersonal(x.detalle, personal.map((p: any) => ({ nombre: p.nombre ?? '', apellido: p.apellido ?? '' }))))
         .map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), importe_c: Number(x.importe_c) })),
       ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),

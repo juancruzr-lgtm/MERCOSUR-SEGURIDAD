@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   RUBROS, SIN_ASIGNAR, armarGerente, calcularMes, deudaPorCliente, estimarMes, horasTurno, hoyArgentina, leerHojaCostos, personalesPorSocio, tramoDe,
   type EntradaGerente,
-} from '@/lib/finanzas/gerente'
+ detalleEventual, leerDetalleEventual } from '@/lib/finanzas/gerente'
 import type { MesResultado, Valor } from '@/lib/finanzas/tablero'
 
 const OCT = '2026-10-01', SEP = '2026-09-01'
@@ -115,6 +115,28 @@ describe('costo y margen por cliente', () => {
     const directoHora = (c.costo.rubros.sueldos_vig + c.costo.rubros.cargas_vig + c.costo.rubros.extras_vig) / 200
     expect(c.clientes.find((x) => x.cliente === 'A')!.rubros.sin_costo).toBeCloseTo(20 * directoHora)
     expect(calcularMes(OCT, { ...e, valuarSinCosto: false })!.costo.rubros.sin_costo).toBe(0)
+  })
+  it('eventuales: el pago confirmado reemplaza al estimado, el parcial estima sólo lo que falta y sale de la estructura', () => {
+    const e = base({ turnos: [...base().turnos, { mes: OCT, cliente: 'A', usuario_id: 'ev1', horas: 20 }, { mes: OCT, cliente: 'B', usuario_id: 'ev2', horas: 10 }] })
+    const antes = calcularMes(OCT, e)!
+    const estTodo = antes.costo.eventualesEstimadoTodo
+    expect(antes.costo.rubros.sin_costo).toBeCloseTo(estTodo)
+    const est2 = antes.costo.eventuales.find((x) => x.usuario_id === 'ev2')!.estimado
+    const c = calcularMes(OCT, { ...e, eventuales: [
+      { id: 'm1', mesPago: OCT, periodo: OCT, usuario_id: 'ev1', importe_c: 5_000, parcial: false },
+      { id: 'm2', mesPago: OCT, periodo: OCT, usuario_id: 'ev2', importe_c: 1_000, parcial: true },
+    ] })!
+    expect(c.costo.rubros.eventuales_pagados).toBe(6_000)
+    expect(c.costo.rubros.sin_costo).toBeCloseTo(Math.max(0, est2 - 1_000))
+    expect(c.costo.eventuales.map((x) => x.estado).sort()).toEqual(['pagado', 'parcial'])
+    // El pago estaba en la estructura del mes del pago: sale una vez.
+    expect(c.costo.estructuraEventuales).toBe(Math.min(6_000, antes.costo.rubros.estructura))
+    expect(c.costo.rubros.estructura).toBeCloseTo(antes.costo.rubros.estructura - c.costo.estructuraEventuales)
+    expect(c.clientes.reduce((x, y) => x + y.costo, 0)).toBeCloseTo(c.costo.costo)
+  })
+  it('detalle de eventual: ida y vuelta', () => {
+    expect(leerDetalleEventual(detalleEventual('2026-10-01', 'X Y', true))).toEqual({ periodo: '2026-10-01', parcial: true, nombre: 'X Y' })
+    expect(leerDetalleEventual('PROVEEDOR')).toBeNull()
   })
   it('ajuste de ingreso devengado suma al cliente y queda aparte', () => {
     const c = calcularMes(OCT, base({ ajustes: [{ mes: OCT, cliente: 'B', importe_c: 50_000, motivo: 'horas × precio pactado' }] }))!

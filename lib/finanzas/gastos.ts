@@ -64,7 +64,7 @@ const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCa
 export function rubroDe(categoria: string, detalle = '', comercio = ''): RubroGasto {
   const cat = categoria.toUpperCase()
   const t = norm(`${categoria} ${detalle} ${comercio}`)
-  if (cat === 'SUELDOS' || /sindicato/.test(t)) return 'sueldos'
+  if (cat === 'SUELDOS' || cat === 'EVENTUALES' || /sindicato/.test(t)) return 'sueldos'
   if (/combustible|nafta|gasoil|ypf|shell|axion|peaje|vehicul|automotor|patente|taller|neumatic|lubric|estacionamiento|movilidad|remis|cabify|\buber\b/.test(t)) return 'movilidad'
   if (cat === 'SEGUROS' || /seguro|asegurador/.test(t)) return 'seguros'
   if (/telefon|internet|starlink|software|hosting|dominio|nic ar|google|microsoft|adobe|tecnolog|comunicacion|celular/.test(t)) return 'tecnologia'

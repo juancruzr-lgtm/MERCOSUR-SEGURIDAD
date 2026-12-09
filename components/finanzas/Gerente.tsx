@@ -13,10 +13,10 @@ import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH
 import {
   RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
   type AjusteIngreso, type CalculoMes, type CobroMes, type CostoPersona, type FacturaMes, type FilaCostoLeida, type GastoMes,
-  type HoraFacturada, type HoraTurno, type Personal, precioEquilibrio, auditoriaCosto, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal, type GastoAnual } from '@/lib/finanzas/gerente'
+  type HoraFacturada, type HoraTurno, type Personal, precioEquilibrio, auditoriaCosto, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal, type GastoAnual, type PagoEventual, detalleEventual, leerDetalleEventual, CAT_EVENTUALES } from '@/lib/finanzas/gerente'
 
 const INICIO = '2026-07-01'
-type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
+type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'eventuales' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
 interface Datos {
   desde: string; hasta: string; hoy: string; avisos: string[]; origenes: string[]; plazos: Record<string, number>
   socios: { id: string; nombre: string }[]; clientes: { id: string; nombre: string }[]
@@ -26,6 +26,9 @@ interface Datos {
   preciosRemito?: PrecioRemito[]
   pagosPersonal?: PagoPersonal[]
   anuales?: GastoAnual[]
+  eventuales?: (PagoEventual & { fecha: string; detalle: string })[]
+  eventualesPersonas?: { mes: string; usuario_id: string; nombre: string; horas: number }[]
+  candidatosEventuales?: { movimiento_id: string; fecha: string; importe_c: number; detalle: string; usuario_id: string; periodo: string }[]
 }
 const num = (x: number) => x.toLocaleString('es-AR', { maximumFractionDigits: 0 })
 const h0 = (c: number | null | undefined) => (c == null ? '—' : pesos0(c))
@@ -64,7 +67,7 @@ export default function Gerente({ t }: { t: Tablero }) {
   if (error) return <Tarjeta>{error}</Tarjeta>
   if (!datos || !g) return <Tarjeta>Cargando…</Tarjeta>
 
-  const pestanas: [Pestana, string][] = [['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['detalle', 'Detalle de gastos'], ['tarjetas', 'Gastos con tarjeta'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
+  const pestanas: [Pestana, string][] = [['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['eventuales', 'Eventuales'], ['detalle', 'Detalle de gastos'], ['tarjetas', 'Gastos con tarjeta'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <nav aria-label="Tablero del gerente" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -76,6 +79,7 @@ export default function Gerente({ t }: { t: Tablero }) {
       {pest === 'composicion' && <Composicion g={g} />}
       {pest === 'margen' && <Margen g={g} flujo={t.flujo} datos={datos} valuar={valuarSinCosto} setValuar={setValuar} onCambio={recargar} />}
       {pest === 'gastos' && <Gastos g={g} flujo={t.flujo} />}
+      {pest === 'eventuales' && <Eventuales g={g} datos={datos} onCambio={recargar} />}
       {pest === 'detalle' && <DetalleGastos meses={meses} />}
       {pest === 'tarjetas' && <Tarjetas />}
       {pest === 'caja' && <Caja t={t} meses={meses} g={g} datos={datos} onCambio={recargar} />}
@@ -312,6 +316,65 @@ function Gastos({ g, flujo }: { g: G; flujo: MesFlujo[] }) {
   )
 }
 
+// ---------------------------------------------------------------- Eventuales (un costo, una vez)
+function Eventuales({ g, datos, onCambio }: { g: G; datos: Datos; onCambio: () => void }) {
+  const [msg, setMsg] = useState<string | null>(null)
+  const meses = g.calculos.filter((c) => c.costo.eventuales.length).map((c) => c.costo.mes)
+  const [m, setMes] = usarMes(meses, meses[meses.length - 1])
+  const c = g.calculos.find((x) => x.costo.mes === m)
+  const personas = (datos.eventualesPersonas ?? []).filter((p) => p.mes === m)
+  const nombre = (uid: string | null) => personas.find((p) => p.usuario_id === uid)?.nombre ?? (uid ? '(persona)' : '(sin identificar)')
+  const confirmar = async (movId: string, detalleOriginal: string, periodo: string, parcial: boolean) => {
+    setMsg(null)
+    try {
+      await api('confirmar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: movId, categoria: CAT_EVENTUALES, detalle: detalleEventual(periodo, detalleOriginal, parcial), tratamiento: 'operativo', motivo: `Pago a eventual del período ${periodo.slice(0, 7)}${parcial ? ' (parcial)' : ''}` }) })
+      onCambio()
+    } catch (e: any) { setMsg(e.message) }
+  }
+  const quitar = async (movId: string, detalle: string) => {
+    setMsg(null)
+    try {
+      await api('confirmar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: movId, categoria: 'PROVEEDORES', detalle: leerDetalleEventual(detalle)?.nombre ?? detalle, tratamiento: 'operativo', motivo: 'No es pago a eventual' }) })
+      onCambio()
+    } catch (e: any) { setMsg(e.message) }
+  }
+  if (!c) return <Tarjeta><Nota>No hay personas con turnos fuera de la liquidación en el período.</Nota></Tarjeta>
+  const k = c.costo
+  const conf = (datos.eventuales ?? []).filter((p) => p.periodo === m)
+  const cand = (datos.candidatosEventuales ?? []).filter((x) => x.periodo === m && !conf.some((p) => p.id === x.movimiento_id))
+  return (
+    <Tarjeta>
+      <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}><SelMes meses={meses} mes={m} setMes={setMes} /></div>
+      <b>Eventuales de {mesLargo(m)}: cada costo se cuenta una vez</b>
+      <Nota>Personas con turnos que no figuran en la liquidación del mes. Si hay un pago confirmado, reemplaza al estimado de sus horas; si es parcial, sólo se estima lo que falta; sin pago, queda el estimado (costo directo medio × horas). El pago sale de proveedores y estructura y pasa al costo laboral directo del período trabajado.</Nota>
+      <TablaScroll>
+        <table className="table" style={{ fontSize: 12 }}>
+          <thead><tr><th>Persona</th><th style={R}>Horas</th><th style={R}>Estimado</th><th style={R}>Pagado (confirmado)</th><th style={R}>Costo usado</th><th style={R}>Diferencia vs estimado</th><th style={R}>Pagado por hora</th><th>Estado</th></tr></thead>
+          <tbody>
+            {k.eventuales.map((x, i) => (
+              <tr key={(x.usuario_id ?? 'x') + i}><td>{nombre(x.usuario_id)}</td><td style={R}>{num(x.horas)}</td><td style={R}>{mpesos(x.estimado)}</td><td style={R}>{x.pagado ? mpesos(x.pagado) : '—'}</td>
+                <td style={R}><b>{mpesos(x.costo)}</b></td><td style={{ ...R, color: x.costo - x.estimado > 0 ? C.rojo : undefined }}>{x.estimado ? mpesos(x.costo - x.estimado) : '—'}</td>
+                <td style={R}>{x.pagado && x.horas ? pesos0(x.pagado / x.horas) : '—'}</td>
+                <td>{x.estado === 'pagado' ? <Sello nat="real" titulo="pago confirmado" /> : x.estado === 'parcial' ? <><Sello nat="real" /> + <Sello nat="estimado" titulo="se estima lo que falta" /></> : x.estado === 'pago_sin_turnos' ? <span style={{ color: C.rojo }}>pago sin turnos en el período: revisar</span> : <Sello nat="estimado" />}</td></tr>))}
+            <tr style={{ fontWeight: 600 }}><td>Total</td><td style={R}>{num(k.eventuales.reduce((a, x) => a + x.horas, 0))}</td><td style={R}>{mpesos(k.eventuales.reduce((a, x) => a + x.estimado, 0))}</td><td style={R}>{mpesos(k.eventuales.reduce((a, x) => a + x.pagado, 0))}</td><td style={R}>{mpesos(k.eventuales.reduce((a, x) => a + x.costo, 0))}</td><td style={R}>{mpesos(k.eventuales.reduce((a, x) => a + x.costo - x.estimado, 0))}</td><td /><td /></tr>
+          </tbody>
+        </table>
+      </TablaScroll>
+      {conf.length > 0 && <>
+        <b style={{ fontSize: 13 }}>Pagos confirmados del período</b>
+        <table className="table" style={{ fontSize: 12 }}><tbody>{conf.map((p) => <tr key={p.id}><td>{p.fecha.split('-').reverse().join('/')}</td><td>{p.detalle}</td><td style={R}>{mpesos(p.importe_c)}</td><td>{p.usuario_id ? '' : <span style={{ color: C.rojo }}>no coincide con un eventual del período</span>}</td><td><button className="btn" style={{ fontSize: 11 }} onClick={() => quitar(p.id, p.detalle)}>No es de un eventual</button></td></tr>)}</tbody></table>
+      </>}
+      {cand.length > 0 && <>
+        <b style={{ fontSize: 13 }}>Pagos a confirmar (proveedores con el nombre de un eventual del período)</b>
+        <Nota>Mientras no se confirmen, el pago se resta de la estructura y se mantiene el estimado: el costo cuenta una vez, como estimado.</Nota>
+        <table className="table" style={{ fontSize: 12 }}><tbody>{cand.map((x) => <tr key={x.movimiento_id + x.usuario_id}><td>{x.fecha.split('-').reverse().join('/')}</td><td>{x.detalle}</td><td>{nombre(x.usuario_id)}</td><td style={R}>{mpesos(x.importe_c)}</td>
+          <td><button className="btn btn-primary" style={{ fontSize: 11 }} onClick={() => confirmar(x.movimiento_id, x.detalle, x.periodo, false)}>Pago completo de {mesCorto(x.periodo)}</button> <button className="btn" style={{ fontSize: 11 }} onClick={() => confirmar(x.movimiento_id, x.detalle, x.periodo, true)}>Pago parcial</button></td></tr>)}</tbody></table>
+      </>}
+      {msg && <Nota>{msg}</Nota>}
+    </Tarjeta>
+  )
+}
+
 /** Auditoría de un mes contra el mes anterior calculado (mismas cifras del tablero). */
 function auditoria(g: G, c: CalculoMes, flujo: MesFlujo[]) {
   const i = g.calculos.indexOf(c)
@@ -330,7 +393,7 @@ function Correccion({ k }: { k: CalculoMes['costo'] }) {
   const costoAnt = k.costo - dif
   const pasos: [string, number][] = [['Estructura anterior (pagado en el mes según extractos)', k.estructuraAnterior], ['− Pagos a personal (ya están en sueldos y eventuales)', -k.estructuraPersonal],
     ['− Pago bancario de tarjetas con resumen importado', -k.tarjetaPagada], ['+ Consumos de tarjeta de la empresa del ciclo', k.tarjetaEmpresa], ['+ Consumos de tarjeta sin clasificar (se mantienen)', k.tarjetaBandeja],
-    ['− Gastos anuales pagados en el mes (quedan en la caja)', -k.anualPagado], ['+ Gastos anuales normalizados (1/12 por mes)', k.anualNormalizado]]
+    ['− Pagos a eventuales confirmados (pasan al costo directo)', -k.estructuraEventuales], ['− Gastos anuales pagados en el mes (quedan en la caja)', -k.anualPagado], ['+ Gastos anuales normalizados (1/12 por mes)', k.anualNormalizado]]
   return (
     <div style={{ display: 'grid', gap: 4 }}>
       <b style={{ fontSize: 13 }}>Cálculo anterior y corregido</b>
