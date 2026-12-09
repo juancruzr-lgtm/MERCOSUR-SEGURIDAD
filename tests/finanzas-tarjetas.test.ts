@@ -126,6 +126,16 @@ describe('conciliación con el pago bancario', () => {
     expect(pagos.map((p) => `${p.resumen_id}:${p.parte}:${p.movimiento_id}`).sort()).toEqual(['r1:dolares:u1', 'r1:pesos:p1', 'r2:dolares:u2', 'r2:pesos:p2'])
     expect(proponerPagos([R1], movs, new Set(['p1'])).some((p) => p.parte === 'pesos')).toBe(false)
   })
+  it('la parte en dólares no toma el débito de otra marca; si hay dos candidatos iguales, queda sin vincular', () => {
+    const base = [
+      { id: 'p', fecha: '2026-11-11', importe_c: -140_200_000, categoria: 'TARJETA DE CRÉDITO', detalle: 'Pago Visa Empresa' },
+      { id: 'mc', fecha: '2026-11-11', importe_c: -1_400_000, categoria: 'TARJETA DE CRÉDITO', detalle: 'Tarjeta Mastercard' },
+      { id: 'v', fecha: '2026-11-11', importe_c: -4_700_000, categoria: 'TARJETA DE CRÉDITO', detalle: 'Pago Visa Empresa' },
+    ]
+    expect(proponerPagos([R2], base).find((p) => p.parte === 'dolares')?.movimiento_id).toBe('v')
+    const dos = [...base, { id: 'v2', fecha: '2026-11-11', importe_c: -4_900_000, categoria: 'TARJETA DE CRÉDITO', detalle: 'Pago Visa Empresa' }]
+    expect(proponerPagos([R2], dos).some((p) => p.parte === 'dolares')).toBe(false)
+  })
   it('conciliado y tipo de cambio efectivo; sin pago = pendiente; el no pagado usa el último TC (estimado)', () => {
     const c1 = conciliar(R1, pagos), c2 = conciliar(R2, pagos)
     expect(c1).toMatchObject({ estado: 'conciliado', tc: 1500, diferenciaPesos: 0, fechaPago: '2026-10-13' })

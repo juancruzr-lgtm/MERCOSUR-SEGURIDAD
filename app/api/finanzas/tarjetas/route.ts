@@ -57,15 +57,16 @@ async function autoConciliar(db: SupabaseClient) {
     fetchPaginado<any>((a, b) => db.from('fin_tarjeta_pagos').select('movimiento_id, resumen_id, parte').order('movimiento_id').range(a, b)),
   ])
   if (!resumenes.length) return 0
-  const conPesos = new Set(pagos.filter((p: any) => p.parte === 'pesos').map((p: any) => p.resumen_id))
-  const pendientes = resumenes.filter((r: any) => !conPesos.has(r.id)).map((r: any) => ({ ...r, total_ars_c: Number(r.total_ars_c), total_usd_c: Number(r.total_usd_c) }))
+  const tiene = new Set(pagos.map((p: any) => `${p.resumen_id}:${p.parte}`))
+  // Falta la parte en pesos, o la parte en dólares de un resumen con saldo en dólares.
+  const pendientes = resumenes.filter((r: any) => !tiene.has(`${r.id}:pesos`) || (Number(r.total_usd_c) > 0 && !tiene.has(`${r.id}:dolares`))).map((r: any) => ({ ...r, total_ars_c: Number(r.total_ars_c), total_usd_c: Number(r.total_usd_c) }))
   if (!pendientes.length) return 0
   const desde = pendientes[0].cierre
   const hasta = new Date(Date.parse(pendientes[pendientes.length - 1].vencimiento) + 12 * 864e5).toISOString().slice(0, 10)
-  const movs = await fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, importe_c, categoria').eq('categoria', CAT_TARJETA).lt('importe_c', 0).gte('fecha', desde).lte('fecha', hasta).order('fecha').range(a, b))
-  const propuestos = proponerPagos(pendientes, movs.map((m: any) => ({ id: m.id, fecha: m.fecha, importe_c: Number(m.importe_c), categoria: m.categoria })), new Set(pagos.map((p: any) => p.movimiento_id)))
+  const movs = await fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, importe_c, categoria, detalle').eq('categoria', CAT_TARJETA).lt('importe_c', 0).gte('fecha', desde).lte('fecha', hasta).order('fecha').range(a, b))
+  const propuestos = proponerPagos(pendientes, movs.map((m: any) => ({ id: m.id, fecha: m.fecha, importe_c: Number(m.importe_c), categoria: m.categoria, detalle: m.detalle })), new Set(pagos.map((p: any) => p.movimiento_id)))
   let n = 0
-  for (const p of propuestos) {
+  for (const p of propuestos.filter((x) => !tiene.has(`${x.resumen_id}:${x.parte}`))) {
     const { error } = await db.rpc('fin_tarjeta_pago_vincular', { p_movimiento_id: p.movimiento_id, p_resumen_id: p.resumen_id, p_parte: p.parte, p_origen: 'auto', p_quitar: false })
     if (!error) n++
   }
