@@ -141,6 +141,22 @@ describe('costo y margen por cliente', () => {
     expect(r.map((x) => [x.id, x.tipo, x.periodo])).toEqual([['a', 'liquidado', '2026-10-01'], ['b', 'liquidado', '2026-11-01'], ['c', 'eventual', '2026-10-01'], ['d', 'sin_costo_laboral', '2026-11-01']])
     expect(resumenLaborales('2026-11-01', r)).toEqual({ liquidado: 200, eventual: 100, sinCosto: 100, nSinCosto: 1, enBandeja: 0 })
   })
+  it('sueldo de horas no trabajadas: se detecta y, si se decide, pasa a indirecto sin cambiar el total', () => {
+    const e = base({
+      costos: [...base().costos, { mes: OCT, usuario_id: 'p3', bloque: 'vigilador', sueldo_c: 100_000, extras_c: 0 }, { mes: OCT, usuario_id: 'p4', bloque: 'vigilador', sueldo_c: 100_000, extras_c: 0 }],
+      turnos: [...base().turnos, { mes: OCT, cliente: 'A', usuario_id: 'p3', horas: 100 }, { mes: OCT, cliente: 'B', usuario_id: 'p4', horas: 20 }],
+    })
+    const c = calcularMes(OCT, e)!
+    expect(c.costo.noTrabajadas.n).toBe(1)
+    expect(c.costo.noTrabajadas.personas[0].usuario_id).toBe('p4')
+    expect(c.costo.rubros.no_trabajadas).toBe(0)
+    const r = calcularMes(OCT, { ...e, repartirNoTrabajadas: true })!
+    expect(r.costo.rubros.no_trabajadas).toBeCloseTo(c.costo.noTrabajadas.exceso)
+    expect(r.costo.costo).toBeCloseTo(c.costo.costo)
+    expect(r.clientes.reduce((x, y) => x + y.costo, 0)).toBeCloseTo(r.costo.costo)
+    const dirB = (x: typeof c) => x.clientes.find((y) => y.cliente === 'B')!.rubros.sueldos_vig
+    expect(dirB(r)).toBeLessThan(dirB(c))
+  })
   it('detalle de eventual: ida y vuelta', () => {
     expect(leerDetalleEventual(detalleEventual('2026-10-01', 'X Y', true))).toEqual({ periodo: '2026-10-01', parcial: true, nombre: 'X Y' })
     expect(leerDetalleEventual('PROVEEDOR')).toBeNull()

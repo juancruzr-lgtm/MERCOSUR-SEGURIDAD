@@ -220,6 +220,10 @@ export interface EntradaGerente {
   personales: Personal[]
   /** Valuar las horas de personas sin liquidación al costo directo medio (por defecto sí). */
   valuarSinCosto?: boolean
+  /** Decisión del titular: el sueldo de quien cobra el mes completo con pocas horas de turno se reparte entre todos (indirecto). */
+  repartirNoTrabajadas?: boolean
+  /** Recibos del estudio de personas que no figuran en la planilla de sueldos del mes. */
+  recibosFuera?: { mes: string; usuario_id: string | null; neto_c: number; imponible_c: number; horas: number }[]
   /** Precio por hora (neto, centavos) de clientes que se cobran horas × precio del remito: ingreso esperado del mes. */
   preciosRemito?: PrecioRemito[]
   /** Movimientos de estructura que son pagos a personal de la app (ya están en el costo de personal). */
@@ -260,7 +264,7 @@ export function horasPorCliente(e: Pick<EntradaGerente, 'meses' | 'mesEnCurso' |
 // ---------------------------------------------------------------------------- costos
 export type Rubro =
   | 'sueldos_vig' | 'extras_vig' | 'cargas_vig' | 'sin_costo' | 'supervision' | 'administracion' | 'sin_turnos'
-  | 'gastos_supervisores' | 'estructura' | 'aguinaldo' | 'otros' | 'drei' | 'iibb' | 'eventuales_pagados'
+  | 'gastos_supervisores' | 'estructura' | 'aguinaldo' | 'otros' | 'drei' | 'iibb' | 'eventuales_pagados' | 'no_trabajadas'
 export const RUBROS: { k: Rubro; t: string; directo: boolean; reparto: 'horas' | 'facturado' | 'persona' }[] = [
   { k: 'sueldos_vig', t: 'Sueldos de vigiladores (recibo)', directo: true, reparto: 'persona' },
   { k: 'cargas_vig', t: 'Cargas sociales de vigiladores', directo: true, reparto: 'persona' },
@@ -268,6 +272,7 @@ export const RUBROS: { k: Rubro; t: string; directo: boolean; reparto: 'horas' |
   { k: 'eventuales_pagados', t: 'Eventuales con pago confirmado (real)', directo: true, reparto: 'persona' },
   { k: 'sin_costo', t: 'Horas de personas sin liquidación (estimado al costo directo medio)', directo: true, reparto: 'persona' },
   { k: 'sin_turnos', t: 'Vigiladores sin turnos en el mes', directo: false, reparto: 'horas' },
+  { k: 'no_trabajadas', t: 'Sueldo de horas no trabajadas (licencias, ausencias o turnos faltantes)', directo: false, reparto: 'horas' },
   { k: 'supervision', t: 'Supervisión (sueldos, cargas y extras)', directo: false, reparto: 'horas' },
   { k: 'gastos_supervisores', t: 'Gastos de supervisores (planilla)', directo: false, reparto: 'horas' },
   { k: 'administracion', t: 'Administración (sueldos, cargas y extras)', directo: false, reparto: 'horas' },
@@ -294,6 +299,14 @@ export interface CostoMes {
   eventuales: EventualMes[]
   /** Costo de eventuales si todo fuera estimado (cálculo anterior). */
   eventualesEstimadoTodo: number
+  /** Costo laboral directo por vigilador (sueldo + cargas + extras) y sus horas de turnos. */
+  personasVig: { usuario_id: string; horas: number; costo: number; costoHora: number; clientes: { cliente: string; horas: number }[] }[]
+  /** Quienes cuestan más de 1,3 × la mediana por hora: el exceso es sueldo de horas no trabajadas. */
+  noTrabajadas: { umbralHora: number; mediana: number; n: number; exceso: number; aplicado: boolean; personas: { usuario_id: string; horas: number; costoHora: number; exceso: number }[] }
+  /** Clientes cuyo costo directo por hora se aparta más del 20 % del de la empresa, con la causa principal. */
+  clientesDesvio: { cliente: string; horas: number; directoHora: number; desvio: number; causa: string }[]
+  /** Recibos del estudio que no están en la planilla de sueldos (costo laboral pendiente de determinar). */
+  recibosFuera: { n: number; neto: number; conHoras: number }
   /** Pagos confirmados a eventuales que estaban en la estructura del mes del pago y se restaron. */
   estructuraEventuales: number
   /** Pagos bancarios del mes a personas del padrón, por tipo de conciliación. */
@@ -357,17 +370,37 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   // Sin usuario de la app (sólo CUIL): no se puede cruzar con turnos → cada fila va sola, a «sin turnos».
   const vig = costos.filter((c) => c.bloque === 'vigilador' || c.bloque === 'baja').map((c, i) => ({ c, k: c.usuario_id ?? `sin-usuario:${i}` }))
   const costosVig = new Map(Array.from(agrupar(vig, (x) => x.k), ([k, xs]) => [k, xs.map((x) => x.c)]))
+  const personasVig: CostoMes['personasVig'] = []
   for (const [uid, filas] of Array.from(costosVig)) {
     const cp = filas.map((f) => costoPersona(f, tasa)).reduce((a, x) => ({ sueldo: a.sueldo + x.sueldo, cargas: a.cargas + x.cargas, extras: a.extras + x.extras }), { sueldo: 0, cargas: 0, extras: 0 })
     const ts = turnosPorUsuario.get(uid) ?? []
     const hs = suma(ts, (t) => t.horas)
     if (!hs) { tot.sin_turnos += cp.sueldo + cp.cargas + cp.extras; continue }
     tot.sueldos_vig += cp.sueldo; tot.cargas_vig += cp.cargas; tot.extras_vig += cp.extras
+    if (!uid.startsWith('sin-usuario:')) personasVig.push({ usuario_id: uid, horas: hs, costo: cp.sueldo + cp.cargas + cp.extras, costoHora: (cp.sueldo + cp.cargas + cp.extras) / hs, clientes: ts.map((t) => ({ cliente: t.cliente, horas: t.horas })) })
     for (const t of ts) {
       const f = t.horas / hs, r = porCli.get(t.cliente)!
       r.sueldos_vig += cp.sueldo * f; r.cargas_vig += cp.cargas * f; r.extras_vig += cp.extras * f
     }
   }
+  // Sueldo de horas no trabajadas: quien cobra el mes completo con pocas horas de turno concentra su
+  // sueldo en pocas horas del cliente. Umbral: 1,3 × la mediana del costo por hora del mes.
+  const ordenH = personasVig.map((p) => p.costoHora).sort((a, b) => a - b)
+  const mediana = ordenH.length ? (ordenH[(ordenH.length - 1) >> 1] + ordenH[ordenH.length >> 1]) / 2 : 0
+  const umbralHora = mediana * 1.3
+  const excedidos = personasVig.filter((p) => mediana && p.costoHora > umbralHora).map((p) => ({ usuario_id: p.usuario_id, horas: p.horas, costoHora: p.costoHora, exceso: p.costo - umbralHora * p.horas }))
+  if (e.repartirNoTrabajadas) for (const x of excedidos) {
+    // Se saca de los clientes de esa persona (en proporción a sus horas) y pasa a indirecto.
+    const p = personasVig.find((y) => y.usuario_id === x.usuario_id)!
+    for (const cl of p.clientes) {
+      const r = porCli.get(cl.cliente)!, quitar = x.exceso * (cl.horas / p.horas)
+      const base = r.sueldos_vig + r.cargas_vig + r.extras_vig
+      if (base > 0) for (const k of ['sueldos_vig', 'cargas_vig', 'extras_vig'] as Rubro[]) { const q = quitar * (r[k] / base); r[k] -= q; tot[k] -= q }
+    }
+    tot.no_trabajadas += x.exceso
+  }
+  const noTrabajadas: CostoMes['noTrabajadas'] = { umbralHora, mediana, n: excedidos.length, exceso: suma(excedidos, (x) => x.exceso), aplicado: Boolean(e.repartirNoTrabajadas), personas: excedidos }
+
   // Horas hechas por personas que no figuran en la liquidación del mes (p. ej. eventuales): sin
   // costo importado. Se valúan al costo directo medio por hora del mes, rotulado «estimado».
   const conCosto = new Set(costos.map((c) => c.usuario_id).filter(Boolean) as string[])
@@ -427,12 +460,31 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   // IIBB: 4,5 % de lo que se le factura a cada cliente (sale directo de sus ingresos).
   const tasaIibb = r?.iibb.v != null && r.ingresos.v ? r.iibb.v / r.ingresos.v : 0.045
 
+  // Clientes equivalentes: costo directo por hora de cada cliente frente al de la empresa.
+  const DIR: Rubro[] = RUBROS.filter((r) => r.directo).map((r) => r.k)
+  const dirEmpresa = horasTot ? suma(DIR, (k) => tot[k]) / horasTot : 0
+  const clientesDesvio: CostoMes['clientesDesvio'] = []
+  for (const [cli, h] of Array.from(horasCli)) {
+    if (h < 200 || !dirEmpresa) continue
+    const dh = suma(DIR, (k) => porCli.get(cli)![k]) / h
+    const desvio = dh / dirEmpresa - 1
+    if (Math.abs(desvio) < 0.2) continue
+    const exc = noTrabajadas.personas.filter((x) => personasVig.find((p) => p.usuario_id === x.usuario_id)?.clientes.some((c) => c.cliente === cli))
+    const hSin = suma(horasSinCosto.filter((t) => t.cliente === cli), (t) => t.horas)
+    const causa = desvio > 0 && exc.length && !noTrabajadas.aplicado ? `${exc.length} vigilador(es) cobran el mes completo con pocas horas de turno`
+      : desvio > 0 && hSin / h > 0.15 ? `${Math.round(hSin)} h de eventuales o bajas estimadas`
+      : desvio > 0 ? 'personal de mayor costo por hora (categoría, antigüedad o extras)' : 'personal con muchas horas o de menor costo'
+    clientesDesvio.push({ cliente: cli, horas: h, directoHora: dh, desvio, causa })
+  }
+  const rf = (e.recibosFuera ?? []).filter((x) => x.mes === mes)
+  const recibosFuera = { n: rf.length, neto: suma(rf, (x) => Math.max(0, x.neto_c)), conHoras: rf.filter((x) => x.horas > 0).length }
+
   // Reparto de lo indirecto.
   for (const [cli, rr] of Array.from(porCli)) {
     const fh = horasTot ? (horasCli.get(cli) ?? 0) / horasTot : 0
     const ing = ingresosMes.get(cli)?.ingresos ?? 0
     const ff = ingTot ? ing / ingTot : 0
-    for (const k of ['sin_turnos', 'supervision', 'gastos_supervisores', 'administracion', 'estructura', 'aguinaldo', 'otros'] as Rubro[]) rr[k] = tot[k] * fh
+    for (const k of ['sin_turnos', 'no_trabajadas', 'supervision', 'gastos_supervisores', 'administracion', 'estructura', 'aguinaldo', 'otros'] as Rubro[]) rr[k] = tot[k] * fh
     rr.drei = tot.drei * ff
     rr.iibb = Math.max(0, ing) * tasaIibb
   }
@@ -442,7 +494,7 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   const costoTot = suma(RUBROS, (x) => tot[x.k])
   const costo: CostoMes = {
     mes, nat: 'real', fuente: 'costos por persona importados + turnos del mes', tasaCargas: tasa, tasaCargasNat: tasaNat,
-    rubros: tot, faltan, horas: horasTot, horasSinCosto: suma(horasSinCosto, (t) => t.horas), eventuales, eventualesEstimadoTodo, estructuraEventuales, laborales: resumenLaborales(mes, e.pagosLaborales ?? []), ingresos: ingTot, costo: costoTot, estructuraDetalle, estructuraPersonal,
+    rubros: tot, faltan, horas: horasTot, horasSinCosto: suma(horasSinCosto, (t) => t.horas), eventuales, eventualesEstimadoTodo, personasVig, noTrabajadas, clientesDesvio, recibosFuera, estructuraEventuales, laborales: resumenLaborales(mes, e.pagosLaborales ?? []), ingresos: ingTot, costo: costoTot, estructuraDetalle, estructuraPersonal,
     estructuraAnterior, ...tj, anualPagado, anualNormalizado: an.normalizado,
   }
   const lista = Array.from(porCli, ([cliente, rr]) => armarMargen(mes, cliente, 'real', horasCli.get(cliente) ?? 0, ingresosMes.get(cliente), rr))
@@ -537,7 +589,7 @@ export function estimarMes(mes: string, e: EntradaGerente, ref: CalculoMes): Cal
   }
   const horas = suma(Array.from(horasCli.values()), (x) => x)
   return {
-    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, eventuales: [], eventualesEstimadoTodo: 0, estructuraEventuales: 0, laborales: resumenLaborales(mes, []), ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [], estructuraPersonal: 0, estructuraAnterior: 0, ...corregirTarjeta(mes, e, 0, false), anualPagado: 0, anualNormalizado: 0 },
+    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, eventuales: [], eventualesEstimadoTodo: 0, personasVig: [], noTrabajadas: { umbralHora: 0, mediana: 0, n: 0, exceso: 0, aplicado: false, personas: [] }, clientesDesvio: [], recibosFuera: { n: 0, neto: 0, conHoras: 0 }, estructuraEventuales: 0, laborales: resumenLaborales(mes, []), ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [], estructuraPersonal: 0, estructuraAnterior: 0, ...corregirTarjeta(mes, e, 0, false), anualPagado: 0, anualNormalizado: 0 },
     clientes: lista.sort((a, b) => b.ingresos - a.ingresos),
   }
 }
@@ -705,6 +757,12 @@ export function controlesDuplicacion(k: CostoMes, m: (v: number) => string): Con
       detalle: `${n('pagado')} con pago completo (${m(suma(ev.filter((x) => x.estado === 'pagado'), (x) => x.pagado))}) · ${n('parcial')} parciales (se estima sólo lo que falta) · ${est.length} sin pago identificado (estimado ${m(suma(est, (x) => x.costo))})${n('pago_sin_turnos') ? ` · ${n('pago_sin_turnos')} pago(s) sin turnos en el período: revisar el período` : ''} · pagos restados de la estructura ${m(k.estructuraEventuales)}` },
     { control: 'Vigiladores, supervisores y administrativos: liquidación, no extractos', ok: true, detalle: `haberes acreditados fuera del costo · transferencias individuales a personas del padrón (por CUIL o nombre, ambos bancos) conciliadas con la liquidación o con el estimado de eventuales y restadas de la estructura ${m(k.estructuraPersonal)}` },
     { control: 'Transferencias individuales a personal (ambos bancos, por CUIL o nombre)', ok: k.laborales.nSinCosto ? null : true, detalle: `conciliadas con la liquidación ${m(k.laborales.liquidado)} · con eventuales ${m(k.laborales.eventual)} · sin costo laboral en el período (quedan como costo, revisar) ${m(k.laborales.sinCosto)} en ${k.laborales.nSinCosto} pago(s)${k.laborales.enBandeja ? ` · en la bandeja ${m(k.laborales.enBandeja)}` : ''}` },
+    { control: 'Costo laboral compatible con las horas registradas', ok: k.noTrabajadas.n ? (k.noTrabajadas.aplicado ? true : null) : true,
+      detalle: `mediana ${Math.round(k.noTrabajadas.mediana).toLocaleString('es-AR')} $/h · ${k.noTrabajadas.n} vigilador(es) superan 1,3 × la mediana (cobran el mes con pocas horas de turno): exceso ${m(k.noTrabajadas.exceso)} ${k.noTrabajadas.aplicado ? 'repartido entre todos los clientes' : 'cargado a sus clientes'}` },
+    { control: 'Clientes con servicio equivalente: costo directo por hora', ok: k.clientesDesvio.length ? null : true,
+      detalle: k.clientesDesvio.length ? k.clientesDesvio.map((x) => `${x.cliente} ${x.desvio > 0 ? '+' : ''}${Math.round(x.desvio * 100)} % (${x.causa})`).join(' · ') : 'ningún cliente con más de 200 h se aparta más del 20 % del costo directo por hora de la empresa' },
+    { control: 'Recibos del estudio fuera de la planilla de sueldos', ok: k.recibosFuera.neto > 0 ? false : true,
+      detalle: k.recibosFuera.n ? `${k.recibosFuera.n} recibo(s) por ${m(k.recibosFuera.neto)} de neto no están en la planilla (${k.recibosFuera.conHoras} con turnos en el mes): costo laboral pendiente de determinar (p. ej. liquidaciones finales de bajas)` : 'todos los recibos del estudio están en la planilla' },
     { control: 'Extras: planilla de sueldos, no transferencias', ok: true, detalle: 'las transferencias a personal de la app cargadas como proveedores se restan de la estructura' },
     { control: 'Cargas sociales: una sola fuente', ok: true, detalle: k.tasaCargasNat === 'real' ? 'F.931 real del mes; los VEP quedan fuera' : 'tasa provisionada; los VEP quedan fuera' },
     { control: 'Tarjetas: consumos, no el pago', ok: true, detalle: `pago con resumen restado ${m(k.tarjetaPagada)} · consumos de empresa ${m(k.tarjetaEmpresa)} y sin clasificar ${m(k.tarjetaBandeja)}` },

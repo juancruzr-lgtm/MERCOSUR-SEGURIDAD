@@ -94,6 +94,11 @@ export async function GET(req: NextRequest) {
     const pagosEv = await opcional('los pagos a eventuales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, detalle, importe_c')
       .eq('categoria', CAT_EVENTUALES).eq('tratamiento', 'operativo').neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finPagos).order('id').range(a, b)))
 
+    // Recibos del estudio (liquidación vigente de cada período), para detectar costo laboral fuera de la planilla.
+    const periodos = await opcional('los períodos de liquidación', () => fetchPaginado<any>((a, b) => db.from('liquidacion_periodo').select('id, mes').gte('mes', desde.slice(0, 7)).lt('mes', finHasta.slice(0, 7)).is('anulado_at', null).order('id').range(a, b)))
+    const resultados = periodos.length ? await opcional('los recibos del estudio', () => fetchPaginado<any>((a, b) => db.from('liquidacion_resultado_visual').select('id, periodo_id, version, importado_at').eq('vigente', true).in('periodo_id', periodos.map((p: any) => p.id)).order('id').range(a, b))) : []
+    const filasRecibo = resultados.length ? await opcional('las filas de los recibos', () => fetchPaginado<any>((a, b) => db.from('liquidacion_resultado_fila').select('resultado_id, cuil, imponible, neto').in('resultado_id', resultados.map((r: any) => r.id)).order('id').range(a, b))) : []
+
     // Todos los egresos de ambos bancos que pueden ser pagos a personas (para la conciliación laboral).
     const egresos = await opcional('los pagos a personas', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, importe_c, categoria, detalle, estado, tratamiento, cuit_hmac, contraparte_cifrada')
       .lt('importe_c', 0).gte('fecha', desde).lt('fecha', finPagos).order('id').range(a, b)))
@@ -170,9 +175,25 @@ export async function GET(req: NextRequest) {
     const detalleDe = new Map((egresos as any[]).map((m) => [m.id, m.detalle ?? m.categoria ?? '']))
     const candidatosEventuales = pagosLaborales.filter((x) => x.tipo === 'eventual')
       .map((x) => ({ movimiento_id: x.id, fecha: x.fecha, importe_c: x.importe_c, detalle: detalleDe.get(x.id) ?? '', usuario_id: x.usuario_id, periodo: x.periodo }))
+    // Recibos fuera de la planilla: una fila por (mes, CUIL), de la versión vigente más nueva.
+    const mesPeriodo = new Map(periodos.map((p: any) => [p.id, `${p.mes}-01`]))
+    const resInfo = new Map(resultados.map((r: any) => [r.id, { mes: mesPeriodo.get(r.periodo_id) as string, orden: `${String(r.version).padStart(4, '0')}|${r.importado_at}` }]))
+    const porCuilUid = new Map((personal as any[]).map((p) => [String(p.cuil ?? '').replace(/D/g, ''), p.id as string]))
+    const recibo = new Map<string, { mes: string; cuil: string; orden: string; neto: number; imponible: number }>()
+    for (const f of filasRecibo as any[]) {
+      const ri = resInfo.get(f.resultado_id); const cuil = String(f.cuil ?? '').replace(/D/g, '')
+      if (!ri || cuil.length !== 11) continue
+      const kk = `${ri.mes}|${cuil}`, prev = recibo.get(kk)
+      if (!prev || ri.orden > prev.orden) recibo.set(kk, { mes: ri.mes, cuil, orden: ri.orden, neto: Number(f.neto) || 0, imponible: Number(f.imponible) || 0 })
+    }
+    const horasDe = new Map<string, number>()
+    for (const x of Array.from(h.values())) if (x.usuario_id) horasDe.set(`${x.mes}|${x.usuario_id}`, (horasDe.get(`${x.mes}|${x.usuario_id}`) ?? 0) + x.horas)
+    const recibosFuera = Array.from(recibo.values()).map((r) => ({ r, uid: porCuilUid.get(r.cuil) ?? null }))
+      .filter(({ r, uid }) => !uid || !liquidados.has(`${r.mes}|${uid}`))
+      .map(({ r, uid }) => ({ mes: r.mes, usuario_id: uid, neto_c: Math.round(r.neto * 100), imponible_c: Math.round(r.imponible * 100), horas: uid ? horasDe.get(`${r.mes}|${uid}`) ?? 0 : 0 }))
     // Nombres sólo de quienes aparecen en la conciliación.
     const nombresConciliacion: Record<string, string> = {}
-    for (const p of pagosLaborales) { const x = persona.get(p.usuario_id); if (x) nombresConciliacion[p.usuario_id] = `${x.apellido} ${x.nombre}`.trim() }
+    for (const uid of [...pagosLaborales.map((p) => p.usuario_id), ...recibosFuera.map((r) => r.usuario_id), ...costos.filter((c: any) => c.bloque === 'vigilador').map((c: any) => c.usuario_id)]) { const x = uid ? persona.get(uid) : null; if (uid && x) nombresConciliacion[uid] = `${x.apellido} ${x.nombre}`.trim() }
     const socioDe = new Map(asignados.map((a: any) => [a.movimiento_id, a.socio_id]))
     const nombreSocio = new Map(socios.map((s: any) => [s.id, s.nombre]))
     const NC = new Set([3, 8, 203, 13, 53, 113])
@@ -202,7 +223,7 @@ export async function GET(req: NextRequest) {
       // Se restan de la estructura sólo los pagos con costo laboral ya contado (liquidación o estimado de eventual).
       pagosPersonal: pagosLaborales.filter((x) => x.tipo !== 'sin_costo_laboral' && !x.bandeja && x.categoria && ESTRUCTURA.includes(x.categoria))
         .map((x) => ({ id: x.id, mes: x.mesPago, importe_c: -x.importe_c })),
-      pagosLaborales, nombresConciliacion,
+      pagosLaborales, nombresConciliacion, recibosFuera,
       ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),
       personales: [...personales.map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), detalle: x.detalle ?? '', importe_c: Number(x.importe_c), tratamiento: x.tratamiento,
         socio: socioDe.has(x.id) ? nombreSocio.get(socioDe.get(x.id)) ?? null : null, fuente: 'banco' })), ...personalesTarjeta],
