@@ -168,3 +168,16 @@ describe('privacidad', () => {
     expect(lib).not.toMatch(/\b\d{2}-\d{8}-\d\b/) // sin CUIT
   })
 })
+
+describe('liquidación anulada (regresión)', () => {
+  it('un período anulado no es el resultado del mes aunque conserve un resultado vigente', async () => {
+    const { liquidacionesVigentes } = await import('@/lib/finanzas/tablero')
+    const r = liquidacionesVigentes([
+      { id: 'p1', mes: '2026-08', estado: 'anulado', anulado_at: '2026-09-12', liquidacion_resultado_visual: [{ id: 'anulada', vigente: true, version: 1 }] },
+      { id: 'p2', mes: '2026-08', estado: 'liquidada', liquidacion_resultado_visual: [{ id: 'buena', vigente: true, version: 1 }] },
+      { id: 'p3', mes: '2026-09', estado: 'liquidada', liquidacion_resultado_visual: [{ id: 'v1', vigente: false, version: 1 }, { id: 'v3', vigente: true, version: 3 }] },
+      { id: 'p4', mes: '2026-10', estado: 'anulado', liquidacion_resultado_visual: [{ id: 'sola-anulada', vigente: true, version: 1 }] },
+    ])
+    expect(r).toEqual([{ id: 'buena', mes: '2026-08' }, { id: 'v3', mes: '2026-09' }])
+  })
+})

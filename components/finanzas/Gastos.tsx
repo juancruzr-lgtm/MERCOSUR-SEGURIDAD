@@ -110,7 +110,7 @@ export default function Gastos({ t }: { t: Tablero }) {
       <Desglose lineas={datos.lineas} meses={meses} mes={mes} onCambio={recargar} />
       <Variaciones lineas={datos.lineas} mes={mes} anterior={anterior} previos={previos} />
       <PagadoVsPeriodo meses={meses} rm={rm} />
-      <CostoPeriodo ger={ger} meses={meses} />
+      <CostoPeriodo ger={ger} meses={meses} t={t} />
       <Socios lineas={datos.lineas} meses={meses} />
       <Compromisos cuotas={datos.cuotasPendientes} />
       <Duplicados lineas={datos.lineas.filter((l) => meses.includes(l.mes))} />
@@ -269,7 +269,7 @@ function PagadoVsPeriodo({ meses, rm }: { meses: string[]; rm: (m: string) => RM
 }
 
 /** Costo del período completo (tablero del gerente): sueldos, cargas, eventuales, supervisión, administración, estructura corregida e impuestos. */
-function CostoPeriodo({ ger, meses }: { ger: ReturnType<typeof useGerente>; meses: string[] }) {
+function CostoPeriodo({ ger, meses, t }: { ger: ReturnType<typeof useGerente>; meses: string[]; t: Tablero }) {
   if (ger.error) return <Tarjeta><Nota>{ger.error}</Nota></Tarjeta>
   if (!ger.g) return <Tarjeta><Nota>Cargando el costo del período…</Nota></Tarjeta>
   const cs = ger.g.calculos.filter((c) => meses.includes(c.costo.mes))
@@ -291,7 +291,11 @@ function CostoPeriodo({ ger, meses }: { ger: ReturnType<typeof useGerente>; mese
             <tr><td>Costo total por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{c.costo.horas ? pesos0(c.costo.costo / c.costo.horas) : '—'}</td>)}</tr>
             <tr style={{ fontWeight: 600 }}><td>Precio de equilibrio por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{pesos0(precioEquilibrio(c.costo))}</td>)}</tr>
             <tr><td>Precio medio por hora</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{c.costo.horas ? pesos0(c.costo.ingresos / c.costo.horas) : '—'}</td>)}</tr>
-            <tr><td>Ingresos (facturado + a facturar)</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.costo.ingresos)}</td>)}</tr>
+            <tr><td>Facturado por mes de servicio (documentado)</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.facturado, 0))}</td>)}</tr>
+            <tr><td>+ Ajustes cargados (devengado sin factura)</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.ajuste, 0))}</td>)}</tr>
+            <tr><td>+ A facturar (estimado: horas × precio)</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.aFacturar, 0))} <Sello nat="estimado" /></td>)}</tr>
+            <tr><td>= Ingresos del período</td>{cs.map((c) => <td key={c.costo.mes} style={R}>{mpesos(c.costo.ingresos)}</td>)}</tr>
+            <tr><td>Ingresos en Resultado y costos (sólo facturado) → diferencia</td>{cs.map((c) => { const r = t.resultado.find((x) => x.mes === c.costo.mes)?.ingresos.v; return <td key={c.costo.mes} style={R}>{r == null ? '—' : <>{mpesos(r)} → {mpesos(c.costo.ingresos - r)}</>}</td> })}</tr>
             <tr style={{ fontWeight: 600 }}><td>Resultado</td>{cs.map((c) => <td key={c.costo.mes} style={{ ...R, color: c.costo.ingresos - c.costo.costo < 0 ? C.rojo : undefined }}>{mpesos(c.costo.ingresos - c.costo.costo)}</td>)}</tr>
           </tbody>
         </table>

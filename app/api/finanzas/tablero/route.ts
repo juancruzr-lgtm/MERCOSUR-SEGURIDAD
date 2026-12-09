@@ -4,7 +4,7 @@
 import type { NextRequest } from 'next/server'
 import { clienteTitular, errorBase, responder } from '../_comun'
 import { fetchPaginado } from '@/lib/fetch-paginado'
-import { armarTablero, centroPeriodo, type Entrada } from '@/lib/finanzas/tablero'
+import { liquidacionesVigentes, armarTablero, centroPeriodo, type Entrada } from '@/lib/finanzas/tablero'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -50,10 +50,12 @@ export async function GET(req: NextRequest) {
         .is('anulado_at', null).gte('periodo_desde', desde).lt('periodo_desde', finHasta).order('id').range(a, b))),
       opcional('las horas facturadas', () => fetchPaginado<any>((a, b) => db.from('fact_horas_historicas').select('mes, horas_total')
         .gte('mes', desde.slice(0, 7)).lte('mes', hasta.slice(0, 7)).order('mes').range(a, b))),
-      opcional('la liquidación', () => fetchPaginado<any>((a, b) => db.from('liquidacion_periodo').select('id, mes, liquidacion_resultado_visual(id, vigente)')
+      opcional('la liquidación', () => fetchPaginado<any>((a, b) => db.from('liquidacion_periodo').select('id, mes, estado, anulado_at, updated_at, liquidacion_resultado_visual(id, vigente, version)')
         .gte('mes', desde.slice(0, 7)).lte('mes', hasta.slice(0, 10)).order('mes').range(a, b))),
     ])
-    const vigentes = periodos.flatMap((pp: any) => (pp.liquidacion_resultado_visual ?? []).filter((v: any) => v.vigente).map((v: any) => ({ id: v.id, mes: mesDe(pp.mes)! })))
+    // Una sola liquidación por mes: la del período no anulado (un período anulado conserva su
+    // resultado «vigente» como historial, pero no es el resultado del mes).
+    const vigentes = liquidacionesVigentes(periodos).map((v) => ({ id: v.id, mes: mesDe(v.mes)! }))
     const liquidaciones = await opcional('el resultado de la liquidación', async () => Promise.all(vigentes.map(async (v) => {
       const filas = await fetchPaginado<any>((a, b) => db.from('liquidacion_resultado_fila').select('neto, imponible, no_imponible').eq('resultado_id', v.id).order('id').range(a, b))
       const s = (k: string) => Math.round(filas.reduce((x, f) => x + Number(f[k] ?? 0), 0) * 100)

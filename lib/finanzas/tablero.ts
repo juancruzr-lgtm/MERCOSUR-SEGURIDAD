@@ -251,3 +251,22 @@ export function armarTablero(e: Entrada, desde: string, hasta: string) {
   const respaldo = e.historico.filter((h) => h.ambito === 'respaldo')
   return { meses, flujo, resultado, clientes, baseSimulador, respaldo }
 }
+
+/**
+ * Resultado de liquidación que vale para cada mes: el vigente del período NO anulado. Un período
+ * anulado conserva su historial (y su resultado marcado vigente), pero no es el resultado del mes.
+ * Si quedara más de un período válido en el mes, el último actualizado; y dentro, la versión mayor.
+ */
+export function liquidacionesVigentes(periodos: { id: string; mes: string; estado?: string | null; anulado_at?: string | null; updated_at?: string | null;
+  liquidacion_resultado_visual?: { id: string; vigente: boolean; version?: number | null }[] | null }[]): { id: string; mes: string }[] {
+  const porMes = new Map<string, { id: string; mes: string; orden: string }>()
+  for (const p of periodos) {
+    if (p.estado === 'anulado' || p.anulado_at) continue
+    const vs = (p.liquidacion_resultado_visual ?? []).filter((v) => v.vigente).sort((a, b) => (b.version ?? 0) - (a.version ?? 0))
+    if (!vs.length) continue
+    const orden = `${p.updated_at ?? ''}|${String(vs[0].version ?? 0).padStart(6, '0')}`
+    const prev = porMes.get(p.mes)
+    if (!prev || orden > prev.orden) porMes.set(p.mes, { id: vs[0].id, mes: p.mes, orden })
+  }
+  return Array.from(porMes.values()).map(({ id, mes }) => ({ id, mes })).sort((a, b) => a.mes.localeCompare(b.mes))
+}
