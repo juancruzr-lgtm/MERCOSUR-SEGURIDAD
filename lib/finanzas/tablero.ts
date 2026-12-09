@@ -39,7 +39,9 @@ export interface Entrada {
 
 /** Categorías que forman la ESTRUCTURA (gastos reales del mes que no son sueldos, cargas ni impuestos). */
 // Criterio del análisis validado (01 §4): proveedores + tarjeta + servicios + seguros + honorarios + banco.
-export const ESTRUCTURA = ['PROVEEDORES', 'TARJETA DE CRÉDITO', 'SERVICIOS', 'SEGUROS', 'HONORARIOS', 'GASTOS BANCARIOS']
+// EVENTUALES: pagos confirmados a eventuales. En el resultado por caja quedan acá; el tablero del
+// gerente los saca de la estructura y los usa como costo laboral directo del período trabajado.
+export const ESTRUCTURA = ['PROVEEDORES', 'TARJETA DE CRÉDITO', 'SERVICIOS', 'SEGUROS', 'HONORARIOS', 'GASTOS BANCARIOS', 'EVENTUALES']
 const NC = new Set([3, 8, 203, 13, 53, 113]) // notas de crédito A, B, FCE A…
 const B = new Set([6, 7, 8, 206, 207, 208]) // comprobantes B: total ÷ 1,21
 export const TASA_IIBB = 0.045
