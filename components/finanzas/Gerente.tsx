@@ -1,0 +1,403 @@
+'use client'
+// Mis finanzas — Tablero del gerente (desde julio de 2026): horas, facturado vs cobrado,
+// composición, margen por cliente, esquema de gastos y caja. Horas = turnos (decisión del
+// titular); costo directo por vigilador repartido por sus horas; indirecto por horas.
+// Nada se guarda en el navegador; la planilla de sueldos se lee acá mismo y al servidor viajan
+// sólo importes, usuario_id y (si falta el usuario) el CUIL para cruzarlo.
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Tablero, type Valor } from './comun'
+import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, type FilaH } from './graficos'
+import {
+  RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
+  type AjusteIngreso, type CalculoMes, type CobroMes, type CostoPersona, type FacturaMes, type FilaCostoLeida, type GastoMes,
+  type HoraFacturada, type HoraTurno, type Personal, type SaldoComprobante,
+} from '@/lib/finanzas/gerente'
+
+const INICIO = '2026-07-01'
+type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'caja' | 'costos'
+interface Datos {
+  desde: string; hasta: string; hoy: string; avisos: string[]; origenes: string[]; plazos: Record<string, number>
+  socios: { id: string; nombre: string }[]; clientes: { id: string; nombre: string }[]
+  turnos: HoraTurno[]; horasFacturadas: HoraFacturada[]; costos: CostoPersona[]; gastosSupervisores: GastoMes[]
+  saldos: SaldoComprobante[]; cobros: CobroMes[]; facturas: FacturaMes[]
+  ajustes: (AjusteIngreso & { id: string; cliente_id: string })[]; personales: Personal[]
+}
+const num = (x: number) => x.toLocaleString('es-AR', { maximumFractionDigits: 0 })
+const h0 = (c: number | null | undefined) => (c == null ? '—' : pesos0(c))
+const R = { textAlign: 'right' as const }
+const real = (v: number | null, fuente = ''): Valor | null => (v == null ? null : { v, nat: 'real', fuente })
+
+export default function Gerente({ t }: { t: Tablero }) {
+  const desde = t.desde < INICIO ? INICIO : t.desde
+  const [datos, setDatos] = useState<Datos | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [version, setVersion] = useState(0)
+  const [pest, setPest] = useState<Pestana>('margen')
+  const [valuarSinCosto, setValuar] = useState(true)
+  useEffect(() => {
+    let vivo = true
+    setError(null)
+    api<Datos>(`gerente?desde=${desde.slice(0, 7)}&hasta=${t.hasta.slice(0, 7)}`).then((d) => { if (vivo) setDatos(d) }).catch((e) => { if (vivo) setError(e.message) })
+    return () => { vivo = false }
+  }, [desde, t.hasta, version])
+  const recargar = () => setVersion((v) => v + 1)
+
+  const meses = useMemo(() => t.meses.filter((m) => m >= desde), [t.meses, desde])
+  const g = useMemo(() => datos && armarGerente({
+    ...datos, meses, mesEnCurso: `${datos.hoy.slice(0, 7)}-01`, valuarSinCosto,
+    ingresos: t.clientes.map((c) => ({ mes: c.mes, cliente: c.cliente, ingresos: c.ingresos })),
+    resultado: t.resultado, flujo: t.flujo,
+  }), [datos, meses, t, valuarSinCosto])
+
+  if (t.hasta < INICIO) return <Tarjeta><Nota>El tablero del gerente arranca en julio de 2026: elegí un período que lo incluya.</Nota></Tarjeta>
+  if (error) return <Tarjeta>{error}</Tarjeta>
+  if (!datos || !g) return <Tarjeta>Cargando…</Tarjeta>
+
+  const pestanas: [Pestana, string][] = [['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      <nav aria-label="Tablero del gerente" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {pestanas.map(([k, txt]) => <button key={k} className={pest === k ? 'btn btn-primary' : 'btn'} aria-current={pest === k ? 'page' : undefined} onClick={() => setPest(k)}>{txt}</button>)}
+      </nav>
+      {datos.avisos.length > 0 && <Nota>{datos.avisos.join(' · ')}</Nota>}
+      {pest === 'horas' && <Horas g={g} meses={meses} />}
+      {pest === 'cobrado' && <Cobrado g={g} />}
+      {pest === 'composicion' && <Composicion g={g} />}
+      {pest === 'margen' && <Margen g={g} datos={datos} valuar={valuarSinCosto} setValuar={setValuar} onCambio={recargar} />}
+      {pest === 'gastos' && <Gastos g={g} />}
+      {pest === 'caja' && <Caja t={t} meses={meses} g={g} datos={datos} onCambio={recargar} />}
+      {pest === 'costos' && <Costos datos={datos} onListo={recargar} />}
+    </div>
+  )
+}
+type G = NonNullable<ReturnType<typeof armarGerente>>
+
+function SelMes({ meses, mes, setMes }: { meses: string[]; mes: string; setMes: (m: string) => void }) {
+  return <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>Mes:
+    <select value={mes} onChange={(e) => setMes(e.target.value)}>{meses.map((m) => <option key={m} value={m}>{mesLargo(m)}</option>)}</select></label>
+}
+const usarMes = (meses: string[], inicial?: string) => {
+  const [m, set] = useState(inicial ?? meses[meses.length - 1] ?? '')
+  return [meses.includes(m) ? m : meses[meses.length - 1] ?? '', set] as const
+}
+
+// ---------------------------------------------------------------- 1. Horas
+function Horas({ g, meses }: { g: G; meses: string[] }) {
+  const clientes = Array.from(new Set(g.horas.map((h) => h.cliente)))
+  const tot = (m: string) => g.horas.filter((h) => h.mes === m).reduce((a, h) => a + h.horas, 0)
+  const fact = (m: string) => { const xs = g.horas.filter((h) => h.mes === m && h.facturadas != null); return xs.length ? xs.reduce((a, h) => a + (h.facturadas ?? 0), 0) : null }
+  const progr = (m: string) => g.horas.some((h) => h.mes === m && h.programadas)
+  const porCli = (c: string, m: string) => g.horas.find((h) => h.cliente === c && h.mes === m)?.horas ?? 0
+  clientes.sort((a, b) => meses.reduce((s, m) => s + porCli(b, m), 0) - meses.reduce((s, m) => s + porCli(a, m), 0))
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      <Tarjeta>
+        <ColumnasConLinea pregunta="¿Cuántas horas se venden por mes?" nombreColumna="Horas prestadas (turnos)" nombreLinea="Horas facturadas (aprobadas)" fmt={(v) => num(v)}
+          subtitulo="Horas de los turnos, sin reemplazados, anulados ni cancelados. El mes en curso son horas programadas (borde punteado)."
+          puntos={meses.map((m) => ({ etiqueta: mesCorto(m), valor: real(tot(m), 'turnos'), linea: fact(m), parcial: progr(m),
+            tip: { titulo: mesLargo(m), filas: [{ etiqueta: progr(m) ? 'programadas' : 'prestadas', valor: horasTxt(tot(m)) }, { etiqueta: 'facturadas', valor: horasTxt(fact(m)) }] } }))}
+          tabla={{ columnas: ['Mes', 'Horas (turnos)', 'Facturadas'], filas: meses.map((m) => [mesLargo(m) + (progr(m) ? ' (programadas)' : ''), horasTxt(tot(m)), horasTxt(fact(m))]) }} />
+      </Tarjeta>
+      <Tarjeta>
+        <b>Horas por cliente</b>
+        <Nota>Entre paréntesis, las horas facturadas (aprobadas en Facturación) cuando existen: sirven de control.</Nota>
+        <TablaScroll>
+          <table className="table" style={{ fontSize: 12 }}>
+            <thead><tr><th>Cliente</th>{meses.map((m) => <th key={m} style={R}>{mesCorto(m)}{progr(m) ? ' (prog.)' : ''}</th>)}</tr></thead>
+            <tbody>
+              {clientes.map((c) => <tr key={c}><td>{c}</td>{meses.map((m) => { const h = g.horas.find((x) => x.cliente === c && x.mes === m); return <td key={m} style={R}>{h ? num(h.horas) : '—'}{h?.facturadas != null ? <span style={{ opacity: 0.6 }}> ({num(h.facturadas)})</span> : null}</td> })}</tr>)}
+              <tr style={{ fontWeight: 600 }}><td>Total</td>{meses.map((m) => <td key={m} style={R}>{num(tot(m))}</td>)}</tr>
+            </tbody>
+          </table>
+        </TablaScroll>
+      </Tarjeta>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- 2. Facturado vs cobrado
+function Cobrado({ g }: { g: G }) {
+  const totDeuda = g.deuda.reduce((a, d) => a + d.total, 0)
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      <Tarjeta>
+        <ColumnasAgrupadas pregunta="¿Se cobra lo que se factura?" subtitulo="Facturado con IVA por mes de emisión; cobrado = cobros + retenciones por fecha."
+          series={[{ nombre: 'Facturado', color: C.azul }, { nombre: 'Cobrado', color: C.aqua }]}
+          grupos={g.facturadoCobrado.map((x) => ({ etiqueta: mesCorto(x.mes), barras: [real(x.facturado), real(x.cobrado + x.retenciones)],
+            tip: { titulo: mesLargo(x.mes), filas: [{ etiqueta: 'facturado', valor: mpesos(x.facturado) }, { etiqueta: 'cobrado', valor: mpesos(x.cobrado) }, { etiqueta: 'retenciones', valor: mpesos(x.retenciones) }] } }))}
+          tabla={{ columnas: ['Mes', 'Facturado', 'Cobrado', 'Retenciones', 'Diferencia'], filas: g.facturadoCobrado.map((x) => [mesLargo(x.mes), mpesos(x.facturado), mpesos(x.cobrado), mpesos(x.retenciones), mpesos(x.facturado - x.cobrado - x.retenciones)]) }} />
+      </Tarjeta>
+      <Tarjeta>
+        <b>Deuda por cliente: {mpesos(totDeuda)}</b>
+        <Nota>Saldo de cada factura (total − notas de crédito − cobros y retenciones aplicados). La antigüedad se cuenta desde el vencimiento: el de la factura o, si no lo tiene, emisión + plazo del contrato.</Nota>
+        <TablaScroll>
+          <table className="table" style={{ fontSize: 12 }}>
+            <thead><tr><th>Cliente</th><th style={R}>Plazo</th><th style={R}>Deuda</th>{TRAMOS.map((x) => <th key={x} style={R}>{x}</th>)}<th style={R}>Facturas</th><th style={R}>Antigüedad media</th></tr></thead>
+            <tbody>{g.deuda.map((d) => (
+              <tr key={d.cliente}><td>{d.cliente}</td><td style={R}>{d.plazo != null ? `${d.plazo} d` : '—'}</td><td style={R}><b>{mpesos(d.total)}</b></td>
+                {TRAMOS.map((x) => <td key={x} style={{ ...R, color: x !== 'a vencer' && d.tramos[x] ? (x === '1–30 días' ? undefined : C.rojo) : undefined }}>{d.tramos[x] ? mpesos(d.tramos[x]) : '—'}</td>)}
+                <td style={R}>{d.comprobantes}</td><td style={R}>{d.diasPromedio != null ? `${d.diasPromedio} d` : '—'}</td></tr>))}
+              <tr style={{ fontWeight: 600 }}><td>Total</td><td /><td style={R}>{mpesos(totDeuda)}</td>{TRAMOS.map((x) => <td key={x} style={R}>{mpesos(g.deuda.reduce((a, d) => a + d.tramos[x], 0))}</td>)}<td /><td /></tr>
+            </tbody>
+          </table>
+        </TablaScroll>
+      </Tarjeta>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- 3. Composición
+function Composicion({ g }: { g: G }) {
+  const meses = g.calculos.map((c) => c.costo.mes)
+  const [m, setMes] = usarMes(meses)
+  const c = g.calculos.find((x) => x.costo.mes === m)
+  if (!c) return <Tarjeta><Nota>Sin meses cerrados en el período.</Nota></Tarjeta>
+  const tot = c.costo.ingresos, th = c.costo.horas
+  const fmtP = (v: number) => `${(v / 100).toLocaleString('es-AR', { maximumFractionDigits: 1 })} %`
+  const filas: FilaH[] = c.clientes.filter((x) => x.ingresos > 0).map((x) => ({ etiqueta: x.cliente, color: C.azul,
+    valor: { v: tot ? (x.ingresos / tot) * 10000 : 0, nat: 'real', fuente: 'ingresos del cliente ÷ ingresos del mes' },
+    tip: { titulo: x.cliente, filas: [{ etiqueta: 'de lo facturado', valor: pct(tot ? x.ingresos / tot : null) }, { etiqueta: 'de las horas', valor: pct(th ? x.horas / th : null) }, { etiqueta: 'ingresos', valor: mpesos(x.ingresos) }] } }))
+  const clientes = Array.from(new Set(g.calculos.flatMap((k) => k.clientes.map((x) => x.cliente))))
+  const part = (k: CalculoMes, cli: string) => { const x = k.clientes.find((y) => y.cliente === cli); return k.costo.ingresos && x ? x.ingresos / k.costo.ingresos : null }
+  clientes.sort((a, b) => (part(c, b) ?? 0) - (part(c, a) ?? 0))
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      <Tarjeta>
+        <SelMes meses={meses} mes={m} setMes={setMes} />
+        <BarrasH pregunta={`¿Cómo se compone lo facturado en ${mesLargo(m)}?`} subtitulo={`Participación de cada cliente en ${mpesos(tot)} (facturación + remitos + ajustes).`} filas={filas} fmt={fmtP}
+          tabla={{ columnas: ['Cliente', '% facturado', '% horas', 'Ingresos'], filas: c.clientes.map((x) => [x.cliente, pct(tot ? x.ingresos / tot : null), pct(th ? x.horas / th : null), mpesos(x.ingresos)]) }} />
+      </Tarjeta>
+      <Tarjeta>
+        <b>Participación mes a mes</b>
+        <TablaScroll>
+          <table className="table" style={{ fontSize: 12 }}>
+            <thead><tr><th>Cliente</th>{g.calculos.map((k) => <th key={k.costo.mes} style={R}>{mesCorto(k.costo.mes)}</th>)}</tr></thead>
+            <tbody>{clientes.map((cli) => <tr key={cli}><td>{cli}</td>{g.calculos.map((k) => <td key={k.costo.mes} style={R}>{pct(part(k, cli))}</td>)}</tr>)}</tbody>
+          </table>
+        </TablaScroll>
+      </Tarjeta>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- 4. Margen por cliente
+function Margen({ g, datos, valuar, setValuar, onCambio }: { g: G; datos: Datos; valuar: boolean; setValuar: (b: boolean) => void; onCambio: () => void }) {
+  const meses = g.calculos.map((c) => c.costo.mes)
+  const [m, setMes] = usarMes(meses, [...g.calculos].reverse().find((c) => c.costo.nat === 'real')?.costo.mes)
+  const c = g.calculos.find((x) => x.costo.mes === m)
+  if (!c) return <Tarjeta><Nota>Sin meses cerrados con horas en el período.</Nota></Tarjeta>
+  const k = c.costo
+  const filas: FilaH[] = c.clientes.filter((x) => x.margenHora != null).sort((a, b) => b.margenHora! - a.margenHora!).map((x) => ({
+    etiqueta: x.cliente, color: x.margenHora! < 0 ? C.rojo : C.azul, valor: { v: x.margenHora!, nat: x.nat, fuente: k.fuente },
+    tip: { titulo: x.cliente, filas: [{ etiqueta: 'precio por hora', valor: h0(x.precioHora) }, { etiqueta: 'costo por hora', valor: h0(x.costoHora), nat: x.nat }, { etiqueta: 'margen por hora', valor: h0(x.margenHora) }, { etiqueta: 'margen del mes', valor: mpesos(x.margen) }] },
+  }))
+  const t = c.clientes.reduce((a, x) => ({ h: a.h + x.horas, i: a.i + x.ingresos, d: a.d + x.directo, ind: a.ind + x.indirecto, c: a.c + x.costo, m: a.m + x.margen }), { h: 0, i: 0, d: 0, ind: 0, c: 0, m: 0 })
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      <Tarjeta>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+          <SelMes meses={meses} mes={m} setMes={setMes} />
+          <Sello nat={k.nat} titulo={k.fuente} />
+          <span style={{ fontSize: 12, opacity: 0.8 }}>Cargas {pct(k.tasaCargas, 2)} <Sello nat={k.tasaCargasNat} titulo={k.tasaCargasNat === 'real' ? 'F.931 del mes ÷ sueldos de recibo' : 'sin F.931 real del mes'} /></span>
+          <label style={{ fontSize: 12, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={valuar} onChange={(e) => setValuar(e.target.checked)} /> Valuar horas de personas sin liquidación ({num(k.horasSinCosto)} h)</label>
+        </div>
+        {k.nat === 'estimado' && <Nota>Este mes no tiene sueldos por persona importados: el costo es {k.fuente}.</Nota>}
+        {k.faltan.length > 0 && <Nota>Sin dato en el mes (cuentan 0): {k.faltan.map((r) => RUBROS.find((x) => x.k === r)?.t).join(', ')}.</Nota>}
+        <BarrasH pregunta={`¿Cuánto se le gana a cada cliente por hora en ${mesLargo(m)}?`} subtitulo="Margen por hora = (ingresos − costo directo − costo indirecto) ÷ horas prestadas." filas={filas} fmt={pesos0}
+          tabla={{ columnas: ['Cliente', 'Margen por hora'], filas: filas.map((f) => [f.etiqueta, pesos0(f.valor.v!)]) }} />
+        <TablaScroll>
+          <table className="table" style={{ fontSize: 12 }}>
+            <thead><tr><th>Cliente</th><th style={R}>Horas</th><th style={R}>Facturado</th><th style={R}>Ajuste</th><th style={R}>Precio/h</th><th style={R}>Directo/h</th><th style={R}>Indirecto/h</th><th style={R}>Costo/h</th><th style={R}>Margen/h</th><th style={R}>Margen</th><th style={R}>%</th></tr></thead>
+            <tbody>
+              {c.clientes.map((x) => (
+                <tr key={x.cliente}><td>{x.cliente}</td><td style={R}>{num(x.horas)}</td><td style={R}>{mpesos(x.facturado)}</td><td style={R}>{x.ajuste ? mpesos(x.ajuste) : '—'}</td>
+                  <td style={R}>{h0(x.precioHora)}</td><td style={R}>{x.horas ? pesos0(x.directo / x.horas) : '—'}</td><td style={R}>{x.horas ? pesos0(x.indirecto / x.horas) : '—'}</td>
+                  <td style={R}>{h0(x.costoHora)}</td><td style={{ ...R, color: (x.margenHora ?? 0) < 0 ? C.rojo : undefined }}><b>{h0(x.margenHora)}</b></td>
+                  <td style={{ ...R, color: x.margen < 0 ? C.rojo : undefined }}>{mpesos(x.margen)}</td><td style={R}>{pct(x.margenPct)}</td></tr>))}
+              <tr style={{ fontWeight: 600 }}><td>Total</td><td style={R}>{num(t.h)}</td><td style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.facturado, 0))}</td><td style={R}>{mpesos(c.clientes.reduce((a, x) => a + x.ajuste, 0))}</td>
+                <td style={R}>{t.h ? pesos0(t.i / t.h) : '—'}</td><td style={R}>{t.h ? pesos0(t.d / t.h) : '—'}</td><td style={R}>{t.h ? pesos0(t.ind / t.h) : '—'}</td><td style={R}>{t.h ? pesos0(t.c / t.h) : '—'}</td>
+                <td style={R}>{t.h ? pesos0(t.m / t.h) : '—'}</td><td style={R}>{mpesos(t.m)}</td><td style={R}>{pct(t.i ? t.m / t.i : null)}</td></tr>
+            </tbody>
+          </table>
+        </TablaScroll>
+        <Nota>Directo = sueldo de recibo + cargas + extras de cada vigilador, repartido por sus horas en cada cliente. Indirecto = supervisión, administración, estructura, aguinaldo, otros haberes y gastos de supervisores, por horas; DReI e IIBB, por lo facturado.</Nota>
+      </Tarjeta>
+      <Ajustes datos={datos} mes={m} onCambio={onCambio} />
+    </div>
+  )
+}
+
+function Ajustes({ datos, mes, onCambio }: { datos: Datos; mes: string; onCambio: () => void }) {
+  const [f, setF] = useState({ cliente_id: '', importe: '', motivo: '' })
+  const [msg, setMsg] = useState<string | null>(null)
+  const del = datos.ajustes.filter((a) => a.mes === mes)
+  const guardar = async () => {
+    setMsg(null)
+    const importe = Number(f.importe.replace(/\./g, '').replace(',', '.'))
+    if (!f.cliente_id || !Number.isFinite(importe) || !importe || !f.motivo.trim()) { setMsg('Completá cliente, importe neto y motivo.'); return }
+    try { await api('gerente', { method: 'POST', body: JSON.stringify({ accion: 'ajuste', mes, cliente_id: f.cliente_id, importe_c: Math.round(importe * 100), motivo: f.motivo }) }); setF({ cliente_id: '', importe: '', motivo: '' }); onCambio() }
+    catch (e: any) { setMsg(e.message) }
+  }
+  const borrar = async (id: string) => { if (!confirm('¿Borrar el ajuste?')) return; try { await api('gerente', { method: 'POST', body: JSON.stringify({ accion: 'ajuste_borrar', id }) }); onCambio() } catch (e: any) { setMsg(e.message) } }
+  return (
+    <Tarjeta>
+      <b>Ingreso devengado sin facturar ({mesLargo(mes)})</b>
+      <Nota>Horas hechas a precio pactado que se facturaron de menos (o todavía no se facturaron). Suman al ingreso del cliente para el margen, en la columna «Ajuste». Importe neto, sin IVA.</Nota>
+      {del.length > 0 && <table className="table" style={{ fontSize: 12 }}><tbody>{del.map((a) => <tr key={a.id}><td>{a.cliente}</td><td style={R}>{mpesos(a.importe_c)}</td><td>{a.motivo}</td><td><button className="btn" style={{ fontSize: 11 }} onClick={() => borrar(a.id)}>Borrar</button></td></tr>)}</tbody></table>}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
+        <select value={f.cliente_id} onChange={(e) => setF({ ...f, cliente_id: e.target.value })}><option value="">Cliente…</option>{[...datos.clientes].sort((a, b) => a.nombre.localeCompare(b.nombre)).map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}</select>
+        <input placeholder="Importe neto $" value={f.importe} onChange={(e) => setF({ ...f, importe: e.target.value })} style={{ width: 130 }} />
+        <input placeholder="Motivo (p. ej. horas × precio pactado − facturado)" value={f.motivo} onChange={(e) => setF({ ...f, motivo: e.target.value })} style={{ minWidth: 260 }} />
+        <button className="btn btn-primary" onClick={guardar}>Guardar ajuste</button>
+      </div>
+      {msg && <Nota>{msg}</Nota>}
+    </Tarjeta>
+  )
+}
+
+// ---------------------------------------------------------------- 5. Esquema de gastos
+function Gastos({ g }: { g: G }) {
+  const meses = g.calculos.map((c) => c.costo.mes)
+  const [m, setMes] = usarMes(meses, [...g.calculos].reverse().find((c) => c.costo.nat === 'real')?.costo.mes)
+  const c = g.calculos.find((x) => x.costo.mes === m)
+  if (!c) return <Tarjeta><Nota>Sin meses cerrados en el período.</Nota></Tarjeta>
+  const k = c.costo
+  const lineas = (x: CalculoMes) => ({ precio: x.costo.horas ? x.costo.ingresos / x.costo.horas : null, costo: x.costo.horas ? x.costo.costo / x.costo.horas : null })
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      <Tarjeta>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}><SelMes meses={meses} mes={m} setMes={setMes} /><Sello nat={k.nat} titulo={k.fuente} /></div>
+        <b>¿Cuánto cuesta cada cosa en {mesLargo(m)}?</b>
+        <TablaScroll>
+          <table className="table" style={{ fontSize: 12 }}>
+            <thead><tr><th>Rubro</th><th style={R}>Importe</th><th style={R}>% de lo facturado</th><th style={R}>Por hora</th><th>Reparto</th></tr></thead>
+            <tbody>
+              {RUBROS.map((r) => <tr key={r.k}><td>{r.t}{k.faltan.includes(r.k) ? <> <Sello nat="falta" /></> : null}</td><td style={R}>{mpesos(k.rubros[r.k])}</td><td style={R}>{pct(k.ingresos ? k.rubros[r.k] / k.ingresos : null)}</td><td style={R}>{k.horas ? pesos0(k.rubros[r.k] / k.horas) : '—'}</td><td style={{ fontSize: 11, opacity: 0.7 }}>{r.reparto === 'persona' ? 'directo, por persona' : r.reparto === 'horas' ? 'indirecto, por horas' : 'por lo facturado'}</td></tr>)}
+              <tr style={{ fontWeight: 600 }}><td>Costo total</td><td style={R}>{mpesos(k.costo)}</td><td style={R}>{pct(k.ingresos ? k.costo / k.ingresos : null)}</td><td style={R}>{k.horas ? pesos0(k.costo / k.horas) : '—'}</td><td /></tr>
+              <tr><td>Ingresos</td><td style={R}>{mpesos(k.ingresos)}</td><td style={R}>100 %</td><td style={R}>{k.horas ? pesos0(k.ingresos / k.horas) : '—'}</td><td /></tr>
+              <tr style={{ fontWeight: 600 }}><td>Resultado</td><td style={{ ...R, color: k.ingresos - k.costo < 0 ? C.rojo : undefined }}>{mpesos(k.ingresos - k.costo)}</td><td style={R}>{pct(k.ingresos ? (k.ingresos - k.costo) / k.ingresos : null)}</td><td style={R}>{k.horas ? pesos0((k.ingresos - k.costo) / k.horas) : '—'}</td><td /></tr>
+            </tbody>
+          </table>
+        </TablaScroll>
+        {k.estructuraDetalle.length > 0 && <Nota>Estructura del mes en los extractos: {k.estructuraDetalle.map((d) => `${d.categoria.toLowerCase()} ${mpesos(d.total)}`).join(' · ')}.</Nota>}
+      </Tarjeta>
+      <Tarjeta>
+        <Lineas pregunta="¿Precio por hora contra costo por hora, mes a mes?" x={g.calculos.map((x) => mesCorto(x.costo.mes))} fmt={pesos0}
+          subtitulo="Con las horas prestadas de los turnos. Línea cortada = mes estimado."
+          series={[{ nombre: 'Precio por hora', color: C.azul, valores: g.calculos.map((x) => { const l = lineas(x); return l.precio == null ? null : { v: l.precio, nat: 'real', fuente: 'ingresos ÷ horas' } }) },
+            { nombre: 'Costo por hora', color: C.naranja, valores: g.calculos.map((x) => { const l = lineas(x); return l.costo == null ? null : { v: l.costo, nat: x.costo.nat, fuente: x.costo.fuente } }) }]}
+          tabla={{ columnas: ['Mes', 'Horas', 'Precio/h', 'Costo/h', 'Margen/h'], filas: g.calculos.map((x) => { const l = lineas(x); return [mesLargo(x.costo.mes), num(x.costo.horas), h0(l.precio), h0(l.costo), l.precio != null && l.costo != null ? pesos0(l.precio - l.costo) : '—'] }) }} />
+      </Tarjeta>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- 6. Caja
+function Caja({ t, meses, g, datos, onCambio }: { t: Tablero; meses: string[]; g: G; datos: Datos; onCambio: () => void }) {
+  const flujo = t.flujo.filter((f) => meses.includes(f.mes))
+  const socios = Array.from(new Set(g.socios.map((s) => s.socio))).sort((a, b) => (a === SIN_ASIGNAR ? 1 : b === SIN_ASIGNAR ? -1 : a.localeCompare(b)))
+  const val = (mes: string, s: string) => g.socios.find((x) => x.mes === mes && x.socio === s)
+  const [m, setMes] = usarMes(meses.filter((x) => datos.personales.some((p) => p.mes === x)))
+  const [msg, setMsg] = useState<string | null>(null)
+  const asignar = async (movimiento_id: string, socio_id: string) => {
+    setMsg(null)
+    try { await api('gerente', { method: 'POST', body: JSON.stringify({ accion: 'socio', movimiento_id, socio_id: socio_id || null }) }); onCambio() } catch (e: any) { setMsg(e.message) }
+  }
+  const idSocio = new Map(datos.socios.map((s) => [s.nombre, s.id]))
+  const respaldo = t.respaldo.filter((r) => r.mes === [...t.respaldo].sort((a, b) => b.mes.localeCompare(a.mes))[0]?.mes)
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      <Tarjeta>
+        <ColumnasConLinea pregunta="¿Cuánta caja genera la operación?" nombreColumna="Flujo operativo" fmt={mpesos}
+          subtitulo="Cobros − pagos operativos de los extractos. Sin inversiones, traspasos, retiros ni gastos personales. Borde punteado = mes parcial."
+          puntos={flujo.map((f) => ({ etiqueta: mesCorto(f.mes), valor: f.fuente === 'sin_datos' ? null : { v: f.flujoOperativo, nat: f.fuente === 'extractos' ? 'real' : 'estimado', fuente: f.fuente }, parcial: f.fuente === 'extractos_parcial',
+            tip: { titulo: mesLargo(f.mes), filas: [{ etiqueta: 'cobros', valor: mpesos(f.cobros) }, { etiqueta: 'pagos operativos', valor: mpesos(f.pagosOperativos) }, { etiqueta: 'flujo operativo', valor: mpesos(f.flujoOperativo) }] } }))}
+          tabla={{ columnas: ['Mes', 'Cobros', 'Pagos operativos', 'Flujo operativo', 'Retiros de socios', 'Gastos personales'], filas: flujo.map((f) => [mesLargo(f.mes), mpesos(f.cobros), mpesos(f.pagosOperativos), mpesos(f.flujoOperativo), mpesos(f.socios), mpesos(f.personales)]) }} />
+        {respaldo.length > 0 && <Nota>Respaldo ({mesLargo(respaldo[0].mes)}): {respaldo.map((r) => `${r.concepto} ${mpesos(r.valor_c)}`).join(' · ')}. Total {mpesos(respaldo.reduce((a, r) => a + r.valor_c, 0))}.</Nota>}
+      </Tarjeta>
+      <Tarjeta>
+        <b>Retiros y gastos personales por socio (fuera del flujo operativo)</b>
+        <TablaScroll>
+          <table className="table" style={{ fontSize: 12 }}>
+            <thead><tr><th>Socio</th>{meses.map((x) => <th key={x} style={R}>{mesCorto(x)}</th>)}<th style={R}>Total</th></tr></thead>
+            <tbody>{socios.map((s) => <tr key={s}><td>{s}</td>{meses.map((x) => { const v = val(x, s); return <td key={x} style={R} title={v ? `personales ${mpesos(v.personales)} · retiros ${mpesos(v.retiros)}` : ''}>{v ? mpesos(v.personales + v.retiros) : '—'}</td> })}
+              <td style={R}><b>{mpesos(g.socios.filter((x) => x.socio === s).reduce((a, x) => a + x.personales + x.retiros, 0))}</b></td></tr>)}</tbody>
+          </table>
+        </TablaScroll>
+        {datos.socios.length === 0 && <Nota>Todavía no hay socios cargados: todo figura como «{SIN_ASIGNAR}».</Nota>}
+      </Tarjeta>
+      {m && <Tarjeta>
+        <SelMes meses={meses.filter((x) => datos.personales.some((p) => p.mes === x))} mes={m} setMes={setMes} />
+        <TablaScroll>
+          <table className="table" style={{ fontSize: 12 }}>
+            <thead><tr><th>Detalle</th><th>Tipo</th><th style={R}>Importe</th><th>Socio</th></tr></thead>
+            <tbody>{datos.personales.filter((p) => p.mes === m).sort((a, b) => a.importe_c - b.importe_c).map((p) => (
+              <tr key={p.id}><td>{p.detalle || 'Sin detalle'}</td><td>{p.tratamiento === 'socio' ? 'retiro' : 'gasto personal'}</td><td style={R}>{mpesos(-p.importe_c)}</td>
+                <td><select value={p.socio ? idSocio.get(p.socio) ?? '' : ''} onChange={(e) => asignar(p.id, e.target.value)} disabled={!datos.socios.length}>
+                  <option value="">{SIN_ASIGNAR}</option>{datos.socios.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}</select></td></tr>))}</tbody>
+          </table>
+        </TablaScroll>
+        {msg && <Nota>{msg}</Nota>}
+      </Tarjeta>}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- Sueldos por persona (importación)
+function Costos({ datos, onListo }: { datos: Datos; onListo: () => void }) {
+  const [archivo, setArchivo] = useState<{ nombre: string; buf: ArrayBuffer; hojas: string[] } | null>(null)
+  const [hoja, setHoja] = useState('')
+  const [leida, setLeida] = useState<{ filas: FilaCostoLeida[]; periodo: string | null; avisos: string[] } | null>(null)
+  const [mes, setMes] = useState('')
+  const [estado, setEstado] = useState<ReactNode>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const xlsx = () => import('xlsx')
+  const abrir = async (f: File | undefined) => {
+    setLeida(null); setHoja(''); setEstado(null); if (!f) return
+    setOcupado(true)
+    try { const buf = await f.arrayBuffer(); const X = await xlsx(); const wb = X.read(buf, { type: 'array', bookSheets: true }); setArchivo({ nombre: f.name, buf, hojas: wb.SheetNames }) }
+    catch { setEstado('No se pudo abrir el archivo.') } finally { setOcupado(false) }
+  }
+  const leer = async (h: string) => {
+    setHoja(h); setLeida(null); setEstado(null); if (!archivo || !h) return
+    setOcupado(true)
+    try {
+      const X = await xlsx(); const wb = X.read(archivo.buf, { type: 'array', sheets: [h] })
+      const r = leerHojaCostos(X.utils.sheet_to_json(wb.Sheets[h], { header: 1, defval: '' }) as unknown[][])
+      setLeida(r); setMes(r.periodo ?? '')
+    } catch (e: any) { setEstado(e.message) } finally { setOcupado(false) }
+  }
+  const guardar = async () => {
+    if (!leida || !/^\d{4}-\d{2}-01$/.test(mes) || !archivo) return
+    if (!confirm(`Se reemplazan los sueldos por persona de ${mesLargo(mes)} con la hoja «${hoja}». ¿Seguir?`)) return
+    setOcupado(true)
+    try {
+      const filas = leida.filas.map((f) => ({ usuario_id: f.usuario_id, cuil: f.usuario_id ? null : f.cuil, bloque: f.bloque, sueldo_c: f.sueldo_c, extras_c: f.extras_c, horas_liq: f.horas_liq }))
+      const r = await api<{ cargadas: number; reemplazadas: number; sinUsuario: number }>('gerente', { method: 'POST', body: JSON.stringify({ accion: 'costos', mes, origen: `${archivo.nombre} | ${hoja}`, filas }) })
+      setEstado(`Listo: ${r.cargadas} personas cargadas (${r.reemplazadas} reemplazadas)${r.sinUsuario ? `; ${r.sinUsuario} sin usuario de la app (no se cruzan con turnos)` : ''}.`)
+      onListo()
+    } catch (e: any) { setEstado(e.message) } finally { setOcupado(false) }
+  }
+  const porBloque = leida ? Object.entries(leida.filas.reduce<Record<string, { n: number; s: number; e: number }>>((a, f) => { const x = a[f.bloque] ?? { n: 0, s: 0, e: 0 }; x.n++; x.s += f.sueldo_c; x.e += f.extras_c; a[f.bloque] = x; return a }, {})) : []
+  return (
+    <Tarjeta>
+      <b>Sueldos y extras por persona</b>
+      <Nota>Hoja de la planilla de liquidación de la app (columnas SUELDO DEL MES, EXTRAS DEL MES y usuario_id). Se lee en esta computadora; se guardan sólo importes y el usuario de la app. Importar un mes reemplaza lo que ya tenía.</Nota>
+      {datos.origenes.length > 0 && <Nota>Cargado: {datos.origenes.join(' · ')}</Nota>}
+      <input type="file" accept=".xlsx,.xls" disabled={ocupado} onChange={(e) => abrir(e.target.files?.[0])} />
+      {archivo && <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>Hoja:
+        <select value={hoja} onChange={(e) => leer(e.target.value)} disabled={ocupado}><option value="">Elegir…</option>{archivo.hojas.map((h) => <option key={h} value={h}>{h}</option>)}</select></label>}
+      {leida && <>
+        <table className="table" style={{ fontSize: 12 }}>
+          <thead><tr><th>Bloque</th><th style={R}>Personas</th><th style={R}>Sueldo de recibo</th><th style={R}>Extras</th></tr></thead>
+          <tbody>{porBloque.map(([b, x]) => <tr key={b}><td>{b}</td><td style={R}>{x.n}</td><td style={R}>{mpesos(x.s)}</td><td style={R}>{mpesos(x.e)}</td></tr>)}
+            <tr style={{ fontWeight: 600 }}><td>Total</td><td style={R}>{leida.filas.length}</td><td style={R}>{mpesos(leida.filas.reduce((a, f) => a + f.sueldo_c, 0))}</td><td style={R}>{mpesos(leida.filas.reduce((a, f) => a + f.extras_c, 0))}</td></tr></tbody>
+        </table>
+        {leida.avisos.length > 0 && <Nota>{leida.avisos.join(' · ')}</Nota>}
+        <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>Mes: <input type="month" value={mes.slice(0, 7)} onChange={(e) => setMes(e.target.value ? `${e.target.value}-01` : '')} /></label>
+        <button className="btn btn-primary" disabled={ocupado || !mes} onClick={guardar}>Guardar sueldos de {mes ? mesLargo(mes) : '…'}</button>
+      </>}
+      {estado && <Nota>{estado}</Nota>}
+    </Tarjeta>
+  )
+}

@@ -136,3 +136,21 @@ importación y costos, todo con datos ficticios.
    - repetir P1–P13 contra la API real, con sesiones reales de cada perfil.
 3. Recién después, producción: aplicar, cargar la clave y dar de alta al titular por SQL.
 4. Importar extractos reales sólo con autorización expresa.
+
+## 8. Tablero del gerente (migración 20270116100000)
+
+Sección «Tablero del gerente» dentro de Mis finanzas, desde julio de 2026: horas, facturado vs cobrado, composición, margen por cliente, esquema de gastos y caja. Agrega cuatro tablas, con las mismas garantías que el resto de `fin_*`:
+- RLS forzada con `fin_puede_actual()` y la restrictiva de baja;
+- sin GRANT a `anon` ni a `service_role`;
+- sin DELETE directo;
+- las RPC son `SECURITY DEFINER` y llaman a `fin_exigir()`.
+
+| Tabla | Qué guarda | Qué NO guarda |
+|---|---|---|
+| `fin_costo_persona_mes` | Por mes y persona: sueldo de recibo, extras, horas liquidables y bloque. Se reemplaza el mes entero con `fin_costos_persona_guardar` | Nombre y CUIL. La persona va como `usuario_id`; si no tiene usuario en la app, sólo como HMAC del CUIL |
+| `fin_socios` / `fin_movimiento_socio` | A qué socio corresponde cada gasto personal o retiro | Los nombres de los socios no están en el código: son datos del titular |
+| `fin_ingreso_ajuste` | Ingreso devengado y no facturado por cliente y mes (alta directa; baja por `fin_ingreso_ajuste_borrar`) | — |
+
+La planilla de sueldos se lee en el navegador. Al servidor viajan sólo importes y `usuario_id`. El CUIL viaja únicamente si la fila no trae usuario, y se usa para cruzarlo con `usuarios`: no se guarda.
+
+Pruebas: `tests/finanzas-gerente.test.ts` (cálculo) y `tests/db/finanzas-gerente-privacidad.test.ts` (titular sí, otros perfiles y `anon` no, catálogo y rollback).
