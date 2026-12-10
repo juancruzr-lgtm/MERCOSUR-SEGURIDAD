@@ -5,7 +5,7 @@
 // Nada se guarda en el navegador; la planilla de sueldos se lee acá mismo y al servidor viajan
 // sólo importes, usuario_id y (si falta el usuario) el CUIL para cruzarlo.
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Tablero, type Valor } from './comun'
+import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Destino, type Tablero, type Valor } from './comun'
 import type { MesFlujo } from '@/lib/finanzas/tablero'
 import Tarjetas from './Tarjetas'
 import Efectivo from './Efectivo'
@@ -77,7 +77,10 @@ export function useGerente(t: Tablero): GerenteCalc {
   return g ?? propio
 }
 
-export default function Gerente({ t }: { t: Tablero }) {
+/** Último día del mes (AAAA-MM-DD) de un mes AAAA-MM-01. */
+const finDeMes = (mes: string) => { const [a, m] = mes.slice(0, 7).split('-').map(Number); return `${mes.slice(0, 7)}-${String(new Date(a, m, 0).getDate()).padStart(2, '0')}` }
+
+export default function Gerente({ t, ir }: { t: Tablero; ir?: (d: Destino) => void }) {
   const { meses, datos, g, error, recargar, valuarSinCosto, setValuar, repartirNoTrabajadas, setRepartir } = useGerente(t)
   const [pest, setPest] = useState<Pestana>('margen')
 
@@ -93,7 +96,7 @@ export default function Gerente({ t }: { t: Tablero }) {
         {pestanas.map(([k, txt]) => <button key={k} className={pest === k ? 'btn btn-primary' : 'btn'} aria-current={pest === k ? 'page' : undefined} onClick={() => setPest(k)}>{txt}</button>)}
       </nav>
       {datos.avisos.length > 0 && <Nota>{datos.avisos.join(' · ')}</Nota>}
-      {pest === 'decisiones' && <Bandeja items={decisiones} irA={setPest} />}
+      {pest === 'decisiones' && <Bandeja items={decisiones} irA={setPest} ir={ir} />}
       {pest === 'horas' && <Horas g={g} meses={meses} />}
       {pest === 'cobrado' && <Cobrado g={g} />}
       {pest === 'composicion' && <Composicion g={g} />}
@@ -225,20 +228,31 @@ function Composicion({ g }: { g: G }) {
 // ---------------------------------------------------------------- Bandeja única de decisiones
 // Sólo lo que requiere una decisión del titular, con su impacto. Nada sobre gastos familiares,
 // socios, aguinaldo ni DReI. Lo que el sistema puede resolver solo no aparece acá.
-interface Decision { mes: string; tema: string; detalle: string; impacto: number; donde: Pestana; nat: 'pendiente' | 'estimado' | 'provisionado' }
+interface Decision { mes: string; tema: string; detalle: string; impacto: number; donde: Pestana; nat: 'pendiente' | 'estimado' | 'provisionado'
+  /** Movimientos originales (se abren en Movimientos, donde se reclasifican). */
+  mov?: { categoria?: string; tratamiento?: string }
+  /** Opciones de clasificación. */
+  opciones?: string }
+/** Categoría o tratamiento de los movimientos detrás de un costo sin grupo. */
+const movDeSub = (sub: string): Decision['mov'] =>
+  /^Proveedores|^Cheques/.test(sub) ? { categoria: 'PROVEEDORES' } : /^Extracciones de efectivo/.test(sub) ? { categoria: 'EFECTIVO' }
+  : /^Tarjeta sin resumen/.test(sub) ? { categoria: 'TARJETA DE CRÉDITO' } : /^Sin clasificar/.test(sub) ? { tratamiento: 'bandeja' }
+  : /\(sin grupo asignado\)$/.test(sub) ? { categoria: sub.replace(/ \(sin grupo asignado\)$/, '') } : undefined
 function bandeja(g: G): Decision[] {
   const out: Decision[] = []
   for (const { costo: k, clientes: cls } of g.calculos) {
     if (k.nat !== 'real') continue
     const sa = k.grupos.filter((x) => x.grupo === 'sin_asignar' && !/^Diferencia/.test(x.sub))
-    for (const x of sa.filter((y) => y.importe >= 100_000_00)) out.push({ mes: k.mes, tema: 'Costo sin grupo asignado', detalle: `${x.sub}: definir si es operativo, administrativo o extraordinario (se reclasifica en Gastos; ya cuenta en el costo)`, impacto: x.importe, donde: 'detalle', nat: 'pendiente' })
+    for (const x of sa.filter((y) => y.importe >= 100_000_00)) out.push({ mes: k.mes, tema: 'Costo sin grupo asignado', detalle: `${x.sub}: cuenta en el costo hasta clasificarlo, pero no está confirmado`, impacto: x.importe, donde: 'detalle', nat: 'pendiente', mov: movDeSub(x.sub),
+      opciones: /^Sin clasificar|^Extracciones|^Tarjeta sin resumen/.test(x.sub) ? 'empresa: operativo (B), administrativo (C) o extraordinario (E) · personal o socio (F) · traspaso o inversión (no es costo)' : 'operativo (B: vigilancia, vehículos, equipos) · administrativo (C: oficina, honorarios, software) · extraordinario (E) · pago a personal (sueldos o eventuales) · personal o socio (F)' })
     const dif = k.grupos.find((x) => /^Diferencia/.test(x.sub))
     if (dif && Math.abs(dif.importe) >= 100_000_00) out.push({ mes: k.mes, tema: /extractos/i.test(dif.fuente) ? 'Estructura sin egreso que la explique' : 'Estructura del análisis distinta de los extractos', detalle: /extractos/i.test(dif.fuente) ? 'diferencia entre la estructura del resultado y los egresos del mes (revisar en la auditoría del costo)' : `la estructura del mes sale de un valor cargado (${dif.fuente.replace('estructura tomada de: ', '')}); los egresos reales del mes difieren en este importe. Decidir si se reemplaza por los extractos`, impacto: dif.importe, donde: 'margen', nat: 'pendiente' })
     for (const r of k.revisionIngresos.filter((x) => x.tipo === 'desvio_tarifa')) out.push({ mes: k.mes, tema: 'Facturado lejos de la tarifa vigente', detalle: `${r.cliente}: ${r.desvio! > 0 ? '+' : ''}${Math.round(r.desvio! * 100)} % contra horas × tarifa normal. Puede ser una factura de otro período (anticipada o atrasada), feriados o adicionales: confirmar el período del comprobante`, impacto: r.importe, donde: 'cobrado', nat: 'pendiente' })
     const ant = k.revisionIngresos.filter((x) => x.tipo === 'estimado' && x.base === 'precio_anterior')
     if (ant.length) out.push({ mes: k.mes, tema: 'Ingresos estimados sin tarifa cargada', detalle: `${ant.map((x) => x.cliente).join(', ')}: sin factura del mes ni tarifa vigente; se usa el precio del último mes facturado`, impacto: ant.reduce((a, x) => a + x.importe, 0), donde: 'cobrado', nat: 'estimado' })
     const est = k.eventuales.filter((x) => x.estado === 'estimado')
-    if (est.length) out.push({ mes: k.mes, tema: 'Eventuales sin pago identificado', detalle: `${est.length} persona(s) con turnos y sin liquidación ni pago confirmado: se estima al costo medio. Confirmar el pago en «Personal y eventuales»`, impacto: est.reduce((a, x) => a + x.costo, 0), donde: 'eventuales', nat: 'estimado' })
+    if (est.length) out.push({ mes: k.mes, tema: 'Eventuales sin pago identificado', detalle: `${est.length} persona(s) con turnos y sin liquidación ni pago confirmado: se estima al costo medio. Puede haber pagos de fin de mes o del mes siguiente cargados como sueldos sin destinatario o como proveedores a otra persona, con el mismo importe que los eventuales de iguales horas`, impacto: est.reduce((a, x) => a + x.costo, 0), donde: 'eventuales', nat: 'estimado',
+      mov: { categoria: 'SUELDOS' }, opciones: 'confirmar el pago como eventual del mes (reemplaza la estimación y sale de sueldos o proveedores) · no es pago a eventual (se mantiene la estimación)' })
     for (const x of cls.filter((y) => y.horas > 0 && !y.ingresos)) out.push({ mes: k.mes, tema: 'Cliente con horas y sin ingresos identificados', detalle: `${x.cliente}: ${Math.round(x.horas)} h sin factura, tarifa ni precio anterior; no se le calcula precio ni contribución`, impacto: 0, donde: 'contribucion', nat: 'pendiente' })
     if (k.laborales.nSinCosto) out.push({ mes: k.mes, tema: 'Transferencias a personal sin costo asignado', detalle: `${k.laborales.nSinCosto} pago(s) a personas del padrón que no concilian con liquidación ni eventual`, impacto: k.laborales.sinCosto, donde: 'eventuales', nat: 'pendiente' })
     if (k.recibosFuera.neto > 0) out.push({ mes: k.mes, tema: 'Recibos del estudio fuera de la planilla', detalle: `${k.recibosFuera.n} recibo(s): definir si son costo del mes (liquidaciones finales, ajustes)`, impacto: k.recibosFuera.neto, donde: 'eventuales', nat: 'pendiente' })
@@ -252,7 +266,7 @@ function bandeja(g: G): Decision[] {
   }
   return out.sort((a, b) => Math.abs(b.impacto) - Math.abs(a.impacto))
 }
-function Bandeja({ items, irA }: { items: Decision[]; irA: (p: Pestana) => void }) {
+function Bandeja({ items, irA, ir }: { items: Decision[]; irA: (p: Pestana) => void; ir?: (d: Destino) => void }) {
   const total = items.filter((x) => x.nat === 'pendiente').reduce((a, x) => a + Math.abs(x.impacto), 0)
   return (
     <Tarjeta>
@@ -261,8 +275,9 @@ function Bandeja({ items, irA }: { items: Decision[]; irA: (p: Pestana) => void 
       {!items.length ? <Nota>No hay decisiones pendientes en el período.</Nota> : (
         <TablaScroll>
           <table className="table" style={{ fontSize: 12 }}>
-            <thead><tr><th>Mes</th><th>Tema</th><th>Qué hay que decidir</th><th>Naturaleza</th><th style={R}>Impacto</th><th /></tr></thead>
-            <tbody>{items.map((x, i) => <tr key={i}><td>{mesCorto(x.mes)}</td><td>{x.tema}</td><td>{x.detalle}</td><td>{x.nat}</td><td style={R}>{mpesos(x.impacto)}</td><td><Abrir onClick={() => irA(x.donde)}>Ver</Abrir></td></tr>)}</tbody>
+            <thead><tr><th>Mes</th><th>Tema</th><th>Qué hay que decidir</th><th>Opciones</th><th>Naturaleza</th><th style={R}>Impacto</th><th /></tr></thead>
+            <tbody>{items.map((x, i) => <tr key={i}><td>{mesCorto(x.mes)}</td><td>{x.tema}</td><td>{x.detalle}</td><td style={{ fontSize: 11, opacity: 0.85 }}>{x.opciones ?? '—'}</td><td>{x.nat}</td><td style={R}>{mpesos(x.impacto)}</td>
+              <td style={{ whiteSpace: 'nowrap' }}><Abrir onClick={() => irA(x.donde)}>Ver</Abrir>{x.mov && ir && <> · <Abrir onClick={() => ir({ seccion: 'movimientos', desde: x.mes.slice(0, 10), hasta: finDeMes(x.mes), ...x.mov })}>Movimientos</Abrir></>}</td></tr>)}</tbody>
           </table>
         </TablaScroll>
       )}

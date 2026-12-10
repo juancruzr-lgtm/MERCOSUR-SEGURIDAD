@@ -117,7 +117,7 @@ function Analisis({ t, seccion, bandeja, ir }: { t: Tablero; seccion: Seccion; b
   return (
     <GerenteCtx.Provider value={ger}>
       {seccion === 'resumen' && <Resumen t={tu} bandeja={bandeja} />}
-      {seccion === 'gerente' && <Gerente t={t} />}
+      {seccion === 'gerente' && <Gerente t={t} ir={ir} />}
       {seccion === 'familia' && <Familia t={t} />}
       {seccion === 'gastos' && <Gastos t={t} />}
       {seccion === 'flujo' && <Flujo t={t} ir={ir} />}

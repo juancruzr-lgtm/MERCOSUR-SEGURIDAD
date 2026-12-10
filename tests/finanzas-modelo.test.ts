@@ -43,6 +43,12 @@ describe('modelo económico único', () => {
     expect(m.equilibrioHoras).toBe(equilibrioEmpresa(c).horasEq)
     expect(m.porHora.total! * m.horas).toBeCloseTo(m.costo)
   })
+  it('aguinaldo sin cargar: falta incorporar la provisión del mes anterior y baja el extremo desfavorable', () => {
+    const sinAg = modeloDelMes(c, 50_000)
+    expect(sinAg.faltantes.aguinaldo).toBe(50_000)
+    expect(sinAg.rango.min).toBeCloseTo(sinAg.resultado - 50_000 - sinAg.ingresosSinTarifa)
+    expect(sinAg.conciliado.costos! + (sinAg.costoEstimado + sinAg.costoPendiente) / sinAg.costo).toBeCloseTo(1)
+  })
   it('el rango del resultado provisional encierra al resultado', () => {
     expect(m.rango.min).toBeLessThanOrEqual(m.resultado)
     expect(m.rango.max).toBeGreaterThanOrEqual(m.resultado)
