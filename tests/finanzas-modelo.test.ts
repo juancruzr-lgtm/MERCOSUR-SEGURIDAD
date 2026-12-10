@@ -43,6 +43,25 @@ describe('modelo económico único', () => {
     expect(m.equilibrioHoras).toBe(equilibrioEmpresa(c).horasEq)
     expect(m.porHora.total! * m.horas).toBeCloseTo(m.costo)
   })
+  it('aguinaldo sin cargar: falta incorporar la provisión del mes anterior y baja el extremo desfavorable', () => {
+    const sinAg = modeloDelMes(c, 50_000)
+    expect(sinAg.faltantes.aguinaldo).toBe(50_000)
+    expect(sinAg.rango.min).toBeCloseTo(sinAg.resultado - 50_000 - sinAg.ingresosSinTarifa)
+    expect(sinAg.conciliado.costos! + (sinAg.costoEstimado + sinAg.costoPendiente) / sinAg.costo).toBeCloseTo(1)
+  })
+  it('embargos judiciales: suman al costo directo una sola vez y los grupos siguen cerrando', () => {
+    const ce = calcularMes(OCT, { ...e, embargos: [{ mes: OCT, importe_c: 7_000 }] })!
+    expect(ce.costo.costo - c.costo.costo).toBeCloseTo(7_000)
+    expect(totalesGrupo(ce.costo.grupos).directo - totalesGrupo(c.costo.grupos).directo).toBeCloseTo(7_000)
+    expect(GRUPOS_COSTO.reduce((a, x) => a + totalesGrupo(ce.costo.grupos)[x.k], 0)).toBeCloseTo(ce.costo.costo)
+  })
+  it('gastos de supervisión: sin planilla cuentan los reembolsos; con planilla, sólo la planilla', () => {
+    const sinPl = calcularMes(OCT, { ...e, reembolsos: [{ mes: OCT, importe_c: 9_000 }] })!
+    expect(sinPl.costo.rubros.gastos_supervisores).toBe(9_000)
+    const conPl = calcularMes(OCT, { ...e, reembolsos: [{ mes: OCT, importe_c: 9_000 }], gastosSupervisores: [{ mes: OCT, total_c: 4_000 }] } as any)!
+    expect(conPl.costo.rubros.gastos_supervisores).toBe(4_000)
+    expect(GRUPOS_COSTO.reduce((a, x) => a + totalesGrupo(sinPl.costo.grupos)[x.k], 0)).toBeCloseTo(sinPl.costo.costo)
+  })
   it('el rango del resultado provisional encierra al resultado', () => {
     expect(m.rango.min).toBeLessThanOrEqual(m.resultado)
     expect(m.rango.max).toBeGreaterThanOrEqual(m.resultado)

@@ -26,8 +26,14 @@ export interface ModeloMes {
   ingresos: number; ingresosConfirmados: number; ingresosEstimados: number
   grupos: Record<GrupoEconomico, number>
   costo: number; costoConfirmado: number; costoEstimado: number; costoPendiente: number
-  /** Costo de la empresa todavía sin grupo económico (A–E): es costo, sólo falta ubicarlo. */
+  /** Costo sin grupo económico (A–E), sin contar la tarjeta: pendiente, no confirmado. */
   sinGrupo: number
+  /** De lo pendiente, lo que podría no ser costo de la empresa (tarjeta sin clasificar, tarjeta sin resumen, efectivo sin destino, sin clasificar). */
+  dudoso: number
+  /** Costos que todavía faltan incorporar (hoy no están en el costo). */
+  faltantes: { aguinaldo: number; total: number }
+  /** Parte conciliada: confirmado ÷ total. */
+  conciliado: { ingresos: number | null; costos: number | null }
   /** Ingresos estimados sin abono, tarifa ni remito vigente (precio del último mes facturado). */
   ingresosSinTarifa: number
   /** Consumos de tarjeta sin clasificar incluidos en el costo (podrían ser personales). */
@@ -48,14 +54,19 @@ export interface ModeloMes {
 const suma = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
 const ph = (v: number, h: number) => (h ? v / h : null)
 
-export function modeloDelMes(c: CalculoMes): ModeloMes {
+/** `aguinaldoReferencia`: provisión del último mes anterior con aguinaldo cargado (para detectar el que falta). */
+export function modeloDelMes(c: CalculoMes, aguinaldoReferencia = 0): ModeloMes {
   const k = c.costo, g = totalesGrupo(k.grupos), h = k.horas
   const ingresosEstimados = suma(c.clientes, (x) => x.aFacturar)
   const nat = (n: string) => suma(k.grupos.filter((x) => x.nat === n), (x) => x.importe)
-  // Pendiente = consumos de tarjeta sin clasificar (podrían no ser de la empresa). El costo sin grupo
-  // económico sí es de la empresa: cuenta como confirmado y se informa aparte.
+  // Pendiente = todo el costo sin grupo económico, incluidos los consumos de tarjeta sin clasificar:
+  // cuenta en el costo (el resultado no se infla) pero no es confirmado.
   // Estimado = estimaciones y provisiones (eventuales sin pago, IIBB, anuales normalizados) + cargas con tasa.
-  const costoPendiente = k.nat === 'real' ? k.tarjetaBandeja : 0
+  const costoPendiente = k.nat === 'real' ? g.sin_asignar : 0
+  // Los consumos de tarjeta y movimientos en la bandeja quedan como «Sin clasificar».
+  const DUDOSO = /^(Sin clasificar|Extracciones de efectivo|Tarjeta sin resumen)/
+  const dudoso = k.nat === 'real' ? suma(k.grupos.filter((x) => x.grupo === 'sin_asignar' && DUDOSO.test(x.sub)), (x) => x.importe) : 0
+  const aguinaldoFalta = k.nat === 'real' && !k.rubros.aguinaldo ? aguinaldoReferencia : 0
   const costoEstimado = k.nat === 'real' ? nat('estimado') + k.cargasProvisionadas : k.costo
   const ingresosSinTarifa = suma(c.clientes.filter((x) => x.estimadoCon === 'precio_anterior'), (x) => x.aFacturar)
   const costoConfirmado = k.costo - costoPendiente - costoEstimado
@@ -68,10 +79,12 @@ export function modeloDelMes(c: CalculoMes): ModeloMes {
     mes: k.mes, nat: k.nat === 'real' ? 'real' : 'estimado', horas: h,
     ingresos: k.ingresos, ingresosConfirmados: k.ingresos - ingresosEstimados, ingresosEstimados,
     grupos: g, costo: k.costo, costoConfirmado, costoEstimado, costoPendiente, tarjetaSinClasificar: k.tarjetaBandeja,
-    sinGrupo: g.sin_asignar - (k.nat === 'real' ? k.tarjetaBandeja : 0), ingresosSinTarifa,
-    // Rango con fundamento: mínimo si los ingresos estimados sin tarifa documentada no se cobraran;
-    // máximo si los consumos de tarjeta sin clasificar resultaran personales.
-    resultado, rango: { min: resultado - ingresosSinTarifa, max: resultado + Math.max(0, costoPendiente) },
+    sinGrupo: g.sin_asignar - (k.nat === 'real' ? k.tarjetaBandeja : 0), ingresosSinTarifa, dudoso: Math.max(0, dudoso),
+    faltantes: { aguinaldo: aguinaldoFalta, total: aguinaldoFalta },
+    conciliado: { ingresos: k.ingresos ? (k.ingresos - ingresosEstimados) / k.ingresos : null, costos: k.costo ? costoConfirmado / k.costo : null },
+    // Rango en los dos sentidos. Desfavorable: falta incorporar costos (aguinaldo sin cargar) y no se
+    // cobran los ingresos estimados sin tarifa documentada. Favorable: lo dudoso resulta no ser costo de la empresa.
+    resultado, rango: { min: resultado - ingresosSinTarifa - aguinaldoFalta, max: resultado + Math.max(0, dudoso) },
     habitual, fijo: ef.fijo, variable: ef.variable, contribucion: ef.contribucion,
     equilibrioHoras: eq.horasEq, equilibrioFacturacion: eq.facturacionEq, margenSeguridad: eq.margenSeguridad,
     porHora: {
@@ -96,7 +109,10 @@ const V = (v: number, nat: Naturaleza, fuente: string): Valor => ({ v, nat, fuen
  */
 export function unificarResultado<T extends { resultado: MesResultado[]; clientes: ClienteMes[] }>(t: T, calculos: CalculoMes[]): T & { modelo: Record<string, ModeloMes> } {
   const modelo: Record<string, ModeloMes> = {}
-  for (const c of calculos) modelo[c.costo.mes] = modeloDelMes(c)
+  for (const c of calculos) {
+    const ref = calculos.filter((x) => x.costo.mes < c.costo.mes && x.costo.nat === 'real' && x.costo.rubros.aguinaldo > 0).pop()
+    modelo[c.costo.mes] = modeloDelMes(c, ref?.costo.rubros.aguinaldo ?? 0)
+  }
   const resultado = t.resultado.map((r): MesResultado => {
     const m = modelo[r.mes]
     if (!m) return r
