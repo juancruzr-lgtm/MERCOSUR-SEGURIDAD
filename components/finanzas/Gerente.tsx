@@ -10,6 +10,7 @@ import type { MesFlujo } from '@/lib/finanzas/tablero'
 import Tarjetas from './Tarjetas'
 import Efectivo from './Efectivo'
 import Contribucion from './Contribucion'
+import { ComposicionPrecio, EvolucionHora, EMPRESA } from './Hora'
 import AuditoriaCosto, { type FocoAuditoria } from './AuditoriaCosto'
 import { BarrasH, Cascada, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH, type Paso } from './graficos'
 import type { GrupoEconomico } from '@/lib/finanzas/estructura-economica'
@@ -80,16 +81,19 @@ export function useGerente(t: Tablero): GerenteCalc {
 /** Último día del mes (AAAA-MM-DD) de un mes AAAA-MM-01. */
 const finDeMes = (mes: string) => { const [a, m] = mes.slice(0, 7).split('-').map(Number); return `${mes.slice(0, 7)}-${String(new Date(a, m, 0).getDate()).padStart(2, '0')}` }
 
-export default function Gerente({ t, ir }: { t: Tablero; ir?: (d: Destino) => void }) {
+export type { Pestana }
+export default function Gerente({ t, ir, solo, inicial }: { t: Tablero; ir?: (d: Destino) => void; solo?: Pestana[]; inicial?: Pestana }) {
   const { meses, datos, g, error, recargar, valuarSinCosto, setValuar, repartirNoTrabajadas, setRepartir } = useGerente(t)
-  const [pest, setPest] = useState<Pestana>('margen')
+  const [pest0, setPest] = useState<Pestana>(inicial ?? solo?.[0] ?? 'margen')
+  const pest: Pestana = solo && !solo.includes(pest0) ? solo[0] : pest0
 
   if (t.hasta < INICIO) return <Tarjeta><Nota>El tablero del gerente arranca en julio de 2026: elegí un período que lo incluya.</Nota></Tarjeta>
   if (error) return <Tarjeta>{error}</Tarjeta>
   if (!datos || !g) return <Tarjeta>Cargando…</Tarjeta>
 
   const decisiones = bandeja(g)
-  const pestanas: [Pestana, string][] = [['decisiones', `Para decidir (${decisiones.length})`], ['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición de la hora'], ['contribucion', 'Contribución y simulación'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['eventuales', 'Personal y eventuales'], ['detalle', 'Detalle de gastos'], ['tarjetas', 'Gastos con tarjeta'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
+  const todas: [Pestana, string][] = [['decisiones', `Para decidir (${decisiones.length})`], ['horas', 'Horas y evolución'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición de la hora'], ['contribucion', 'Contribución y simulación'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['eventuales', 'Personal y eventuales'], ['detalle', 'Detalle de gastos'], ['tarjetas', 'Gastos con tarjeta'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
+  const pestanas = solo ? todas.filter(([k]) => solo.includes(k)) : todas
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <nav aria-label="Tablero del gerente" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -101,7 +105,7 @@ export default function Gerente({ t, ir }: { t: Tablero; ir?: (d: Destino) => vo
       {pest === 'cobrado' && <Cobrado g={g} />}
       {pest === 'composicion' && <Composicion g={g} />}
       {pest === 'contribucion' && <Contribucion calculos={g.calculos} plazos={g.plazos} antiguedad={g.antiguedad} hoy={datos.hoy} />}
-      {pest === 'margen' && <Margen g={g} flujo={t.flujo} datos={datos} valuar={valuarSinCosto} setValuar={setValuar} repartir={repartirNoTrabajadas} setRepartir={setRepartir} onCambio={recargar} />}
+      {pest === 'margen' && <Margen g={g} ir={ir} flujo={t.flujo} datos={datos} valuar={valuarSinCosto} setValuar={setValuar} repartir={repartirNoTrabajadas} setRepartir={setRepartir} onCambio={recargar} />}
       {pest === 'gastos' && <Gastos g={g} flujo={t.flujo} />}
       {pest === 'eventuales' && <Eventuales g={g} datos={datos} onCambio={recargar} />}
       {pest === 'detalle' && <DetalleGastos meses={meses} />}
@@ -135,8 +139,9 @@ function Horas({ g, meses }: { g: G; meses: string[] }) {
   clientes.sort((a, b) => meses.reduce((s, m) => s + porCli(b, m), 0) - meses.reduce((s, m) => s + porCli(a, m), 0))
   return (
     <div style={{ display: 'grid', gap: 12 }}>
+      <Tarjeta><EvolucionHora calculos={g.calculos} horasFacturadas={fact} /></Tarjeta>
       <Tarjeta>
-        <ColumnasConLinea pregunta="¿Cuántas horas se venden por mes?" nombreColumna="Horas prestadas (turnos)" nombreLinea="Horas facturadas (aprobadas)" fmt={(v) => num(v)}
+        <ColumnasConLinea pregunta="¿Cuántas horas se venden por mes? (incluye el mes en curso programado)" nombreColumna="Horas prestadas (turnos)" nombreLinea="Horas facturadas (aprobadas)" fmt={(v) => num(v)}
           subtitulo="Horas de los turnos, sin reemplazados, anulados ni cancelados. El mes en curso son horas programadas (borde punteado)."
           puntos={meses.map((m) => ({ etiqueta: mesCorto(m), valor: real(tot(m), 'turnos'), linea: fact(m), parcial: progr(m),
             tip: { titulo: mesLargo(m), filas: [{ etiqueta: progr(m) ? 'programadas' : 'prestadas', valor: horasTxt(tot(m)) }, { etiqueta: 'facturadas', valor: horasTxt(fact(m)) }] } }))}
@@ -234,7 +239,7 @@ interface Decision { mes: string; tema: string; detalle: string; impacto: number
   /** Opciones de clasificación. */
   opciones?: string }
 /** Categoría o tratamiento de los movimientos detrás de un costo sin grupo. */
-const movDeSub = (sub: string): Decision['mov'] =>
+export const movDeSub = (sub: string): { categoria?: string; tratamiento?: string } | undefined =>
   /^Proveedores|^Cheques/.test(sub) ? { categoria: 'PROVEEDORES' } : /^Extracciones de efectivo/.test(sub) ? { categoria: 'EFECTIVO' }
   : /^Tarjeta sin resumen/.test(sub) ? { categoria: 'TARJETA DE CRÉDITO' } : /^Sin clasificar/.test(sub) ? { tratamiento: 'bandeja' }
   : /\(sin grupo asignado\)$/.test(sub) ? { categoria: sub.replace(/ \(sin grupo asignado\)$/, '') } : undefined
@@ -382,11 +387,12 @@ function ComposicionHora({ g, c }: { g: G; c: CalculoMes }) {
 }
 
 // ---------------------------------------------------------------- 4. Margen por cliente
-function Margen({ g, flujo, datos, valuar, setValuar, repartir, setRepartir, onCambio }: { g: G; flujo: MesFlujo[]; datos: Datos; valuar: boolean; setValuar: (b: boolean) => void; repartir: boolean; setRepartir: (b: boolean) => void; onCambio: () => void }) {
+function Margen({ g, ir, flujo, datos, valuar, setValuar, repartir, setRepartir, onCambio }: { g: G; ir?: (d: Destino) => void; flujo: MesFlujo[]; datos: Datos; valuar: boolean; setValuar: (b: boolean) => void; repartir: boolean; setRepartir: (b: boolean) => void; onCambio: () => void }) {
   const meses = g.calculos.map((c) => c.costo.mes)
   const [m, setMes] = usarMes(meses, [...g.calculos].reverse().find((c) => c.costo.nat === 'real')?.costo.mes)
   const c = g.calculos.find((x) => x.costo.mes === m)
   const [foco, setFoco] = useState<FocoAuditoria | null>(null)
+  const [cliSel, setCliSel] = useState(EMPRESA)
   if (!c) return <Tarjeta><Nota>Sin meses cerrados con horas en el período.</Nota></Tarjeta>
   const k = c.costo
   const aud = foco ? auditoria(g, c, flujo) : null
@@ -407,14 +413,17 @@ function Margen({ g, flujo, datos, valuar, setValuar, repartir, setRepartir, onC
         </div>
         {k.nat === 'estimado' && <Nota>Este mes no tiene sueldos por persona importados: el costo es {k.fuente}.</Nota>}
         {k.faltan.length > 0 && <Nota>Sin dato en el mes (cuentan 0): {k.faltan.map((r) => RUBROS.find((x) => x.k === r)?.t).join(', ')}.</Nota>}
-        <BarrasH pregunta={`¿Cuánto se le gana a cada cliente por hora en ${mesLargo(m)}?`} subtitulo="Margen por hora = (ingresos − costo directo − costo indirecto) ÷ horas prestadas." filas={filas} fmt={pesos0}
-          tabla={{ columnas: ['Cliente', 'Margen por hora'], filas: filas.map((f) => [f.etiqueta, pesos0(f.valor.v!)]) }} />
+        <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(440px, 1fr))', alignItems: 'start' }}>
+          <BarrasH pregunta={`¿Cuánto se le gana a cada cliente por hora en ${mesLargo(m)}?`} subtitulo="Margen por hora = (ingresos − costo directo − costo indirecto) ÷ horas prestadas. Elegí un cliente en la composición de al lado." filas={filas} fmt={pesos0} anchoEtiqueta={210}
+            tabla={{ columnas: ['Cliente', 'Margen por hora'], filas: filas.map((f) => [f.etiqueta, pesos0(f.valor.v!)]) }} />
+          <ComposicionPrecio c={c} cliente={cliSel} setCliente={setCliSel} datos={{ costos: datos.costos, nombres: datos.nombresConciliacion ?? {} }} ir={ir} />
+        </div>
         <TablaScroll>
           <table className="table" style={{ fontSize: 12 }}>
             <thead><tr><th>Cliente</th><th style={R}>Horas</th><th style={R}>Facturado</th><th style={R}>Ajuste</th><th style={R}>A facturar (est.)</th><th style={R}>Precio/h</th><th style={R}>Directo/h</th><th style={R}>Indirecto/h</th><th style={R}>Costo/h</th><th style={R}>Margen/h</th><th style={R}>Margen</th><th style={R}>%</th></tr></thead>
             <tbody>
               {c.clientes.map((x) => (
-                <tr key={x.cliente}><td>{x.cliente}</td><td style={R}>{num(x.horas)}</td><td style={R}>{mpesos(x.facturado)}</td><td style={R}>{x.ajuste ? mpesos(x.ajuste) : '—'}</td><td style={R}>{x.aFacturar ? <>{mpesos(x.aFacturar)} <Sello nat="estimado" /></> : '—'}</td>
+                <tr key={x.cliente}><td><Abrir onClick={() => setCliSel(x.cliente)}>{x.cliente}</Abrir></td><td style={R}>{num(x.horas)}</td><td style={R}>{mpesos(x.facturado)}</td><td style={R}>{x.ajuste ? mpesos(x.ajuste) : '—'}</td><td style={R}>{x.aFacturar ? <>{mpesos(x.aFacturar)} <Sello nat="estimado" /></> : '—'}</td>
                   <td style={R}>{h0(x.precioHora)}</td><td style={R}>{x.horas ? pesos0(x.directo / x.horas) : '—'}</td><td style={R}>{x.horas ? pesos0(x.indirecto / x.horas) : '—'}</td>
                   <td style={R}>{h0(x.costoHora)}</td><td style={{ ...R, color: (x.margenHora ?? 0) < 0 ? C.rojo : undefined }}><b>{h0(x.margenHora)}</b></td>
                   <td style={{ ...R, color: x.margen < 0 ? C.rojo : undefined }}>{mpesos(x.margen)}</td><td style={R}>{pct(x.margenPct)}</td></tr>))}

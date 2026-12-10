@@ -273,7 +273,7 @@ export async function GET(req: NextRequest) {
       .map(({ r, uid }) => ({ mes: r.mes, usuario_id: uid, neto_c: Math.round(r.neto * 100), imponible_c: Math.round(r.imponible * 100), horas: uid ? horasDe.get(`${r.mes}|${uid}`) ?? 0 : 0 }))
     // Nombres sólo de quienes aparecen en la conciliación.
     const nombresConciliacion: Record<string, string> = {}
-    for (const uid of [...pagosLaborales.map((p) => p.usuario_id), ...recibosFuera.map((r) => r.usuario_id), ...costos.filter((c: any) => c.bloque === 'vigilador').map((c: any) => c.usuario_id)]) { const x = uid ? persona.get(uid) : null; if (uid && x) nombresConciliacion[uid] = `${x.apellido} ${x.nombre}`.trim() }
+    for (const uid of [...pagosLaborales.map((p) => p.usuario_id), ...recibosFuera.map((r) => r.usuario_id), ...costos.map((c: any) => c.usuario_id)]) { const x = uid ? persona.get(uid) : null; if (uid && x) nombresConciliacion[uid] = `${x.apellido} ${x.nombre}`.trim() }
     const socioDe = new Map(asignados.map((a: any) => [a.movimiento_id, a.socio_id]))
     const nombreSocio = new Map(socios.map((s: any) => [s.id, s.nombre]))
     const NC = new Set([3, 8, 203, 13, 53, 113])
