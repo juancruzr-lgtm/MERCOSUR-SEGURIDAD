@@ -9,6 +9,8 @@ import { fetchPaginado } from '@/lib/fetch-paginado'
 import { huella, SinClave } from '@/lib/finanzas/cifrado'
 import { CAT_EVENTUALES, GASTOS_ANUALES, horasTurno, hoyArgentina, esPagoAPersonal, leerDetalleEventual, conciliarLaborales, type PagoBancoPersona } from '@/lib/finanzas/gerente'
 import { ESTRUCTURA } from '@/lib/finanzas/tablero'
+import { esExtraordinario, grupoDe, type LineaGrupo } from '@/lib/finanzas/estructura-economica'
+import { NO_COSTO } from '@/lib/finanzas/tarjetas'
 import { cargarTarjetas, cifrador } from '@/lib/finanzas/servidor'
 import { tarjetaPorMes } from '@/lib/finanzas/tarjetas'
 
@@ -26,6 +28,8 @@ export async function GET(req: NextRequest) {
   const hasta = `${(p.get('hasta') ?? hoyArgentina().slice(0, 7)).slice(0, 7)}-01`
   const finHasta = new Date(Date.parse(hasta) + 32 * 864e5).toISOString().slice(0, 8) + '01'
   // Los pagos de un período pueden llegar hasta ~2 meses después (eventuales).
+  // Historia para detectar gastos extraordinarios (sin pagos al mismo beneficiario en 180 días).
+  const historia = new Date(Date.parse(desde) - 200 * 864e5).toISOString().slice(0, 10)
   const finPagos = new Date(Date.parse(finHasta) + 75 * 864e5).toISOString().slice(0, 10)
   const db = c.db
   const avisos: string[] = []
@@ -71,8 +75,8 @@ export async function GET(req: NextRequest) {
         .is('anulado_at', null).gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
       opcional('la facturación', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes').select('cliente_id, receptor_nombre, tipo, fecha_emision, total_c')
         .eq('ambiente', 'produccion').is('archivado_at', null).gte('fecha_emision', desde).lt('fecha_emision', finHasta).order('id').range(a, b))),
-      opcional('las tarifas por hora de remito', () => fetchPaginado<any>((a, b) => db.from('fact_tarifas').select('contrato_id, precio, tratamiento_iva, alicuota_iva, vigencia_desde, vigencia_hasta')
-        .eq('concepto', 'hora_remito').order('id').range(a, b))),
+      opcional('las tarifas por hora de remito', () => fetchPaginado<any>((a, b) => db.from('fact_tarifas').select('contrato_id, concepto, precio, tratamiento_iva, alicuota_iva, vigencia_desde, vigencia_hasta')
+        .in('concepto', ['hora_remito', 'hora', 'hora_diurna', 'hora_nocturna', 'abono']).order('id').range(a, b))),
       opcional('los ajustes de ingreso', () => fetchPaginado<any>((a, b) => db.from('fin_ingreso_ajuste').select('id, mes, cliente_id, importe_c, motivo')
         .gte('mes', desde).lt('mes', finHasta).order('id').range(a, b))),
       opcional('los gastos personales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, detalle, importe_c, tratamiento')
@@ -101,14 +105,26 @@ export async function GET(req: NextRequest) {
 
     // Todos los egresos de ambos bancos que pueden ser pagos a personas (para la conciliación laboral).
     const egresos = await opcional('los pagos a personas', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, importe_c, categoria, detalle, estado, tratamiento, cuit_hmac, contraparte_cifrada')
-      .lt('importe_c', 0).gte('fecha', desde).lt('fecha', finPagos).order('id').range(a, b)))
+      .lt('importe_c', 0).gte('fecha', historia).lt('fecha', finPagos).order('id').range(a, b)))
 
     // Tarjetas: pagos vinculados (mes del débito) y consumos del ciclo, sin descifrar comercios.
     let tarjeta: { pagos: { mes: string; importe_c: number }[]; consumos: ReturnType<typeof tarjetaPorMes> } | undefined
     const personalesTarjeta: any[] = []
+    const consumosGrupo: LineaGrupo[] = []
     try {
       const tj = await cargarTarjetas(db, null)
-      tarjeta = { pagos: tj.pv.filter((x) => x.fecha).map((x) => ({ mes: mesDe(x.fecha), importe_c: x.importe_c })), consumos: tarjetaPorMes(tj.valuados) }
+      tarjeta = { pagos: tj.pv.filter((x) => x.fecha).map((x) => ({ id: x.movimiento_id, mes: mesDe(x.fecha), importe_c: x.importe_c })), consumos: tarjetaPorMes(tj.valuados) }
+      // Consumos de la empresa por grupo económico (sin comercios en la respuesta).
+      const cg = new Map<string, LineaGrupo>()
+      for (const x of tj.valuados) {
+        if (x.mes < desde || x.mes >= finHasta || x.tratamiento === 'personal' || x.tratamiento === 'socio') continue
+        if (x.tratamiento === 'operativo' && NO_COSTO.includes(x.categoria ?? '')) continue
+        const gr = x.tratamiento === 'bandeja' ? { grupo: 'sin_asignar' as const, sub: 'Consumos de tarjeta sin clasificar' } : grupoDe({ categoria: x.categoria, detalle: x.detalle, comercio: x.comercio, tratamiento: x.tratamiento })
+        const kk = `${x.mes}|${gr.grupo}|${gr.sub}`
+        const y = cg.get(kk) ?? { mes: x.mes, origen: 'tarjeta' as const, grupo: gr.grupo, sub: gr.sub, importe_c: 0 }
+        y.importe_c += x.pesos_c; cg.set(kk, y)
+      }
+      consumosGrupo.push(...Array.from(cg.values()))
       const nombreSoc = new Map(socios.map((s: any) => [s.id, s.nombre]))
       const g = new Map<string, any>()
       for (const x of tj.valuados) {
@@ -159,6 +175,7 @@ export async function GET(req: NextRequest) {
     const NO_GASTO = new Set(['inversion', 'traspaso_propio', 'reverso', 'personal', 'socio'])
     const pagosPersona: PagoBancoPersona[] = []
     for (const m of egresos as any[]) {
+      if (m.fecha < desde) continue
       if (EXCLUIR.has(m.categoria ?? '') || NO_GASTO.has(m.tratamiento ?? '')) continue
       let uid: string | null = m.cuit_hmac ? porHuella.get(m.cuit_hmac) ?? null : null
       let por: 'cuil' | 'nombre' = 'cuil'
@@ -169,6 +186,21 @@ export async function GET(req: NextRequest) {
         if (hits.length === 1) { uid = hits[0].id; por = 'nombre' }
       }
       if (uid) pagosPersona.push({ detalle: m.detalle ?? null, id: m.id, fecha: m.fecha, importe_c: -Number(m.importe_c), categoria: m.categoria ?? null, bandeja: m.estado === 'bandeja', usuario_id: uid, por })
+    }
+    // Estructura por grupo económico: egresos de las categorías de estructura (sin nombres en la respuesta).
+    const previos = new Map<string, string[]>()
+    for (const m of egresos as any[]) if (m.cuit_hmac) { const l = previos.get(m.cuit_hmac) ?? []; l.push(m.fecha); previos.set(m.cuit_hmac, l) }
+    const lineasEstructura: LineaGrupo[] = []
+    for (const m of egresos as any[]) {
+      if (m.fecha < desde || m.fecha >= finHasta || m.estado === 'bandeja' || m.tratamiento !== 'operativo' || !ESTRUCTURA.includes(m.categoria ?? '')) continue
+      let gr = grupoDe({ categoria: m.categoria, detalle: m.detalle, tratamiento: m.tratamiento })
+      const imp = -Number(m.importe_c)
+      if (m.cuit_hmac) {
+        const desde180 = new Date(Date.parse(m.fecha) - 180 * 864e5).toISOString().slice(0, 10)
+        const ant = (previos.get(m.cuit_hmac) ?? []).filter((f) => f < m.fecha && f >= desde180).length
+        if (esExtraordinario(imp, ant, gr.grupo)) gr = { grupo: 'extraordinario', sub: `${gr.sub === 'Proveedores sin grupo asignado' ? 'Compra' : gr.sub} sin antecedentes de pago (extraordinario)` }
+      }
+      lineasEstructura.push({ id: m.id, mes: mesDe(m.fecha), origen: 'banco', grupo: gr.grupo, sub: gr.sub, importe_c: imp })
     }
     const pagosLaborales = conciliarLaborales(pagosPersona, liquidados, new Set(eventualesPersonas.map((p) => `${p.mes}|${p.usuario_id}`)))
     // Candidatos a pago de eventual: pagos a la persona imputables a un período en que fue eventual.
@@ -215,7 +247,10 @@ export async function GET(req: NextRequest) {
       ],
       facturas: facturas.map((x: any) => ({ mes: mesDe(x.fecha_emision), cliente: cli(x.cliente_id, x.receptor_nombre), total_c: (NC.has(x.tipo) ? -1 : 1) * Math.abs(Number(x.total_c ?? 0)) })),
       // Clientes que se cobran por horas × precio del remito (la factura es una parte; el resto va en remito).
-      preciosRemito: tarifasRemito.map((x: any) => ({ cliente: cliDeContrato.get(x.contrato_id) ?? 'Sin cliente', desde: x.vigencia_desde, hasta: x.vigencia_hasta ?? null,
+      // Tarifas normales vigentes (sin feriados ni adicionales): para estimar lo que falta facturar.
+      tarifas: tarifasRemito.filter((x: any) => x.concepto !== 'hora_remito').map((x: any) => ({ cliente: cliDeContrato.get(x.contrato_id) ?? 'Sin cliente', concepto: x.concepto, desde: x.vigencia_desde, hasta: x.vigencia_hasta ?? null,
+        precio_c: Math.round(Number(x.precio) * 100 / (x.tratamiento_iva === 'incluido' ? 1 + Number(x.alicuota_iva ?? 0) / 100 : 1)) })),
+      preciosRemito: tarifasRemito.filter((x: any) => x.concepto === 'hora_remito').map((x: any) => ({ cliente: cliDeContrato.get(x.contrato_id) ?? 'Sin cliente', desde: x.vigencia_desde, hasta: x.vigencia_hasta ?? null,
         precio_c: Math.round(Number(x.precio) * 100 / (x.tratamiento_iva === 'incluido' ? 1 + Number(x.alicuota_iva ?? 0) / 100 : 1)) })),
       // Sólo id, mes e importe: los nombres se comparan acá y no viajan.
       anuales: anuales.filter((x: any) => GASTOS_ANUALES.some((g) => g.categoria === x.categoria && g.detalle === x.detalle)).map((x: any) => ({ mes: mesDe(x.fecha), detalle: x.detalle, importe_c: Number(x.importe_c) })),
@@ -223,7 +258,7 @@ export async function GET(req: NextRequest) {
       // Se restan de la estructura sólo los pagos con costo laboral ya contado (liquidación o estimado de eventual).
       pagosPersonal: pagosLaborales.filter((x) => x.tipo !== 'sin_costo_laboral' && !x.bandeja && x.categoria && ESTRUCTURA.includes(x.categoria))
         .map((x) => ({ id: x.id, mes: x.mesPago, importe_c: -x.importe_c })),
-      pagosLaborales, nombresConciliacion, recibosFuera,
+      pagosLaborales, nombresConciliacion, recibosFuera, lineasEstructura, consumosGrupo,
       ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),
       personales: [...personales.map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), detalle: x.detalle ?? '', importe_c: Number(x.importe_c), tratamiento: x.tratamiento,
         socio: socioDe.has(x.id) ? nombreSocio.get(socioDe.get(x.id)) ?? null : null, fuente: 'banco' })), ...personalesTarjeta],

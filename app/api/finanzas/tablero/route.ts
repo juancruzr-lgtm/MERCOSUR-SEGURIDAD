@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
     const emisionHasta = new Date(Date.parse(finHasta) + 62 * 864e5).toISOString().slice(0, 10)
     const [comps, cargos, aprob, horasHist, periodos] = await Promise.all([
       opcional('la facturación', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes')
-        .select('tipo, neto_c, total_c, servicio_desde, servicio_hasta, fecha_emision, fact_clientes(razon_social), receptor_nombre')
+        .select('tipo, neto_c, total_c, servicio_desde, servicio_hasta, fecha_emision, prefactura_id, fact_clientes(razon_social), receptor_nombre')
         .eq('ambiente', 'produccion').is('archivado_at', null).gte('fecha_emision', emisionDesde).lt('fecha_emision', emisionHasta).order('id').range(a, b))),
       opcional('los remitos', () => fetchPaginado<any>((a, b) => db.from('fact_cargos').select('fecha, periodo, importe_c, fact_clientes(razon_social)')
         .is('anulado_at', null).gte('fecha', emisionDesde).lt('fecha', emisionHasta).order('id').range(a, b))),
@@ -68,6 +68,21 @@ export async function GET(req: NextRequest) {
     // Gastos personales de la familia: detalle por mes (van fuera del operativo, a la vista).
     const pers = await opcional('el detalle de gastos personales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('fecha, detalle, importe_c')
       .eq('tratamiento', 'personal').neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b)))
+    // Período documentado en la prefactura (facturas emitidas desde la app o vinculadas): mes del
+    // anticipo si la factura es anticipada; si no, el mes de la prefactura. Sólo si no hay período
+    // de servicio en el comprobante; la última opción sigue siendo «mes anterior a la emisión».
+    const idsPref = Array.from(new Set(comps.map((x: any) => x.prefactura_id).filter(Boolean)))
+    const prefs = idsPref.length ? await opcional('los períodos de las prefacturas', () => fetchPaginado<any>((a, b) => db.from('fact_prefacturas').select('id, periodo_mes, lineas').in('id', idsPref).order('id').range(a, b))) : []
+    const mesPref = new Map<string, string>()
+    for (const p of prefs as any[]) {
+      const ant = Array.isArray(p.lineas) ? p.lineas.map((l: any) => l?.anticipoMes).find((x: any) => /^\d{4}-\d{2}/.test(String(x ?? ''))) : null
+      const m = ant ?? p.periodo_mes
+      if (/^\d{4}-\d{2}/.test(String(m ?? ''))) mesPref.set(p.id, `${String(m).slice(0, 7)}-01`)
+    }
+    const mesComprobante = (x: any): { mes: string; fuente: 'servicio' | 'prefactura' | 'deducido' } =>
+      x.servicio_desde ? { mes: mesDe(centroPeriodo(x.servicio_desde, x.servicio_hasta))!, fuente: 'servicio' }
+        : x.prefactura_id && mesPref.has(x.prefactura_id) ? { mes: mesPref.get(x.prefactura_id)!, fuente: 'prefactura' }
+          : { mes: mesAnterior(mesDe(x.fecha_emision)!), fuente: 'deducido' }
     const entrada: Entrada = {
       cobertura,
       personalDetalle: pers.map((x: any) => ({ mes: mesDe(x.fecha)!, detalle: x.detalle ?? '', total_c: Number(x.importe_c) })),
@@ -75,7 +90,7 @@ export async function GET(req: NextRequest) {
       historico: historico.map((h: any) => ({ ...h, mes: mesDe(h.mes)!, valor_c: Number(h.valor_c) })),
       parametros: parametros.map((x: any) => ({ mes: mesDe(x.mes)!, clave: x.clave, valor: Number(x.valor), naturaleza: x.naturaleza })),
       facturacionAbiertaDesde: mesDe(new Date(Date.now() - 10 * 864e5).toISOString())!,
-      comprobantes: comps.map((x: any) => ({ mes: x.servicio_desde ? mesDe(centroPeriodo(x.servicio_desde, x.servicio_hasta))! : mesAnterior(mesDe(x.fecha_emision)!), deducido: !x.servicio_desde, cliente: x.fact_clientes ? cli(x.fact_clientes) : (x.receptor_nombre ?? 'Sin cliente'), tipo: x.tipo, neto_c: Number(x.neto_c ?? 0), total_c: Number(x.total_c ?? 0) })),
+      comprobantes: comps.map((x: any) => { const mc = mesComprobante(x); return { mes: mc.mes, deducido: mc.fuente === 'deducido', cliente: x.fact_clientes ? cli(x.fact_clientes) : (x.receptor_nombre ?? 'Sin cliente'), tipo: x.tipo, neto_c: Number(x.neto_c ?? 0), total_c: Number(x.total_c ?? 0) } }),
       remitos: cargos.map((x: any) => ({ mes: mesDe(/^\d{4}-\d{2}/.test(x.periodo ?? '') ? x.periodo : x.fecha)!, cliente: cli(x.fact_clientes), importe_c: Number(x.importe_c) })),
       horasCliente: aprob.map((x: any) => ({ mes: mesDe(x.periodo_desde)!, cliente: cli(x.fact_contratos?.fact_clientes), horas: Number(x.minutos_facturar ?? x.minutos_aprobados ?? 0) / 60 })),
       horasMes: horasHist.map((x: any) => ({ mes: mesDe(x.mes)!, horas: Number(x.horas_total) })),

@@ -9,14 +9,16 @@ import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo
 import type { MesFlujo } from '@/lib/finanzas/tablero'
 import Tarjetas from './Tarjetas'
 import AuditoriaCosto, { type FocoAuditoria } from './AuditoriaCosto'
-import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH } from './graficos'
+import { BarrasH, Cascada, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH, type Paso } from './graficos'
+import type { GrupoEconomico } from '@/lib/finanzas/estructura-economica'
+import { equilibrioDelMes, totalesGrupo } from '@/lib/finanzas/gerente'
 import {
   RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
   type AjusteIngreso, type CalculoMes, type CobroMes, type CostoPersona, type FacturaMes, type FilaCostoLeida, type GastoMes,
   type HoraFacturada, type HoraTurno, type Personal, precioEquilibrio, auditoriaCosto, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal, type GastoAnual, type PagoEventual, type PagoLaboral, detalleEventual, leerDetalleEventual, CAT_EVENTUALES } from '@/lib/finanzas/gerente'
 
 const INICIO = '2026-07-01'
-type Pestana = 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'eventuales' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
+type Pestana = 'decisiones' | 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'eventuales' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
 interface Datos {
   desde: string; hasta: string; hoy: string; avisos: string[]; origenes: string[]; plazos: Record<string, number>
   socios: { id: string; nombre: string }[]; clientes: { id: string; nombre: string }[]
@@ -71,13 +73,15 @@ export default function Gerente({ t }: { t: Tablero }) {
   if (error) return <Tarjeta>{error}</Tarjeta>
   if (!datos || !g) return <Tarjeta>Cargando…</Tarjeta>
 
-  const pestanas: [Pestana, string][] = [['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['eventuales', 'Personal y eventuales'], ['detalle', 'Detalle de gastos'], ['tarjetas', 'Gastos con tarjeta'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
+  const decisiones = bandeja(g)
+  const pestanas: [Pestana, string][] = [['decisiones', `Para decidir (${decisiones.length})`], ['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición de la hora'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['eventuales', 'Personal y eventuales'], ['detalle', 'Detalle de gastos'], ['tarjetas', 'Gastos con tarjeta'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <nav aria-label="Tablero del gerente" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         {pestanas.map(([k, txt]) => <button key={k} className={pest === k ? 'btn btn-primary' : 'btn'} aria-current={pest === k ? 'page' : undefined} onClick={() => setPest(k)}>{txt}</button>)}
       </nav>
       {datos.avisos.length > 0 && <Nota>{datos.avisos.join(' · ')}</Nota>}
+      {pest === 'decisiones' && <Bandeja items={decisiones} irA={setPest} />}
       {pest === 'horas' && <Horas g={g} meses={meses} />}
       {pest === 'cobrado' && <Cobrado g={g} />}
       {pest === 'composicion' && <Composicion g={g} />}
@@ -183,6 +187,9 @@ function Composicion({ g }: { g: G }) {
     <div style={{ display: 'grid', gap: 12 }}>
       <Tarjeta>
         <SelMes meses={meses} mes={m} setMes={setMes} />
+        <ComposicionHora g={g} c={c} />
+      </Tarjeta>
+      <Tarjeta>
         <Torta pregunta={`¿Cómo se componen las ventas de ${mesLargo(m)}?`} subtitulo={`Participación de cada cliente en ${mpesos(tot)} (facturación + remitos + ajustes + a facturar estimado).`} porciones={porciones}
           tabla={{ columnas: ['Cliente', '% facturado', '% horas', 'Ingresos'], filas: c.clientes.map((x) => [x.cliente, pct(tot ? x.ingresos / tot : null), pct(th ? x.horas / th : null), mpesos(x.ingresos)]) }} />
       </Tarjeta>
@@ -195,6 +202,129 @@ function Composicion({ g }: { g: G }) {
           </table>
         </TablaScroll>
       </Tarjeta>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------- Bandeja única de decisiones
+// Sólo lo que requiere una decisión del titular, con su impacto. Nada sobre gastos familiares,
+// socios, aguinaldo ni DReI. Lo que el sistema puede resolver solo no aparece acá.
+interface Decision { mes: string; tema: string; detalle: string; impacto: number; donde: Pestana; nat: 'pendiente' | 'estimado' | 'provisionado' }
+function bandeja(g: G): Decision[] {
+  const out: Decision[] = []
+  for (const { costo: k } of g.calculos) {
+    if (k.nat !== 'real') continue
+    const sa = k.grupos.filter((x) => x.grupo === 'sin_asignar' && !/^Diferencia/.test(x.sub))
+    for (const x of sa.filter((y) => y.importe >= 100_000_00)) out.push({ mes: k.mes, tema: 'Costo sin grupo asignado', detalle: `${x.sub}: definir si es operativo, administrativo o extraordinario (se reclasifica en Gastos; ya cuenta en el costo)`, impacto: x.importe, donde: 'detalle', nat: 'pendiente' })
+    const dif = k.grupos.find((x) => /^Diferencia/.test(x.sub))
+    if (dif && Math.abs(dif.importe) >= 100_000_00) out.push({ mes: k.mes, tema: 'Estructura sin egreso que la explique', detalle: 'diferencia entre la estructura del resultado y los egresos del mes (revisar en la auditoría del costo)', impacto: dif.importe, donde: 'margen', nat: 'pendiente' })
+    for (const r of k.revisionIngresos.filter((x) => x.tipo === 'desvio_tarifa')) out.push({ mes: k.mes, tema: 'Facturado lejos de la tarifa vigente', detalle: `${r.cliente}: ${r.desvio! > 0 ? '+' : ''}${Math.round(r.desvio! * 100)} % contra horas × tarifa normal. Puede ser una factura de otro período (anticipada o atrasada), feriados o adicionales: confirmar el período del comprobante`, impacto: r.importe, donde: 'cobrado', nat: 'pendiente' })
+    const ant = k.revisionIngresos.filter((x) => x.tipo === 'estimado' && x.base === 'precio_anterior')
+    if (ant.length) out.push({ mes: k.mes, tema: 'Ingresos estimados sin tarifa cargada', detalle: `${ant.map((x) => x.cliente).join(', ')}: sin factura del mes ni tarifa vigente; se usa el precio del último mes facturado`, impacto: ant.reduce((a, x) => a + x.importe, 0), donde: 'cobrado', nat: 'estimado' })
+    const est = k.eventuales.filter((x) => x.estado === 'estimado')
+    if (est.length) out.push({ mes: k.mes, tema: 'Eventuales sin pago identificado', detalle: `${est.length} persona(s) con turnos y sin liquidación ni pago confirmado: se estima al costo medio. Confirmar el pago en «Personal y eventuales»`, impacto: est.reduce((a, x) => a + x.costo, 0), donde: 'eventuales', nat: 'estimado' })
+    if (k.laborales.nSinCosto) out.push({ mes: k.mes, tema: 'Transferencias a personal sin costo asignado', detalle: `${k.laborales.nSinCosto} pago(s) a personas del padrón que no concilian con liquidación ni eventual`, impacto: k.laborales.sinCosto, donde: 'eventuales', nat: 'pendiente' })
+    if (k.recibosFuera.neto > 0) out.push({ mes: k.mes, tema: 'Recibos del estudio fuera de la planilla', detalle: `${k.recibosFuera.n} recibo(s): definir si son costo del mes (liquidaciones finales, ajustes)`, impacto: k.recibosFuera.neto, donde: 'eventuales', nat: 'pendiente' })
+    if (k.noTrabajadas.n && !k.noTrabajadas.aplicado) out.push({ mes: k.mes, tema: 'Sueldo de horas no trabajadas', detalle: `${k.noTrabajadas.n} vigilador(es) cobran el mes con pocas horas (vacaciones, licencias, jornadas cortas). Hoy pesa en sus clientes; se puede repartir entre todos (no cambia el total)`, impacto: k.noTrabajadas.exceso, donde: 'margen', nat: 'pendiente' })
+    if (k.tasaCargasNat !== 'real') out.push({ mes: k.mes, tema: 'F.931 del mes sin cargar', detalle: 'las cargas sociales se provisionan con la tasa vigente hasta cargar el F.931 real', impacto: k.rubros.cargas_vig, donde: 'costos', nat: 'provisionado' })
+    if (k.tarjetaBandeja >= 100_000_00) out.push({ mes: k.mes, tema: 'Consumos de tarjeta sin clasificar', detalle: 'cuentan como costo de la empresa hasta clasificarlos (empresa / personal / socio)', impacto: k.tarjetaBandeja, donde: 'tarjetas', nat: 'pendiente' })
+  }
+  return out.sort((a, b) => Math.abs(b.impacto) - Math.abs(a.impacto))
+}
+function Bandeja({ items, irA }: { items: Decision[]; irA: (p: Pestana) => void }) {
+  const total = items.filter((x) => x.nat === 'pendiente').reduce((a, x) => a + Math.abs(x.impacto), 0)
+  return (
+    <Tarjeta>
+      <b>Para decidir</b>
+      <Nota>Una sola bandeja: sólo lo que necesita tu decisión, ordenado por impacto. Lo pendiente ya cuenta en los números con su naturaleza; decidir cambia la clasificación, no esconde costos. Impacto potencial de lo pendiente: {mpesos(total)}.</Nota>
+      {!items.length ? <Nota>No hay decisiones pendientes en el período.</Nota> : (
+        <TablaScroll>
+          <table className="table" style={{ fontSize: 12 }}>
+            <thead><tr><th>Mes</th><th>Tema</th><th>Qué hay que decidir</th><th>Naturaleza</th><th style={R}>Impacto</th><th /></tr></thead>
+            <tbody>{items.map((x, i) => <tr key={i}><td>{mesCorto(x.mes)}</td><td>{x.tema}</td><td>{x.detalle}</td><td>{x.nat}</td><td style={R}>{mpesos(x.impacto)}</td><td><Abrir onClick={() => irA(x.donde)}>Ver</Abrir></td></tr>)}</tbody>
+          </table>
+        </TablaScroll>
+      )}
+    </Tarjeta>
+  )
+}
+
+// Cada peso del precio de una hora: grupos económicos A–E (el costo sin grupo se ve aparte, nunca se esconde).
+function ComposicionHora({ g, c }: { g: G; c: CalculoMes }) {
+  const [abierto, setAbierto] = useState<string | null>(null)
+  const [margenObj, setMargenObj] = useState(15)
+  const k = c.costo, h = k.horas
+  const conceptos = (kk: CalculoMes['costo']) => {
+    const t = totalesGrupo(kk.grupos), hh = kk.horas || 0
+    const ph = (v: number) => (hh ? v / hh : null)
+    const total = kk.costo, res = kk.ingresos - total
+    return [
+      { id: 'precio', t: 'Precio efectivo por hora (sin IVA)', v: kk.ingresos, h: ph(kk.ingresos), grupos: [] as GrupoEconomico[] },
+      { id: 'directo', t: 'A · Costo operativo directo', v: t.directo, h: ph(t.directo), grupos: ['directo'] as GrupoEconomico[] },
+      { id: 'indirecto', t: 'B · Costo operativo indirecto', v: t.indirecto, h: ph(t.indirecto), grupos: ['indirecto'] as GrupoEconomico[] },
+      { id: 'operativo', t: 'Costo operativo completo (A + B)', v: t.directo + t.indirecto, h: ph(t.directo + t.indirecto), grupos: [] as GrupoEconomico[] },
+      { id: 'administrativo', t: 'C · Costo administrativo', v: t.administrativo, h: ph(t.administrativo), grupos: ['administrativo'] as GrupoEconomico[] },
+      { id: 'fiscal', t: 'D · Costo fiscal y financiero', v: t.fiscal, h: ph(t.fiscal), grupos: ['fiscal'] as GrupoEconomico[] },
+      { id: 'extraordinario', t: 'E · Gastos extraordinarios', v: t.extraordinario, h: ph(t.extraordinario), grupos: ['extraordinario'] as GrupoEconomico[] },
+      { id: 'sin_asignar', t: 'Costo sin grupo asignado (pendiente)', v: t.sin_asignar, h: ph(t.sin_asignar), grupos: ['sin_asignar'] as GrupoEconomico[] },
+      { id: 'total', t: 'Costo total por hora', v: total, h: ph(total), grupos: [] as GrupoEconomico[] },
+      { id: 'resultado', t: 'Resultado por hora', v: res, h: ph(res), grupos: [] as GrupoEconomico[] },
+      { id: 'margen', t: 'Margen sobre ventas', v: res, h: null, grupos: [] as GrupoEconomico[] },
+    ]
+  }
+  const cs = conceptos(k)
+  const acum = g.calculos.map((x) => conceptos(x.costo))
+  const acumV = (i: number) => acum.reduce((a, x) => a + x[i].v, 0)
+  const acumH = g.calculos.reduce((a, x) => a + x.costo.horas, 0)
+  const nat = k.nat === 'real' ? 'real' : 'estimado'
+  const pasos: Paso[] = cs.filter((x) => ['precio', 'directo', 'indirecto', 'administrativo', 'fiscal', 'extraordinario', 'sin_asignar', 'resultado'].includes(x.id) && (x.id === 'precio' || x.id === 'resultado' || Math.abs(x.h ?? 0) >= 1)).map((x) => ({
+    etiqueta: x.t.replace(/^([A-E]) · /, '$1 ').replace('Precio efectivo por hora (sin IVA)', 'Precio').replace('Costo sin grupo asignado (pendiente)', 'Sin asignar').replace('Resultado por hora', 'Resultado'),
+    valor: { v: x.h ?? 0, nat: x.id === 'sin_asignar' ? 'falta' : nat, fuente: k.fuente },
+    tipo: x.id === 'precio' || x.id === 'resultado' ? 'total' as const : 'baja' as const,
+    tip: { titulo: x.t, filas: [{ etiqueta: 'por hora', valor: h0(x.h) }, { etiqueta: 'en el mes', valor: mpesos(x.v) }, { etiqueta: 'de las ventas', valor: pct(k.ingresos ? x.v / k.ingresos : null) }] },
+  }))
+  const eq = equilibrioDelMes(k)
+  const pend = cs.find((x) => x.id === 'sin_asignar')!.v
+  const subs = (gr: GrupoEconomico[]) => k.grupos.filter((x) => gr.includes(x.grupo)).sort((a, b) => b.importe - a.importe)
+  const NAT: Record<string, string> = { real: 'real', estimado: 'estimado', provisionado: 'provisionado', pendiente: 'pendiente' }
+  return (
+    <div style={{ display: 'grid', gap: 10 }}>
+      <Cascada pregunta={`¿Cómo se reparte cada peso del precio de una hora en ${mesLargo(k.mes)}?`}
+        subtitulo={<>Base: {horasTxt(h)} de turnos (horas prestadas). El costo sin grupo asignado ({mpesos(pend)}) cuenta en el total y se muestra aparte hasta clasificarlo.{k.nat !== 'real' ? ' Mes estimado.' : ''}</>}
+        fmt={pesos0} pasos={pasos} tabla={{ columnas: ['Concepto', '$/h'], filas: pasos.map((p) => [p.etiqueta, h0(p.valor.v)]) }} />
+      <TablaScroll>
+        <table className="table" style={{ fontSize: 12 }}>
+          <thead><tr><th>Concepto</th><th style={R}>{mesCorto(k.mes)}</th><th style={R}>$/h</th><th style={R}>% ventas</th><th style={R}>Acumulado del período</th><th style={R}>$/h acumulado</th>{g.calculos.map((x) => <th key={x.costo.mes} style={R}>$/h {mesCorto(x.costo.mes)}</th>)}</tr></thead>
+          <tbody>{cs.map((x, i) => {
+            const ab = abierto === x.id && x.grupos.length > 0
+            const fuerte = ['precio', 'operativo', 'total', 'resultado', 'margen'].includes(x.id)
+            return [
+              <tr key={x.id} style={fuerte ? { fontWeight: 600 } : undefined}>
+                <td>{x.grupos.length ? <Abrir onClick={() => setAbierto(ab ? null : x.id)}>{ab ? '▾ ' : '▸ '}{x.t}</Abrir> : x.t}</td>
+                {x.id === 'margen' ? <><td style={R}>{pct(k.ingresos ? x.v / k.ingresos : null)}</td><td /><td /><td style={R}>{pct(acumV(0) ? acumV(i) / acumV(0) : null)}</td><td />{acum.map((a, j) => <td key={j} style={R}>{pct(a[0].v ? a[i].v / a[0].v : null)}</td>)}</>
+                  : <><td style={R}>{mpesos(x.v)}</td><td style={R}>{h0(x.h)}</td><td style={R}>{pct(k.ingresos ? x.v / k.ingresos : null)}</td><td style={R}>{mpesos(acumV(i))}</td><td style={R}>{acumH ? pesos0(acumV(i) / acumH) : '—'}</td>{acum.map((a, j) => <td key={j} style={R}>{h0(a[i].h)}</td>)}</>}
+              </tr>,
+              ...(ab ? subs(x.grupos).map((s) => <tr key={x.id + s.sub} style={{ color: C.tenue }}><td style={{ paddingLeft: 22 }}>{s.sub} <span title={s.fuente}>· {NAT[s.nat]}</span></td><td style={R}>{mpesos(s.importe)}</td><td style={R}>{h ? pesos0(s.importe / h) : '—'}</td><td style={R}>{pct(k.ingresos ? s.importe / k.ingresos : null)}</td><td colSpan={2 + g.calculos.length} style={{ fontSize: 11 }}>{s.fuente}</td></tr>) : []),
+            ]
+          })}</tbody>
+        </table>
+      </TablaScroll>
+      <b>Qué cobrar y cuántas horas hacen falta ({mesLargo(k.mes)})</b>
+      <TablaScroll>
+        <table className="table" style={{ fontSize: 12 }}>
+          <tbody>
+            <tr><td>Costo variable por hora (sueldo, cargas y extras de quien presta la hora)</td><td style={R}>{pesos0(eq.variableHora)}</td></tr>
+            <tr><td>Impuestos sobre las ventas (IIBB y DReI)</td><td style={R}>{pct(eq.tasaFiscal)}</td></tr>
+            <tr><td>Estructura del mes: semivariable (supervisión, vehículos, seguros) + fija (administración, sin asignar, horas no trabajadas)</td><td style={R}>{mpesos(eq.semivariable)} + {mpesos(eq.fijo)}</td></tr>
+            <tr><td>Costo incremental de una hora nueva (variable + impuestos; sin escalones de supervisión)</td><td style={R}>{pesos0(eq.incrementalHora)}</td></tr>
+            <tr><td>Costo habitual por hora (sin extraordinarios)</td><td style={R}>{h0(eq.habitualHora)}</td></tr>
+            <tr style={{ fontWeight: 600 }}><td>Precio de equilibrio con las horas del mes</td><td style={R}>{h0(eq.equilibrio)}</td></tr>
+            <tr style={{ fontWeight: 600 }}><td>Horas de equilibrio al precio actual ({pesos0(eq.precio)})</td><td style={R}>{eq.horasEquilibrio == null ? 'el precio no cubre el costo variable' : horasTxt(eq.horasEquilibrio)}</td></tr>
+            <tr><td>Precio para un margen de <input type="number" value={margenObj} min={0} max={60} step={1} onChange={(ev) => setMargenObj(Number(ev.target.value) || 0)} style={{ width: 52 }} /> %</td><td style={R}>{h0(eq.precioObjetivo(margenObj / 100))}</td></tr>
+          </tbody>
+        </table>
+      </TablaScroll>
+      <Nota>Precios sin IVA. Las horas de turno son la base; las horas liquidadas y facturadas se contrastan en «Horas». Para simular contrataciones, licitaciones, paritarias o cambios de estructura, usar el Simulador: nunca modifica los datos reales.</Nota>
     </div>
   )
 }

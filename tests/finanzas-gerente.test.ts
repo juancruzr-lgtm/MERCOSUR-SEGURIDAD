@@ -5,6 +5,8 @@ import {
   type EntradaGerente,
  detalleEventual, leerDetalleEventual, conciliarLaborales, resumenLaborales } from '@/lib/finanzas/gerente'
 import type { MesResultado, Valor } from '@/lib/finanzas/tablero'
+import { equilibrioDelMes, totalesGrupo } from '@/lib/finanzas/gerente'
+import { grupoDe } from '@/lib/finanzas/estructura-economica'
 
 const OCT = '2026-10-01', SEP = '2026-09-01'
 const V = (v: number | null, nat: Valor['nat'] = 'real'): Valor => ({ v, nat, fuente: 'prueba' })
@@ -296,5 +298,39 @@ describe('gastos anuales normalizados', () => {
     expect(con.anualPagado).toBe(12_000)
     expect(con.anualNormalizado).toBe(1_000)
     expect(con.rubros.estructura).toBe(sin.rubros.estructura - 11_000)
+  })
+})
+
+describe('estructura económica', () => {
+  it('clasifica sin inventar: lo desconocido queda sin asignar', () => {
+    expect(grupoDe({ categoria: 'PROVEEDORES', detalle: 'Combustible YPF' }).grupo).toBe('indirecto')
+    expect(grupoDe({ categoria: 'HONORARIOS', detalle: 'Balance anual' }).sub).toBe('Balance anual')
+    expect(grupoDe({ categoria: 'GASTOS BANCARIOS', detalle: 'Impuesto débitos y créditos' }).grupo).toBe('fiscal')
+    expect(grupoDe({ categoria: 'PROVEEDORES', detalle: 'Transferencia a tercero' }).grupo).toBe('sin_asignar')
+    expect(grupoDe({ categoria: 'GASTOS PERSONALES DE LA FAMILIA', tratamiento: 'personal' }).grupo).toBe('familiar')
+    expect(grupoDe({ categoria: 'FINANCIERO', tratamiento: 'inversion' }).grupo).toBe('inversion')
+    expect(grupoDe({ categoria: 'IMPUESTOS Y CARGAS', detalle: 'VEP F.931' }).grupo).toBe('no_costo')
+  })
+  it('los grupos suman exactamente el costo del mes (la diferencia queda a la vista)', () => {
+    const e = base({ lineasEstructura: [{ id: 'm1', mes: OCT, origen: 'banco', grupo: 'indirecto', sub: 'Combustible operativo', importe_c: 12_000 }] })
+    const c = calcularMes(OCT, e)!
+    const t = c.costo.grupos.reduce((a, x) => a + x.importe, 0)
+    expect(Math.round(t)).toBe(Math.round(c.costo.costo))
+    expect(c.costo.grupos.find((x) => x.sub === 'Combustible operativo')?.importe).toBe(12_000)
+    expect(c.costo.grupos.find((x) => /Diferencia/.test(x.sub))?.importe).toBe(18_000)
+    const g = totalesGrupo(c.costo.grupos)
+    expect(g.familiar).toBe(0)
+    const eq = equilibrioDelMes(c.costo)
+    expect(eq.equilibrio).toBeGreaterThan(0)
+    expect(eq.precioObjetivo(0.1)!).toBeGreaterThan(eq.equilibrio!)
+  })
+  it('sin factura: estima con la tarifa normal vigente, no con el precio de otro mes; avisa desvíos', () => {
+    const tarifas = [{ cliente: 'B', concepto: 'hora', desde: '2026-10-01', hasta: null, precio_c: 5_000 }, { cliente: 'A', concepto: 'hora', desde: '2026-10-01', hasta: null, precio_c: 3_000 }]
+    const c = calcularMes(OCT, base({ ingresos: [{ mes: OCT, cliente: 'A', ingresos: 600_000 }], tarifas }))!
+    const b = c.clientes.find((x) => x.cliente === 'B')!
+    expect(b.aFacturar).toBe(125 * 5_000)
+    expect(c.costo.revisionIngresos.find((x) => x.cliente === 'B')?.base).toBe('tarifa')
+    // A facturó 600.000 por 75 h con tarifa 3.000 (esperado 225.000): desvío
+    expect(c.costo.revisionIngresos.find((x) => x.cliente === 'A' && x.tipo === 'desvio_tarifa')).toBeTruthy()
   })
 })
