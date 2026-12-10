@@ -414,7 +414,7 @@ function Margen({ g, ir, flujo, datos, valuar, setValuar, repartir, setRepartir,
         {k.nat === 'estimado' && <Nota>Este mes no tiene sueldos por persona importados: el costo es {k.fuente}.</Nota>}
         {k.faltan.length > 0 && <Nota>Sin dato en el mes (cuentan 0): {k.faltan.map((r) => RUBROS.find((x) => x.k === r)?.t).join(', ')}.</Nota>}
         <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(440px, 1fr))', alignItems: 'start' }}>
-          <BarrasH pregunta={`¿Cuánto se le gana a cada cliente por hora en ${mesLargo(m)}?`} subtitulo="Margen por hora = (ingresos − costo directo − costo indirecto) ÷ horas prestadas. Elegí un cliente en la composición de al lado." filas={filas} fmt={pesos0} anchoEtiqueta={210}
+          <BarrasH pregunta={`¿Cuánto se le gana a cada cliente por hora en ${mesLargo(m)}?`} subtitulo="Margen por hora = (ingresos − costo directo − costo indirecto) ÷ horas prestadas. Elegí un cliente en la composición de al lado." filas={filas} fmt={pesos0} anchoEtiqueta={260}
             tabla={{ columnas: ['Cliente', 'Margen por hora'], filas: filas.map((f) => [f.etiqueta, pesos0(f.valor.v!)]) }} />
           <ComposicionPrecio c={c} cliente={cliSel} setCliente={setCliSel} datos={{ costos: datos.costos, nombres: datos.nombresConciliacion ?? {} }} ir={ir} />
         </div>

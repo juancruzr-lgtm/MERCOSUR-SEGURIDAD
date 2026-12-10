@@ -271,11 +271,25 @@ export function ColumnasAgrupadas({ pregunta, subtitulo, series, nombrePunto, gr
 
 // ---------- 3. barras horizontales (ordenadas, divergentes o de participación) ----------
 export type FilaH = { etiqueta: string; valor: Valor; color?: string; marcaTexto?: string; tip: Tip }
-export function BarrasH({ pregunta, subtitulo, filas, tabla, fmt = mpesos, referencias, alturaFila = 26, anchoEtiqueta = 150 }: {
+// Parte una etiqueta en hasta dos líneas que entren en el ancho (≈6,2 px por carácter); sólo corta si ni así entra.
+function partirEtiqueta(s: string, ancho: number): string[] {
+  const max = Math.max(4, Math.floor(ancho / 6.2))
+  if (s.length <= max) return [s]
+  const ps = s.split(' ')
+  let a = ''
+  while (ps.length && (a ? a.length + 1 : 0) + ps[0].length <= max) a = a ? `${a} ${ps.shift()}` : ps.shift()!
+  if (!a) { a = s.slice(0, max); ps.splice(0, ps.length, s.slice(max)) }
+  const b = ps.join(' ')
+  return [a, b.length > max ? b.slice(0, max - 1) + '…' : b]
+}
+
+export function BarrasH({ pregunta, subtitulo, filas, tabla, fmt = mpesos, referencias, alturaFila: alturaPedida = 26, anchoEtiqueta = 150 }: {
   pregunta: string; subtitulo?: ReactNode; filas: FilaH[]; tabla: Tabla; fmt?: (v: number) => string
   referencias?: { valor: number; etiqueta: string; proyectado?: boolean }[]; alturaFila?: number; anchoEtiqueta?: number
 }) {
   const colores = Array.from(new Set(filas.map((f) => f.color ?? C.azul)))
+  // Si algún nombre necesita dos líneas, las filas se agrandan para que ningún cliente quede cortado.
+  const alturaFila = filas.some((f) => f.etiqueta.length * 6.2 > anchoEtiqueta) ? Math.max(alturaPedida, 34) : alturaPedida
   const vals = [...filas.map((f) => f.valor.v), ...(referencias ?? []).map((r) => r.valor)].filter(finito)
   const ticks = ticksLindos(Math.min(0, ...vals), Math.max(0, ...vals), 3)
   const alto = filas.length * alturaFila + 30 + (referencias?.length ? 14 : 0)
@@ -286,7 +300,6 @@ export function BarrasH({ pregunta, subtitulo, filas, tabla, fmt = mpesos, refer
         const m = { l: et + 8, r: 64, t: referencias?.length ? 16 : 4, b: 22 }
         const x = escala(ticks[0], ticks[ticks.length - 1], m.l, w - m.r)
         const bh = Math.min(18, alturaFila - 6)
-        const corta = (s: string) => (s.length * 6.2 > et ? s.slice(0, Math.max(3, Math.floor(et / 6.2) - 1)) + '…' : s)
         return <>
           <NatDefs id={id} colores={colores} />
           {ticks.map((t) => (
@@ -304,7 +317,7 @@ export function BarrasH({ pregunta, subtitulo, filas, tabla, fmt = mpesos, refer
             return (
               <g key={i} {...(mostrar(f.tip) as any)}>
                 <rect x={0} y={m.t + i * alturaFila} width={w} height={alturaFila} style={{ fill: 'transparent' }} />
-                <text x={et} y={yy + bh / 2 + 4} textAnchor="end" style={{ fill: C.texto }}>{corta(f.etiqueta)}</text>
+                {(() => { const ls = partirEtiqueta(f.etiqueta, et); return <text x={et} y={yy + bh / 2 + 4 - (ls.length - 1) * 6} textAnchor="end" style={{ fill: C.texto }}><title>{f.etiqueta}</title>{ls.map((l, j) => <tspan key={j} x={et} dy={j ? 12 : 0}>{l}</tspan>)}</text> })()}
                 <path d={barra(yy, x(0), fin, bh, false)} {...marca(falta ? 'falta' : f.valor.nat, id, colores, Math.max(0, ci))} />
                 <text x={falta || v! >= 0 ? fin + 4 : x(0) + 4} y={yy + bh / 2 + 4} style={{ fill: C.texto }}>{falta ? 'falta' : fmt(v!)}{f.marcaTexto ? ` ${f.marcaTexto}` : ''}</text>
               </g>
