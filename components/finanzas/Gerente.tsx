@@ -4,7 +4,7 @@
 // titular); costo directo por vigilador repartido por sus horas; indirecto por horas.
 // Nada se guarda en el navegador; la planilla de sueldos se lee acá mismo y al servidor viajan
 // sólo importes, usuario_id y (si falta el usuario) el CUIL para cruzarlo.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Tablero, type Valor } from './comun'
 import type { MesFlujo } from '@/lib/finanzas/tablero'
 import Tarjetas from './Tarjetas'
@@ -42,8 +42,8 @@ const h0 = (c: number | null | undefined) => (c == null ? '—' : pesos0(c))
 const R = { textAlign: 'right' as const }
 const real = (v: number | null, fuente = ''): Valor | null => (v == null ? null : { v, nat: 'real', fuente })
 
-/** Datos y cálculo del tablero del gerente (lo reusa la sección Gastos: horas, ingresos y costo del período). */
-export function useGerente(t: Tablero) {
+/** Datos y cálculo del tablero del gerente: se calcula UNA vez en el panel y lo comparten todas las pantallas. */
+export function useGerenteDatos(t: Tablero) {
   const desde = t.desde < INICIO ? INICIO : t.desde
   const [datos, setDatos] = useState<Datos | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -65,6 +65,14 @@ export function useGerente(t: Tablero) {
     resultado: t.resultado, flujo: t.flujo,
   }), [datos, meses, t, valuarSinCosto, repartirNoTrabajadas])
   return { desde, meses, datos, g, error, recargar, valuarSinCosto, setValuar, repartirNoTrabajadas, setRepartir }
+}
+export type GerenteCalc = ReturnType<typeof useGerenteDatos>
+export const GerenteCtx = createContext<GerenteCalc | null>(null)
+/** Modelo económico único del panel (ver lib/finanzas/modelo.ts). */
+export function useGerente(_t?: Tablero): GerenteCalc {
+  const g = useContext(GerenteCtx)
+  if (!g) throw new Error('useGerente fuera del panel de Mis finanzas')
+  return g
 }
 
 export default function Gerente({ t }: { t: Tablero }) {

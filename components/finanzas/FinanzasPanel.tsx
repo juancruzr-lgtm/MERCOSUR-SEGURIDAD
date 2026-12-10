@@ -10,14 +10,15 @@
  * Sin alertas ni evaluaciones sobre gastos personales, socios, aguinaldo ni DReI: se
  * clasifican y se muestran como cualquier categoría (decisión del titular).
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Leyenda, api, cargarTablero, periodoPorDefecto, type Cuenta, type Destino, type Tablero } from './comun'
 import Resumen from './Resumen'
 import Flujo from './Flujo'
 import Resultado from './Resultado'
 import Clientes from './Clientes'
 import Simulador from './Simulador'
-import Gerente from './Gerente'
+import Gerente, { GerenteCtx, useGerenteDatos } from './Gerente'
+import { unificarResultado } from '@/lib/finanzas/modelo'
 import Gastos from './Gastos'
 import { AltaCuenta, Importar, Lista, Parametros, Reglas } from './Operacion'
 import { mesesEntre } from '@/lib/finanzas/tablero'
@@ -95,13 +96,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
         : !tablero ? <div className="card" style={{ padding: 12 }}>Cargando…</div>
         : <div style={{ display: 'grid', gap: 12, opacity: cargando ? 0.6 : 1, transition: 'opacity .2s' }}>
             {tablero.avisos.length > 0 && <div style={{ fontSize: 12, opacity: 0.75 }}>{tablero.avisos.join(' · ')}</div>}
-            {seccion === 'resumen' && <Resumen t={tablero} bandeja={estado.bandeja} />}
-            {seccion === 'gerente' && <Gerente t={tablero} />}
-            {seccion === 'gastos' && <Gastos t={tablero} />}
-            {seccion === 'flujo' && <Flujo t={tablero} ir={ir} />}
-            {seccion === 'resultado' && <Resultado t={tablero} ir={ir} />}
-            {seccion === 'clientes' && <Clientes t={tablero} />}
-            {seccion === 'simulador' && <Simulador t={tablero} />}
+            <Analisis t={tablero} seccion={seccion} bandeja={estado.bandeja} ir={ir} />
           </div>)}
       {seccion === 'bandeja' && <Lista estadoFiltro="bandeja" alias={alias} onCambio={recargar} />}
       {seccion === 'movimientos' && <Lista key={drill ? JSON.stringify(drill) : 'libre'} alias={alias} onCambio={recargar} inicial={drill ?? undefined} />}
@@ -109,5 +104,24 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
       {seccion === 'reglas' && <Reglas />}
       {seccion === 'parametros' && <Parametros key={precarga ? `${precarga.mes}-${precarga.clave}` : 'libre'} meses={mesesEntre(`${periodo.desde}-01`, `${periodo.hasta}-01`)} precarga={precarga} onGuardado={recargar} />}
     </div>
+  )
+}
+
+/** Un solo cálculo económico para todas las pantallas: el tablero del gerente manda sobre el resultado heredado. */
+function Analisis({ t, seccion, bandeja, ir }: { t: Tablero; seccion: Seccion; bandeja: number; ir: (d: Destino) => void }) {
+  const ger = useGerenteDatos(t)
+  const tu = useMemo(() => (ger.g ? unificarResultado(t, ger.g.calculos) : t), [t, ger.g])
+  if (ger.error) return <div className="card" style={{ padding: 12 }}>No se pudo calcular el modelo económico: {ger.error}</div>
+  if (!ger.g) return <div className="card" style={{ padding: 12 }}>Calculando el modelo económico…</div>
+  return (
+    <GerenteCtx.Provider value={ger}>
+      {seccion === 'resumen' && <Resumen t={tu} bandeja={bandeja} />}
+      {seccion === 'gerente' && <Gerente t={t} />}
+      {seccion === 'gastos' && <Gastos t={t} />}
+      {seccion === 'flujo' && <Flujo t={t} ir={ir} />}
+      {seccion === 'resultado' && <Resultado t={tu} ir={ir} />}
+      {seccion === 'clientes' && <Clientes t={tu} />}
+      {seccion === 'simulador' && <Simulador t={t} />}
+    </GerenteCtx.Provider>
   )
 }

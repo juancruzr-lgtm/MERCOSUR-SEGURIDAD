@@ -1,0 +1,108 @@
+/**
+ * Mis finanzas — modelo económico único.
+ *
+ * Toda pantalla de resultado (Resumen, Resultado, Clientes, Gastos, Composición, Contribución,
+ * Simulador, equilibrio) toma sus cifras de acá, que a su vez sale del cálculo del tablero del gerente
+ * (`armarGerente`). No hay otra fórmula para el mismo indicador. Los meses sin costos por persona
+ * (anteriores al modelo) quedan como «histórico» con su fuente, sin mezclarse.
+ *
+ * Confirmado / estimado / pendiente: los ingresos estimados son los meses o clientes sin comprobante
+ * (abono o tarifa vigente, remito, precio anterior); los costos estimados o provisionados son los
+ * rubros no reales (eventuales sin pago, cargas provisionadas, aguinaldo provisionado, anuales
+ * normalizados); los pendientes son los costos sin grupo asignado y los consumos de tarjeta sin
+ * clasificar (cuentan como costo hasta clasificarlos: el resultado no se infla).
+ */
+import { GRUPOS, type GrupoEconomico } from './estructura-economica'
+import { totalesGrupo, type CalculoMes } from './gerente'
+import { equilibrioEmpresa, estructuraFija, contribucionCliente } from './contribucion'
+import type { ClienteMes, MesResultado, Naturaleza, Valor } from './tablero'
+
+export interface ModeloMes {
+  mes: string
+  /** real: costos por persona del mes; estimado: costo medio de otro mes (sin liquidación importada). */
+  nat: 'real' | 'estimado'
+  horas: number
+  ingresos: number; ingresosConfirmados: number; ingresosEstimados: number
+  grupos: Record<GrupoEconomico, number>
+  costo: number; costoConfirmado: number; costoEstimado: number; costoPendiente: number
+  /** Consumos de tarjeta sin clasificar incluidos en el costo (podrían ser personales). */
+  tarjetaSinClasificar: number
+  resultado: number
+  /** Rango con fundamento: si los pendientes no fueran costo de la empresa (máximo) o si los ingresos estimados no se facturaran (mínimo). */
+  rango: { min: number; max: number }
+  habitual: number
+  fijo: number; variable: number; contribucion: number
+  equilibrioHoras: number | null; equilibrioFacturacion: number | null; margenSeguridad: number | null
+  porHora: {
+    operativo: number | null; administrativo: number | null; fiscal: number | null; extraordinario: number | null
+    total: number | null; habitual: number | null; incremental: number | null; equilibrio: number | null; precio: number | null; margen: number | null
+  }
+  clientes: { cliente: string; contribucion: number; resultado: number; ingresos: number; horas: number }[]
+}
+
+const suma = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
+const ph = (v: number, h: number) => (h ? v / h : null)
+
+export function modeloDelMes(c: CalculoMes): ModeloMes {
+  const k = c.costo, g = totalesGrupo(k.grupos), h = k.horas
+  const ingresosEstimados = suma(c.clientes, (x) => x.aFacturar)
+  const nat = (n: string) => suma(k.grupos.filter((x) => x.nat === n), (x) => x.importe)
+  const costoPendiente = nat('pendiente'), costoEstimado = nat('estimado') + nat('provisionado')
+  const costoConfirmado = k.costo - costoPendiente - costoEstimado
+  const ef = estructuraFija(c), eq = equilibrioEmpresa(c)
+  const resultado = k.ingresos - k.costo
+  const habitual = k.costo - g.extraordinario
+  const variableHora = ph(ef.variable, h)
+  const tasaFiscal = k.ingresos ? (k.rubros.iibb + k.rubros.drei) / k.ingresos : 0
+  return {
+    mes: k.mes, nat: k.nat === 'real' ? 'real' : 'estimado', horas: h,
+    ingresos: k.ingresos, ingresosConfirmados: k.ingresos - ingresosEstimados, ingresosEstimados,
+    grupos: g, costo: k.costo, costoConfirmado, costoEstimado, costoPendiente, tarjetaSinClasificar: k.tarjetaBandeja,
+    resultado, rango: { min: resultado - ingresosEstimados, max: resultado + Math.max(0, costoPendiente) },
+    habitual, fijo: ef.fijo, variable: ef.variable, contribucion: ef.contribucion,
+    equilibrioHoras: eq.horasEq, equilibrioFacturacion: eq.facturacionEq, margenSeguridad: eq.margenSeguridad,
+    porHora: {
+      operativo: ph(g.directo + g.indirecto, h), administrativo: ph(g.administrativo, h), fiscal: ph(g.fiscal, h), extraordinario: ph(g.extraordinario, h),
+      total: ph(k.costo, h), habitual: ph(habitual, h), incremental: variableHora,
+      equilibrio: h && tasaFiscal < 1 ? (habitual - (k.rubros.iibb + k.rubros.drei)) / h / (1 - tasaFiscal) : null,
+      precio: ph(k.ingresos, h), margen: ph(resultado, h),
+    },
+    clientes: c.clientes.map(contribucionCliente).map((x) => ({ cliente: x.cliente, contribucion: x.contribucion, resultado: x.resultado, ingresos: x.ingresos, horas: x.horas })),
+  }
+}
+
+/** Grupos con costo (A–E y sin asignar) en el orden aprobado. */
+export const GRUPOS_COSTO = GRUPOS.filter((x) => x.costo)
+
+const V = (v: number, nat: Naturaleza, fuente: string): Valor => ({ v, nat, fuente })
+
+/**
+ * Tablero unificado: los meses que calcula el modelo reemplazan su fila de resultado (ingresos, costo,
+ * resultado, horas, precio y costo por hora) y la de clientes (margen propio, no estimado con el
+ * promedio). Los componentes heredados (sueldos, cargas…) quedan sólo como referencia histórica.
+ */
+export function unificarResultado<T extends { resultado: MesResultado[]; clientes: ClienteMes[] }>(t: T, calculos: CalculoMes[]): T & { modelo: Record<string, ModeloMes> } {
+  const modelo: Record<string, ModeloMes> = {}
+  for (const c of calculos) modelo[c.costo.mes] = modeloDelMes(c)
+  const resultado = t.resultado.map((r): MesResultado => {
+    const m = modelo[r.mes]
+    if (!m) return r
+    const natIng: Naturaleza = m.ingresosEstimados ? 'estimado' : 'real'
+    return {
+      ...r,
+      ingresos: V(m.ingresos, natIng, m.ingresosEstimados ? `comprobantes del período + ${Math.round(m.ingresosEstimados / 100).toLocaleString('es-AR')} $ estimados sin comprobante` : 'comprobantes y remitos del período de servicio'),
+      horas: V(m.horas * 100, 'real', 'horas de turnos del mes'),
+      costo: m.costo, resultado: m.resultado, margen: m.ingresos ? m.resultado / m.ingresos : null,
+      precioHora: m.porHora.precio, costoHora: m.porHora.total, completo: true, modelo: m,
+    }
+  })
+  const enModelo = new Set(Object.keys(modelo))
+  const clientes: ClienteMes[] = [
+    ...t.clientes.filter((x) => !enModelo.has(x.mes)),
+    ...calculos.flatMap((c) => c.clientes.map((x) => ({
+      mes: c.costo.mes, cliente: x.cliente, ingresos: x.ingresos, horas: x.horas, precioHora: x.precioHora,
+      margenEstimado: x.margenPct, bajoEquilibrio: x.ingresos ? x.margen < 0 : null,
+    }))),
+  ]
+  return { ...t, resultado, clientes, modelo }
+}

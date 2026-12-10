@@ -156,6 +156,8 @@ export interface MesResultado {
   resultadoHistoricoFuente: string | null
   /** Estructura del análisis histórico reemplazada por los extractos del mes (para conciliar). */
   estructuraAnalisis?: number | null
+  /** Mes calculado por el modelo económico único (ver modelo.ts): manda sobre los componentes heredados. */
+  modelo?: import('./modelo').ModeloMes
 }
 
 const V = (v: number | null, nat: Naturaleza, fuente: string): Valor => ({ v, nat, fuente })
