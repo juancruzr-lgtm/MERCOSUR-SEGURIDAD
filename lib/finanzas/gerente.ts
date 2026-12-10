@@ -355,7 +355,7 @@ export interface PrecioRemito { cliente: string; desde: string; hasta: string | 
 
 export interface EntradaGerente {
   meses: string[]
-  /** Reembolsos de gastos pagados por haberes en el mes: cuentan como gastos de supervisión cuando no hay planilla de gastos del mes. */
+  /** Reembolsos individuales pagados por haberes en el mes: sólo control (no suman al costo: pueden estar ya contados como excedente de supervisión). */
   reembolsos?: { mes: string; importe_c: number }[]
   /** Embargos judiciales depositados en el mes (parte de la remuneración que no está en el neto ni en el F.931). */
   embargos?: { mes: string; importe_c: number }[]
@@ -633,12 +633,12 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   const bloque = (b: Bloque) => suma(costos.filter((c) => c.bloque === b), (c) => { const x = costoPersona(c, tasa); return x.sueldo + x.cargas + x.extras })
   tot.supervision = bloque('supervisor')
   tot.administracion = bloque('administrativo')
-  // Gastos de supervisión: la planilla del mes manda; sin planilla, los reembolsos pagados por haberes
-  // (nunca los dos: serían el mismo gasto).
+  // Gastos de supervisión: sólo la planilla del mes. Los reembolsos bancarios son control (pueden estar
+  // ya contados como excedente de supervisión en la conciliación laboral).
   const planillaGastos = suma(e.gastosSupervisores.filter((g) => g.mes === mes), (g) => g.total_c)
   const reembolsosMes = suma((e.reembolsos ?? []).filter((x) => x.mes === mes), (x) => x.importe_c)
-  tot.gastos_supervisores = planillaGastos || reembolsosMes
-  const gastosSupFuente: 'planilla' | 'reembolsos' | null = planillaGastos ? 'planilla' : reembolsosMes ? 'reembolsos' : null
+  tot.gastos_supervisores = planillaGastos
+  const gastosSupFuente: 'planilla' | 'reembolsos' | null = planillaGastos ? 'planilla' : null
 
   const r = e.resultado.find((x) => x.mes === mes)
   const faltan: Rubro[] = []

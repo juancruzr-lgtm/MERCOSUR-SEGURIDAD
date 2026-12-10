@@ -64,7 +64,7 @@ export function modeloDelMes(c: CalculoMes, aguinaldoReferencia = 0): ModeloMes 
   // Estimado = estimaciones y provisiones (eventuales sin pago, IIBB, anuales normalizados) + cargas con tasa.
   const costoPendiente = k.nat === 'real' ? g.sin_asignar : 0
   // Los consumos de tarjeta y movimientos en la bandeja quedan como «Sin clasificar».
-  const DUDOSO = /^(Sin clasificar|Extracciones de efectivo|Tarjeta sin resumen)/
+  const DUDOSO = /^(Sin clasificar|Consumos de tarjeta sin clasificar|Extracciones de efectivo|Tarjeta sin resumen)/
   const dudoso = k.nat === 'real' ? suma(k.grupos.filter((x) => x.grupo === 'sin_asignar' && DUDOSO.test(x.sub)), (x) => x.importe) : 0
   const aguinaldoFalta = k.nat === 'real' && !k.rubros.aguinaldo ? aguinaldoReferencia : 0
   const costoEstimado = k.nat === 'real' ? nat('estimado') + k.cargasProvisionadas : k.costo

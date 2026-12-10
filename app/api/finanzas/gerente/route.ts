@@ -292,8 +292,9 @@ export async function GET(req: NextRequest) {
       objetivosPorNombre: objPorNombre.length,
       pagosLaborales, nombresConciliacion, recibosFuera, lineasEstructura, consumosGrupo, efectivo, antiguedad,
       // Embargos judiciales: se descuentan del recibo (no están en el neto ni en el F.931) y se depositan aparte.
-      // Reembolsos de gastos pagados por haberes (supervisores): costo real fuera de la planilla de sueldos.
-      reembolsos: egresos.filter((x: any) => x.categoria === 'SUELDOS' && /reembolso de gastos/i.test(x.detalle ?? '')).map((x: any) => ({ mes: mesDe(x.fecha), importe_c: -Number(x.importe_c) })),
+      // Reembolsos individuales pagados por haberes (control contra la planilla de gastos de supervisores).
+      // Se excluye el pago masivo mensual (extras fuera de recibo, ya contados como extras).
+      reembolsos: egresos.filter((x: any) => x.categoria === 'SUELDOS' && /reembolso de gastos/i.test(x.detalle ?? '') && -Number(x.importe_c) < 5_000_000_00).map((x: any) => ({ mes: mesDe(x.fecha), importe_c: -Number(x.importe_c) })),
       embargos: egresos.filter((x: any) => x.categoria === 'SUELDOS' && /embargo|orden(es)? judicial/i.test(x.detalle ?? '')).map((x: any) => ({ mes: mesDe(x.fecha), importe_c: -Number(x.importe_c) })),
       ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),
       personales: [...personales.map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), detalle: x.detalle ?? '', importe_c: Number(x.importe_c), tratamiento: x.tratamiento,

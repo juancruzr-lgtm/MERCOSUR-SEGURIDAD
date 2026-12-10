@@ -55,9 +55,10 @@ describe('modelo económico único', () => {
     expect(totalesGrupo(ce.costo.grupos).directo - totalesGrupo(c.costo.grupos).directo).toBeCloseTo(7_000)
     expect(GRUPOS_COSTO.reduce((a, x) => a + totalesGrupo(ce.costo.grupos)[x.k], 0)).toBeCloseTo(ce.costo.costo)
   })
-  it('gastos de supervisión: sin planilla cuentan los reembolsos; con planilla, sólo la planilla', () => {
+  it('gastos de supervisión: sólo la planilla; los reembolsos bancarios no suman al costo', () => {
     const sinPl = calcularMes(OCT, { ...e, reembolsos: [{ mes: OCT, importe_c: 9_000 }] })!
-    expect(sinPl.costo.rubros.gastos_supervisores).toBe(9_000)
+    expect(sinPl.costo.rubros.gastos_supervisores).toBe(0)
+    expect(sinPl.costo.costo).toBeCloseTo(c.costo.costo)
     const conPl = calcularMes(OCT, { ...e, reembolsos: [{ mes: OCT, importe_c: 9_000 }], gastosSupervisores: [{ mes: OCT, total_c: 4_000 }] } as any)!
     expect(conPl.costo.rubros.gastos_supervisores).toBe(4_000)
     expect(GRUPOS_COSTO.reduce((a, x) => a + totalesGrupo(sinPl.costo.grupos)[x.k], 0)).toBeCloseTo(sinPl.costo.costo)
