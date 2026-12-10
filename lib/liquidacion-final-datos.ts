@@ -392,12 +392,42 @@ async function mejorRemuneracionSemestre(client: any, cuil: string, fechaBaja: s
   }
 }
 
+/** Mes de la liquidación final = mes de la baja (como el lote); si falta, el del borrador. */
+export const mesDeLaFinal = (f: Pick<FinalFila, 'mes'> & { baja?: { fecha_baja?: string | null } | null }): string =>
+  String(f.baja?.fecha_baja ?? f.mes ?? '').slice(0, 7)
+
+/** Conceptos en orden alfabético por nombre (JC 10/12/2026), sin contar comillas o signos iniciales; a igual nombre, por código. */
+export function ordenarConceptos<T extends { codigo: string; concepto?: string | null }>(lineas: T[]): T[] {
+  const clave = (s?: string | null) => String(s ?? '').replace(/^[^\p{L}\p{N}]+/u, '')
+  return [...lineas].sort((a, b) => clave(a.concepto).localeCompare(clave(b.concepto), 'es', { sensitivity: 'base' }) || String(a.codigo).localeCompare(String(b.codigo)))
+}
+
+/** Pendientes que SÍ frenan la exportación: sin CUIL Visual no puede identificar a la persona. */
+export const PENDIENTES_QUE_FRENAN = new Set(['cuil'])
+export const PREFIJO_A_REVISAR = 'A revisar: '
+
+/**
+ * PURO. Parte los pendientes del cálculo: los que frenan (sólo el CUIL) siguen
+ * como faltantes; el resto pasa a advertencias con el prefijo «A revisar: ».
+ */
+export function partirPendientes(faltantes: { clave: string; detalle: string }[]): { bloquean: { clave: string; detalle: string }[]; aRevisar: string[] } {
+  const bloquean = faltantes.filter(x => PENDIENTES_QUE_FRENAN.has(x.clave))
+  const aRevisar = faltantes.filter(x => !PENDIENTES_QUE_FRENAN.has(x.clave)).map(x => PREFIJO_A_REVISAR + x.detalle)
+  return { bloquean, aRevisar }
+}
+
 /** Calcula y guarda una versión nueva (o nada, si el cálculo no cambió). */
 export async function calcularYGuardar(client: any, f: FinalFila): Promise<{ resultado: ResultadoLiquidacionFinal | null; version: number | null; sinCambios: boolean; error: string | null }> {
   const ctx = await contextoDeFinal(client, f)
   if (ctx.error || !ctx.datos) return { resultado: null, version: null, sinCambios: false, error: ctx.error ?? 'sin datos' }
   const res = calcularLiquidacionFinal(ctx.datos)
   res.advertencias.unshift(...ctx.avisos)
+  // JC 10/12/2026: exportar los conceptos sin trabas. Sólo frena lo que Visual no
+  // puede importar; el resto de los pendientes queda «A revisar» (advertencia) y
+  // no impide aprobar ni exportar.
+  const { bloquean, aRevisar } = partirPendientes(res.faltantes)
+  res.faltantes = bloquean
+  res.advertencias.unshift(...aRevisar)
   const hash = await sha256Hex(jsonEstable({ lineas: res.lineas, faltantes: res.faltantes, advertencias: res.advertencias, calculo: res.calculo }))
   const { data, error } = await client.rpc('liquidacion_final_guardar_calculo', {
     p_final_id: f.id, p_version: f.version, p_hash: hash, p_calculo: res.calculo,
@@ -788,7 +818,7 @@ async function planillaFinalesDelMes(client: any, mes: string, finales: FinalFil
       const cod = String(a.codigo)
       if (cod === '120003' || cod === '208' || cod === '217' || cod === '212') ajustados[cod] = Number(porFinal.find(x => x.f.id === f.id)!.lineas.find(l => l.codigo === cod)?.total ?? 0)
     }
-    const avisos = (f.faltantes ?? []).map(x => x.detalle)
+    const avisos = [...(f.faltantes ?? []).map(x => x.detalle), ...(f.advertencias ?? []).filter(a => a.startsWith(PREFIJO_A_REVISAR))]
     if (!p.legajoVisual) avisos.unshift('Falta el legajo de Visual: escribilo en la columna A cuando Visual lo asigne.')
     if (['exportada', 'conciliada'].includes(f.estado)) avisos.unshift(`YA EXPORTADA A VISUAL${f.exportada_at ? ` el ${f.exportada_at.slice(0, 10).split('-').reverse().join('/')}` : ''}: sólo consulta, los cambios en esta fila no se aplican.`)
     if (f.requiere_recalculo) avisos.push('Borrador con cambios sin recalcular: abrí Liquidaciones finales para recalcular y volvé a bajar el Excel.')

@@ -4,12 +4,12 @@
 // pantalla lo calcula al abrirlo; NO paga, no exporta y no cierra sola: revisar,
 // marcar lista, exportar a Visual, reimportar el resultado y conciliar son pasos
 // humanos. Las bajas se registran en el legajo, no acá.
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { CAUSAS_BAJA, type AjusteManual, type EntradasFinal, type EvaluacionConcepto } from '@/lib/liquidacion-final'
 import {
   calcularYGuardar, conciliacionFinal, excelDeFinal, exportarFinal, historialDeFinal, importarResultadoFinal,
-  leerFinal, lineasDeFinal, listarFinales, type FinalFila, type ModoExportFinal,
+  leerFinal, lineasDeFinal, listarFinales, mesDeLaFinal, ordenarConceptos, PREFIJO_A_REVISAR, type FinalFila, type ModoExportFinal,
 } from '@/lib/liquidacion-final-datos'
 import LoteLiquidacionesFinales from '@/components/liquidacion/LoteLiquidacionesFinales'
 
@@ -53,6 +53,12 @@ export default function LiquidacionFinalPanel() {
   }
   useEffect(() => { void cargar() }, [verAnuladas])
 
+  // Sólo las liquidaciones del mes elegido (JC 10/12/2026). Por defecto, el más reciente.
+  const meses = useMemo(() => Array.from(new Set(finales.map(mesDeLaFinal).filter(Boolean))).sort().reverse(), [finales])
+  const [mesSel, setMesSel] = useState('')
+  const mesVista = mesSel && meses.includes(mesSel) ? mesSel : (meses[0] ?? '')
+  const delMes = useMemo(() => finales.filter(f => mesDeLaFinal(f) === mesVista), [finales, mesVista])
+
   // Los borradores nuevos o con cambios se calculan solos al abrir la pantalla.
   useEffect(() => {
     const pendientes = finales.filter(f => (f.estado === 'pendiente_calculo' || (f.requiere_recalculo && ['borrador', 'lista'].includes(f.estado))))
@@ -81,7 +87,7 @@ export default function LiquidacionFinalPanel() {
         </div>
       </div>
 
-      <LoteLiquidacionesFinales finales={finales} onCambio={() => void cargar()} />
+      <LoteLiquidacionesFinales finales={delMes} onCambio={() => void cargar()} />
 
       {msg && <div style={{ ...(msg.ok ? S.ok : S.err), marginBottom: 10 }}>{msg.t}</div>}
       {ocupado === 'calculo' && <div style={{ ...S.sub, marginBottom: 10 }}>Calculando borradores nuevos…</div>}
@@ -89,13 +95,20 @@ export default function LiquidacionFinalPanel() {
       <div style={S.card}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <strong>Borradores</strong>
-          <label style={S.sub}><input type="checkbox" checked={verAnuladas} onChange={e => setVerAnuladas(e.target.checked)} /> ver anuladas</label>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <label style={S.sub}>Mes de la baja{' '}
+              <select style={{ ...S.input, padding: '4px 8px', fontSize: 13 }} value={mesVista} onChange={e => { setMesSel(e.target.value); setSel(null) }}>
+                {meses.map(m => <option key={m} value={m}>{MESES[Number(m.slice(5, 7)) - 1]} {m.slice(0, 4)}</option>)}
+              </select>
+            </label>
+            <label style={S.sub}><input type="checkbox" checked={verAnuladas} onChange={e => setVerAnuladas(e.target.checked)} /> ver anuladas</label>
+          </div>
         </div>
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 8 }}>
             <thead><tr><th style={S.th}>Persona</th><th style={S.th}>Baja</th><th style={S.th}>Estado</th><th style={S.th}>Total</th><th style={S.th}>Pendientes</th><th style={S.th}></th></tr></thead>
             <tbody>
-              {finales.map(f => (
+              {delMes.map(f => (
                 <tr key={f.id} style={{ background: sel === f.id ? '#131c2e' : undefined }}>
                   <td style={S.td}>{f.baja.nombre ?? '—'}<div style={S.sub}>{f.baja.cuil ?? 'sin CUIL'}</div></td>
                   <td style={S.td}>{fecha(f.baja.fecha_baja)}<div style={S.sub}>{causaTxt(f.baja.causa)}</div></td>
@@ -105,7 +118,7 @@ export default function LiquidacionFinalPanel() {
                   <td style={S.td}><button style={S.btn2} onClick={() => setSel(sel === f.id ? null : f.id)}>{sel === f.id ? 'Cerrar' : 'Abrir'}</button></td>
                 </tr>
               ))}
-              {finales.length === 0 && <tr><td style={S.td} colSpan={6}>No hay liquidaciones finales. Se generan al confirmar una baja.</td></tr>}
+              {delMes.length === 0 && <tr><td style={S.td} colSpan={6}>No hay liquidaciones finales{meses.length ? ' en este mes' : ''}. Se generan al confirmar una baja.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -154,6 +167,8 @@ function DetalleFinal({ finalId, onCambio }: { finalId: string; onCambio: () => 
   if (!f) return <div style={S.card}>{msg ? <span style={S.err}>{msg.t}</span> : 'Cargando…'}</div>
   const editable = ['pendiente_calculo', 'borrador', 'lista'].includes(f.estado)
   const c = f.calculo
+  const aRevisar = (f.advertencias ?? []).filter(a => a.startsWith(PREFIJO_A_REVISAR))
+  const otrasAdvertencias = (f.advertencias ?? []).filter(a => !a.startsWith(PREFIJO_A_REVISAR))
 
   async function correr(fn: () => Promise<string | null>, ok: string) {
     setOcupado(true); setMsg(null)
@@ -254,6 +269,12 @@ function DetalleFinal({ finalId, onCambio }: { finalId: string; onCambio: () => 
           <ul style={{ margin: '6px 0 0 18px', fontSize: 13 }}>{f.faltantes.map(x => <li key={x.clave}>{x.detalle}</li>)}</ul>
         </div>
       )}
+      {aRevisar.length > 0 && (
+        <div style={{ marginTop: 12, padding: 10, border: '1px solid #854d0e', borderRadius: 8 }}>
+          <strong style={{ color: '#fbbf24' }}>A revisar ({aRevisar.length}) — no frena la exportación</strong>
+          <ul style={{ margin: '6px 0 0 18px', fontSize: 13 }}>{aRevisar.map((a, i) => <li key={i}>{a.slice(PREFIJO_A_REVISAR.length)}</li>)}</ul>
+        </div>
+      )}
 
       {c && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10, marginTop: 12, fontSize: 13 }}>
@@ -271,7 +292,7 @@ function DetalleFinal({ finalId, onCambio }: { finalId: string; onCambio: () => 
         <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 12 }}>
           <thead><tr><th style={S.th}>Código</th><th style={S.th}>Concepto</th><th style={S.th}>Tipo</th><th style={S.th}>Cantidad</th><th style={S.th}>Importe a Visual</th><th style={S.th}>Total</th><th style={S.th}>Base</th></tr></thead>
           <tbody>
-            {lineas.map(l => (
+            {ordenarConceptos(lineas).map(l => (
               <tr key={l.codigo}>
                 <td style={S.td}>{l.codigo}</td><td style={S.td}>{l.concepto}</td><td style={{ ...S.td, ...S.sub }}>{l.detalle?.tipo ?? '—'}</td>
                 <td style={S.td}>{l.cantidad ?? '—'}</td>
@@ -299,7 +320,7 @@ function DetalleFinal({ finalId, onCambio }: { finalId: string; onCambio: () => 
           </tbody>
         </table>
       </div>
-      {f.advertencias.length > 0 && <ul style={{ margin: '8px 0 0 18px', fontSize: 12, color: '#fbbf24' }}>{f.advertencias.map((a, i) => <li key={i}>{a}</li>)}</ul>}
+      {otrasAdvertencias.length > 0 && <ul style={{ margin: '8px 0 0 18px', fontSize: 12, color: '#fbbf24' }}>{otrasAdvertencias.map((a, i) => <li key={i}>{a}</li>)}</ul>}
 
       {c && c.sugerencias?.length > 0 && (
         <div style={{ marginTop: 12, fontSize: 13 }}>
