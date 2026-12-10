@@ -309,6 +309,8 @@ describe('estructura económica', () => {
     expect(grupoDe({ categoria: 'PROVEEDORES', detalle: 'Transferencia a tercero' }).grupo).toBe('sin_asignar')
     expect(grupoDe({ categoria: 'GASTOS PERSONALES DE LA FAMILIA', tratamiento: 'personal' }).grupo).toBe('familiar')
     expect(grupoDe({ categoria: 'FINANCIERO', tratamiento: 'inversion' }).grupo).toBe('inversion')
+    expect(grupoDe({ categoria: 'COSTO FISCAL', tratamiento: 'operativo' }).grupo).toBe('fiscal')
+    expect(grupoDe({ categoria: 'EFECTIVO', tratamiento: 'traspaso_propio' }).grupo).toBe('inversion')
     expect(grupoDe({ categoria: 'IMPUESTOS Y CARGAS', detalle: 'VEP F.931' }).grupo).toBe('no_costo')
   })
   it('los grupos suman exactamente el costo del mes (la diferencia queda a la vista)', () => {
