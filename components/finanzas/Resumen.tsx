@@ -235,7 +235,12 @@ function PanelComposicion({ p, m, c, historia, t, ir, onCerrar }: { p: Panel; m:
   } else if (p === 'gano') {
     titulo = `Resultado de ${mesLargo(m.mes)}: ${mpesos(m.resultado)} (rango ${mpesos(m.rango.min)} a ${mpesos(m.rango.max)})`
     const filas: [string, number][] = [['Ingresos', m.ingresos], ...GRUPOS.filter((g) => g.costo).map((g) => [`− ${g.t}`, -m.grupos[g.k]] as [string, number]), ['= Resultado', m.resultado]]
-    cuerpo = <table className="table" style={{ fontSize: 12 }}><tbody>{filas.map(([a, v]) => <tr key={a} style={{ fontWeight: a.startsWith('=') || a === 'Ingresos' ? 600 : 400 }}><td>{a}</td><td style={RR}>{mpesos(v)}</td><td style={RR}>{pct(m.ingresos ? v / m.ingresos : null)}</td></tr>)}
+    cuerpo = <table className="table" style={{ fontSize: 12 }}><tbody>
+      <tr style={{ fontWeight: 600 }}><td>Resultado documentado (comprobantes y pagos)</td><td style={RR}>{mpesos(m.resultados.documentado)}</td><td /></tr>
+      <tr style={{ fontWeight: 600 }}><td>Resultado provisional (+ servicio sin facturar − obligaciones devengadas)</td><td style={RR}>{mpesos(m.resultados.provisional)}</td><td /></tr>
+      <tr><td>Resultado proyectado (+ estimaciones sin respaldo)</td><td style={RR}>{mpesos(m.resultados.proyectado)}</td><td /></tr>
+      {m.sinDeterminar.map((x) => <tr key={x.concepto}><td style={{ paddingLeft: 18 }}>sin determinar: {x.concepto}{x.horas ? ` (${Math.round(x.horas).toLocaleString('es-AR')} h)` : ''}</td><td style={RR}>{mpesos(x.incidencia)}</td><td style={{ fontSize: 11 }}>{x.fuente}</td></tr>)}
+      {filas.map(([a, v]) => <tr key={a} style={{ fontWeight: a.startsWith('=') || a === 'Ingresos' ? 600 : 400 }}><td>{a}</td><td style={RR}>{mpesos(v)}</td><td style={RR}>{pct(m.ingresos ? v / m.ingresos : null)}</td></tr>)}
       <tr><td>Desfavorable: faltan incorporar {mpesos(m.faltantes.total)} y podrían no cobrarse {mpesos(m.ingresosSinTarifa)} sin tarifa</td><td style={RR}>{mpesos(m.rango.min)}</td><td /></tr>
       <tr><td>Favorable: {mpesos(m.dudoso)} podrían no ser costo de la empresa</td><td style={RR}>{mpesos(m.rango.max)}</td><td /></tr></tbody></table>
     nota = 'Provisional mientras haya ingresos estimados, costos provisionados o sin clasificar: el detalle está en «¿Qué información falta?» y en la bandeja.'

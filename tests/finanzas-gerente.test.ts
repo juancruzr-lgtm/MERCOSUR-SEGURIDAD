@@ -106,7 +106,7 @@ describe('costo y margen por cliente', () => {
     expect(c.costo.tasaCargas).toBe(0.273)
     expect(c.costo.tasaCargasNat).toBe('provisionado')
   })
-  it('vigilador sin turnos va a indirecto; horas de quien no está en la liquidación se valúan (o no) al costo directo medio', () => {
+  it('vigilador sin turnos va a indirecto; horas sin liquidación: sin documento no hay costo (sólo proyección, o si se pide valuarlas)', () => {
     const e = base({
       costos: [...base().costos, { mes: OCT, usuario_id: 'p9', bloque: 'vigilador', sueldo_c: 10_000, extras_c: 0 }],
       turnos: [...base().turnos, { mes: OCT, cliente: 'A', usuario_id: 'eventual', horas: 20 }],
@@ -115,8 +115,11 @@ describe('costo y margen por cliente', () => {
     expect(c.costo.rubros.sin_turnos).toBeGreaterThan(0)
     expect(c.costo.horasSinCosto).toBe(20)
     const directoHora = (c.costo.rubros.sueldos_vig + c.costo.rubros.cargas_vig + c.costo.rubros.extras_vig) / 200
-    expect(c.clientes.find((x) => x.cliente === 'A')!.rubros.sin_costo).toBeCloseTo(20 * directoHora)
-    expect(calcularMes(OCT, { ...e, valuarSinCosto: false })!.costo.rubros.sin_costo).toBe(0)
+    // Por defecto no entran al costo ni se reparten entre clientes: quedan como «sin documentar» con su referencia.
+    expect(c.costo.rubros.sin_costo).toBe(0)
+    expect(c.costo.sinDocumentar.horas).toBe(20)
+    expect(c.costo.sinDocumentar.estimado).toBeCloseTo(20 * directoHora, -1)
+    expect(calcularMes(OCT, { ...e, valuarSinCosto: true })!.clientes.find((x) => x.cliente === 'A')!.rubros.sin_costo).toBeCloseTo(20 * directoHora)
   })
   it('eventuales: el pago confirmado reemplaza al estimado, el parcial estima sólo lo que falta y sale de la estructura', () => {
     const e = base({ turnos: [...base().turnos, { mes: OCT, cliente: 'A', usuario_id: 'ev1', horas: 20 }, { mes: OCT, cliente: 'B', usuario_id: 'ev2', horas: 10 }] })

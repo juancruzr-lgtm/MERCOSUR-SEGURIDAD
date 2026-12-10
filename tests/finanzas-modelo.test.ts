@@ -71,6 +71,22 @@ describe('modelo económico único', () => {
     expect(emp.ingresos).toBeCloseTo(c.costo.ingresos)
     for (const x of c.clientes) { const s = sujetoDe(c, x.cliente)!; expect(RUBROS.reduce((a, r) => a + s.rubros[r.k], 0)).toBeCloseTo(x.costo) }
   })
+  it('tres resultados: documentado, provisional (= resultado) y proyectado; los promedios estimados no son costo', () => {
+    const r = { ...fila(OCT), otros: V(70_000, 'estimado'), aguinaldo: V(20_000, 'provisionado') }
+    const e2: EntradaGerente = { ...e, resultado: [r], turnos: [...e.turnos, { mes: OCT, cliente: 'A', usuario_id: 'baja1', horas: 10 }] }
+    const c2 = calcularMes(OCT, e2)!, m2 = modeloDelMes(c2)
+    // El promedio de otros haberes queda fuera del costo; el aguinaldo devengado entra como provisionado.
+    expect(c2.costo.rubros.otros).toBe(0)
+    expect(c2.costo.rubros.aguinaldo).toBe(20_000)
+    expect(c2.costo.excluidos.map((x) => x.importe)).toEqual([70_000])
+    // Las horas sin liquidación no son costo: quedan sin determinar con su referencia.
+    expect(c2.costo.rubros.sin_costo).toBe(0)
+    expect(m2.sinDeterminar.some((x) => x.horas === 10)).toBe(true)
+    expect(m2.resultados.provisional).toBeCloseTo(m2.resultado)
+    expect(m2.resultados.documentado).toBeCloseTo(m2.resultado + m2.costoProvisionado - m2.ingresosEstimados)
+    expect(m2.resultados.proyectado).toBeCloseTo(m2.resultado - 70_000 - c2.costo.sinDocumentar.estimado)
+    expect(c2.costo.sinDocumentar.estimado).toBeGreaterThan(0)
+  })
   it('el rango del resultado provisional encierra al resultado', () => {
     expect(m.rango.min).toBeLessThanOrEqual(m.resultado)
     expect(m.rango.max).toBeGreaterThanOrEqual(m.resultado)

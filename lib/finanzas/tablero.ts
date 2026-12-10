@@ -197,7 +197,9 @@ export function resultadoDelMes(mes: string, e: Entrada, flujo: MesFlujo, tasaCa
     : estHis ? V(Number(estHis.valor_c), natDe(estHis.naturaleza), estHis.fuente || 'análisis') : NADA('sin extractos del mes'))
   const estructuraAnalisis = !estPar && estCat != null && estHis ? Number(estHis.valor_c) : null
   const dreiBanco = flujo.fuente === 'extractos' ? -sumar(e.resumen.filter((f) => f.mes === mes && f.categoria === 'DREI'), (f) => Number(f.total_c)) : null
-  const drei = pv('drei', 'DREI', 'análisis') ?? (dreiBanco ? V(dreiBanco, 'real', 'débitos DReI del mes') : NADA('sin débitos DReI del mes'))
+  // El débito real del banco reemplaza al promedio estimado del análisis anterior.
+  const dreiAn = pv('drei', 'DREI', 'análisis')
+  const drei = dreiAn?.nat === 'real' ? dreiAn : dreiBanco ? V(dreiBanco, 'real', 'débitos DReI del mes') : dreiAn ?? NADA('sin débitos DReI del mes')
   const iibb = pv('iibb', 'IIBB', 'análisis') ?? (ingresos.v != null ? V(Math.round(ingresos.v * TASA_IIBB), 'estimado', 'calculado: 4,5 % de los ingresos (criterio del análisis)') : NADA())
   const horasMes = e.horasMes.find((h) => h.mes === mes)?.horas
   const horas = pv('horas', 'HORAS', 'análisis') ?? (horasMes ? V(horasMes * 100, 'real', 'horas facturadas del mes') : NADA())
