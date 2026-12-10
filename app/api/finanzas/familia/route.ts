@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
       fetchPaginado<any>((a, b) => db.from('fin_socios').select('id, nombre, orden, activo').order('orden').range(a, b)),
       fetchPaginado<any>((a, b) => db.from('fin_socio_personal').select('usuario_id, socio_id').order('usuario_id').range(a, b)),
       fetchPaginado<any>((a, b) => db.from('fin_costo_persona_mes').select('mes, usuario_id, sueldo_c, extras_c').gte('mes', DESDE).order('mes').range(a, b)),
-      fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, importe_c, categoria, detalle, descripcion, contraparte, tratamiento, estado, cuenta_id')
+      fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, importe_c, categoria, detalle, descripcion_cifrada, contraparte_cifrada, tratamiento, estado, cuenta_id')
         .gte('fecha', DESDE).order('id').range(a, b), 1000, 50_000),
       fetchPaginado<any>((a, b) => db.from('fin_movimiento_socio').select('movimiento_id, socio_id').order('movimiento_id').range(a, b)),
       fetchPaginado<any>((a, b) => db.from('fin_efectivo').select('id, fecha, tipo, destino, importe_c, detalle, socio_id, anulado_at').gte('fecha', DESDE).order('fecha').range(a, b)),
@@ -41,7 +41,8 @@ export async function GET(req: NextRequest) {
     const socioDe = new Map(asignados.map((a: any) => [a.movimiento_id, a.socio_id]))
     const ars = new Set(cuentas.filter((x: any) => x.moneda === 'ARS').map((x: any) => x.id))
     const titular = new Map(t.titulares.map((x: any) => [x.tarjeta, { nombre: x.titular_cifrado ? k.descifrar(x.titular_cifrado) : null, socio: x.socio_id }]))
-    const texto = (m: any) => [m.contraparte, m.detalle, m.descripcion].filter(Boolean).join(' · ').replace(/\s+/g, ' ').slice(0, 160)
+    const des = (x: string | null) => { if (!x) return null; try { return k.descifrar(x) } catch { return null } }
+    const texto = (m: any) => [des(m.contraparte_cifrada), m.detalle, des(m.descripcion_cifrada)].filter(Boolean).join(' · ').replace(/\s+/g, ' ').slice(0, 160)
 
     // Variación de disponibilidades bancarias en pesos (suma de todos los movimientos del mes) y
     // movimientos sin identificar (bandeja), aparte.
