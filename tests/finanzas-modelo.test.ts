@@ -49,6 +49,12 @@ describe('modelo económico único', () => {
     expect(sinAg.rango.min).toBeCloseTo(sinAg.resultado - 50_000 - sinAg.ingresosSinTarifa)
     expect(sinAg.conciliado.costos! + (sinAg.costoEstimado + sinAg.costoPendiente) / sinAg.costo).toBeCloseTo(1)
   })
+  it('embargos judiciales: suman al costo directo una sola vez y los grupos siguen cerrando', () => {
+    const ce = calcularMes(OCT, { ...e, embargos: [{ mes: OCT, importe_c: 7_000 }] })!
+    expect(ce.costo.costo - c.costo.costo).toBeCloseTo(7_000)
+    expect(totalesGrupo(ce.costo.grupos).directo - totalesGrupo(c.costo.grupos).directo).toBeCloseTo(7_000)
+    expect(GRUPOS_COSTO.reduce((a, x) => a + totalesGrupo(ce.costo.grupos)[x.k], 0)).toBeCloseTo(ce.costo.costo)
+  })
   it('el rango del resultado provisional encierra al resultado', () => {
     expect(m.rango.min).toBeLessThanOrEqual(m.resultado)
     expect(m.rango.max).toBeGreaterThanOrEqual(m.resultado)

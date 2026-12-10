@@ -195,6 +195,8 @@ export function gruposDelMes(mes: string, e: EntradaGerente, k: Omit<CostoMes, '
     else if (p.bloque === 'administrativo') sumar('administrativo', 'Administración pagada por transferencia (no está en la planilla)', p.excedente_c!, 'real', 'transferencias bancarias')
     else sumar('directo', 'Personal pagado por transferencia (no está en la planilla)', p.excedente_c!, 'real', 'transferencias bancarias')
   }
+  const emb = suma((e.embargos ?? []).filter((x) => x.mes === mes), (x) => x.importe_c)
+  if (emb) sumar('directo', 'Embargos judiciales (descontados del recibo)', emb, 'real', 'extractos bancarios')
   for (const x of (e.efectivo?.gastos ?? []).filter((y) => y.mes === mes)) { const gr = grupoDe({ categoria: x.categoria, tratamiento: 'operativo' }); sumar(gr.grupo, gr.sub, x.importe_c, gr.grupo === 'sin_asignar' ? 'pendiente' : 'real', 'efectivo bajo custodia') }
   const abiertos = Array.from(g.values())
   const dif = r.estructura - suma(abiertos, (x) => x.importe)
@@ -353,6 +355,8 @@ export interface PrecioRemito { cliente: string; desde: string; hasta: string | 
 
 export interface EntradaGerente {
   meses: string[]
+  /** Embargos judiciales depositados en el mes (parte de la remuneración que no está en el neto ni en el F.931). */
+  embargos?: { mes: string; importe_c: number }[]
   /** Primer día del mes en curso (Argentina). Ese mes y los siguientes son horas programadas. */
   mesEnCurso: string
   /** Fecha de hoy (Argentina, YYYY-MM-DD) para la antigüedad de la deuda. */
@@ -482,6 +486,8 @@ export interface CostoMes {
   dotacion: { vigiladores: number; supervisores: number; administrativos: number }
   /** Cargas sociales provisionadas con tasa (todos los bloques) mientras no esté el F.931 real del mes. */
   cargasProvisionadas: number
+  /** Embargos judiciales depositados en el mes (costo laboral fuera del neto). */
+  embargos?: number
   /** Efectivo bajo custodia: egresos que pasaron a efectivo (restados) y gastos pagados en efectivo (sumados). */
   efectivoOrigen: number
   efectivoGastos: number
@@ -653,6 +659,9 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   const efectivoOrigen = Math.min(Math.max(0, tot.estructura), suma((e.efectivo?.origenes ?? []).filter((x) => x.mes === mes && x.enEstructura), (x) => x.importe_c))
   const efectivoGastos = suma((e.efectivo?.gastos ?? []).filter((x) => x.mes === mes), (x) => x.importe_c)
   tot.estructura += efectivoGastos - efectivoOrigen
+  // Embargos judiciales: parte de la remuneración descontada del recibo (no está en el neto ni en el F.931).
+  const embargos = suma((e.embargos ?? []).filter((x) => x.mes === mes), (x) => x.importe_c)
+  tot.estructura += embargos
   // IIBB: 4,5 % de lo que se le factura a cada cliente (sale directo de sus ingresos).
   const tasaIibb = r?.iibb.v != null && r.ingresos.v ? r.iibb.v / r.ingresos.v : 0.045
 
@@ -692,6 +701,7 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
     mes, nat: 'real', fuente: 'costos por persona importados + turnos del mes', tasaCargas: tasa, tasaCargasNat: tasaNat,
     rubros: tot, faltan, horas: horasTot, horasSinCosto: suma(horasSinCosto, (t) => t.horas), eventuales, eventualesEstimadoTodo, personasVig, noTrabajadas, clientesDesvio, recibosFuera, estructuraEventuales, laborales: resumenLaborales(mes, e.pagosLaborales ?? []), ingresos: ingTot, costo: costoTot, estructuraDetalle, estructuraPersonal,
     estructuraAnterior, estructuraFuente: estRes.fuente, estructuraAnalisis: estRes.analisis, ...tj, anualPagado, anualNormalizado: an.normalizado, grupos: [], efectivoOrigen, efectivoGastos,
+    embargos,
     cargasProvisionadas: tasaNat === 'real' ? 0 : tot.cargas_vig + suma(costos.filter((c) => c.bloque !== 'vigilador'), (c) => costoPersona(c, tasa).cargas),
     dotacion: { vigiladores: new Set(costos.filter((c) => c.bloque === 'vigilador').map((c) => c.usuario_id)).size, supervisores: new Set(costos.filter((c) => c.bloque === 'supervisor').map((c) => c.usuario_id)).size, administrativos: new Set(costos.filter((c) => c.bloque === 'administrativo').map((c) => c.usuario_id)).size },
     revisionIngresos: Array.from(ingresosMes, ([cliente, x]) => [
