@@ -8,17 +8,19 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Tablero, type Valor } from './comun'
 import type { MesFlujo } from '@/lib/finanzas/tablero'
 import Tarjetas from './Tarjetas'
+import Efectivo from './Efectivo'
+import Contribucion from './Contribucion'
 import AuditoriaCosto, { type FocoAuditoria } from './AuditoriaCosto'
 import { BarrasH, Cascada, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH, type Paso } from './graficos'
 import type { GrupoEconomico } from '@/lib/finanzas/estructura-economica'
 import { equilibrioDelMes, totalesGrupo } from '@/lib/finanzas/gerente'
 import {
-  RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos,
+  RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos, hoyArgentina,
   type AjusteIngreso, type CalculoMes, type CobroMes, type CostoPersona, type FacturaMes, type FilaCostoLeida, type GastoMes,
   type HoraFacturada, type HoraTurno, type Personal, precioEquilibrio, auditoriaCosto, type SaldoComprobante, type PrecioRemito, detalleGastos, type MovimientoGasto, type PagoPersonal, type GastoAnual, type PagoEventual, type PagoLaboral, detalleEventual, leerDetalleEventual, CAT_EVENTUALES } from '@/lib/finanzas/gerente'
 
 const INICIO = '2026-07-01'
-type Pestana = 'decisiones' | 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'eventuales' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
+type Pestana = 'decisiones' | 'contribucion' | 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'eventuales' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
 interface Datos {
   desde: string; hasta: string; hoy: string; avisos: string[]; origenes: string[]; plazos: Record<string, number>
   socios: { id: string; nombre: string }[]; clientes: { id: string; nombre: string }[]
@@ -74,7 +76,7 @@ export default function Gerente({ t }: { t: Tablero }) {
   if (!datos || !g) return <Tarjeta>Cargando…</Tarjeta>
 
   const decisiones = bandeja(g)
-  const pestanas: [Pestana, string][] = [['decisiones', `Para decidir (${decisiones.length})`], ['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición de la hora'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['eventuales', 'Personal y eventuales'], ['detalle', 'Detalle de gastos'], ['tarjetas', 'Gastos con tarjeta'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
+  const pestanas: [Pestana, string][] = [['decisiones', `Para decidir (${decisiones.length})`], ['horas', 'Horas'], ['cobrado', 'Facturado vs cobrado'], ['composicion', 'Composición de la hora'], ['contribucion', 'Contribución y simulación'], ['margen', 'Margen por cliente'], ['gastos', 'Esquema de gastos'], ['eventuales', 'Personal y eventuales'], ['detalle', 'Detalle de gastos'], ['tarjetas', 'Gastos con tarjeta'], ['caja', 'Caja'], ['costos', 'Sueldos por persona']]
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <nav aria-label="Tablero del gerente" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -85,6 +87,7 @@ export default function Gerente({ t }: { t: Tablero }) {
       {pest === 'horas' && <Horas g={g} meses={meses} />}
       {pest === 'cobrado' && <Cobrado g={g} />}
       {pest === 'composicion' && <Composicion g={g} />}
+      {pest === 'contribucion' && <Contribucion calculos={g.calculos} plazos={g.plazos} antiguedad={g.antiguedad} hoy={datos.hoy} />}
       {pest === 'margen' && <Margen g={g} flujo={t.flujo} datos={datos} valuar={valuarSinCosto} setValuar={setValuar} repartir={repartirNoTrabajadas} setRepartir={setRepartir} onCambio={recargar} />}
       {pest === 'gastos' && <Gastos g={g} flujo={t.flujo} />}
       {pest === 'eventuales' && <Eventuales g={g} datos={datos} onCambio={recargar} />}
@@ -101,9 +104,12 @@ function SelMes({ meses, mes, setMes }: { meses: string[]; mes: string; setMes: 
   return <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 13 }}>Mes:
     <select value={mes} onChange={(e) => setMes(e.target.value)}>{meses.map((m) => <option key={m} value={m}>{mesLargo(m)}</option>)}</select></label>
 }
+// Mes por defecto: el último mes TERMINADO (decisión del titular); el mes en curso sólo si se elige.
+const ultimoTerminado = (meses: string[]) => { const actual = `${hoyArgentina().slice(0, 7)}-01`; return meses.filter((x) => x < actual).pop() ?? meses[meses.length - 1] ?? '' }
 const usarMes = (meses: string[], inicial?: string) => {
-  const [m, set] = useState(inicial ?? meses[meses.length - 1] ?? '')
-  return [meses.includes(m) ? m : meses[meses.length - 1] ?? '', set] as const
+  const def = inicial && inicial < `${hoyArgentina().slice(0, 7)}-01` ? inicial : ultimoTerminado(meses)
+  const [m, set] = useState(def)
+  return [meses.includes(m) ? m : ultimoTerminado(meses), set] as const
 }
 
 // ---------------------------------------------------------------- 1. Horas
@@ -460,7 +466,7 @@ function Gastos({ g, flujo }: { g: G; flujo: MesFlujo[] }) {
 function Eventuales({ g, datos, onCambio }: { g: G; datos: Datos; onCambio: () => void }) {
   const [msg, setMsg] = useState<string | null>(null)
   const meses = g.calculos.filter((c) => c.costo.eventuales.length || c.costo.noTrabajadas.n || (datos.pagosLaborales ?? []).some((p) => p.mesPago === c.costo.mes)).map((c) => c.costo.mes)
-  const [m, setMes] = usarMes(meses, meses[meses.length - 1])
+  const [m, setMes] = usarMes(meses)
   const c = g.calculos.find((x) => x.costo.mes === m)
   const personas = (datos.eventualesPersonas ?? []).filter((p) => p.mes === m)
   const nombre = (uid: string | null) => personas.find((p) => p.usuario_id === uid)?.nombre ?? (uid ? datos.nombresConciliacion?.[uid] ?? '(persona)' : '(sin identificar)')
@@ -590,6 +596,7 @@ function Caja({ t, meses, g, datos, onCambio }: { t: Tablero; meses: string[]; g
   const respaldo = t.respaldo.filter((r) => r.mes === [...t.respaldo].sort((a, b) => b.mes.localeCompare(a.mes))[0]?.mes)
   return (
     <div style={{ display: 'grid', gap: 12 }}>
+      <Efectivo socios={datos.socios} />
       <Tarjeta>
         <ColumnasConLinea pregunta="¿Cuánta caja genera la operación?" nombreColumna="Flujo operativo" fmt={mpesos}
           subtitulo="Cobros − pagos operativos de los extractos. Sin inversiones, traspasos, retiros ni gastos personales. Borde punteado = mes parcial."
@@ -688,7 +695,7 @@ function Costos({ datos, onListo }: { datos: Datos; onListo: () => void }) {
 // ---------------------------------------------------------------- 6. Detalle de gastos
 const CATS_ESTRUCTURA = ['PROVEEDORES', 'TARJETA DE CRÉDITO', 'SERVICIOS', 'SEGUROS', 'HONORARIOS', 'GASTOS BANCARIOS']
 function DetalleGastos({ meses }: { meses: string[] }) {
-  const [m, setMes] = usarMes(meses, meses.filter((x) => x < `${new Date().toISOString().slice(0, 7)}-01`).pop())
+  const [m, setMes] = usarMes(meses)
   const [todo, setTodo] = useState(false)
   const [movs, setMovs] = useState<MovimientoGasto[] | null>(null)
   const [error, setError] = useState<string | null>(null)

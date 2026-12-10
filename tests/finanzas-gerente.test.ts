@@ -141,7 +141,7 @@ describe('costo y margen por cliente', () => {
     const r = conciliarLaborales([P('a', '2026-11-05', 'liq'), P('b', '2026-11-20', 'liq'), P('c', '2026-11-03', 'ev'), P('d', '2026-11-10', 'nadie')],
       new Set(['2026-10-01|liq', '2026-11-01|liq']), new Set(['2026-10-01|ev']))
     expect(r.map((x) => [x.id, x.tipo, x.periodo])).toEqual([['a', 'liquidado', '2026-10-01'], ['b', 'liquidado', '2026-11-01'], ['c', 'eventual', '2026-10-01'], ['d', 'sin_costo_laboral', '2026-11-01']])
-    expect(resumenLaborales('2026-11-01', r)).toEqual({ liquidado: 200, eventual: 100, sinCosto: 100, nSinCosto: 1, enBandeja: 0 })
+    expect(resumenLaborales('2026-11-01', r)).toEqual({ fueraPlanilla: 0, liquidado: 200, eventual: 100, sinCosto: 100, nSinCosto: 1, enBandeja: 0 })
   })
   it('sueldo de horas no trabajadas: se detecta y, si se decide, pasa a indirecto sin cambiar el total', () => {
     const e = base({
@@ -334,5 +334,19 @@ describe('estructura económica', () => {
     expect(c.costo.revisionIngresos.find((x) => x.cliente === 'B')?.base).toBe('tarifa')
     // A facturó 600.000 por 75 h con tarifa 3.000 (esperado 225.000): desvío
     expect(c.costo.revisionIngresos.find((x) => x.cliente === 'A' && x.tipo === 'desvio_tarifa')).toBeTruthy()
+  })
+})
+
+describe('pagos a personal por encima de la planilla', () => {
+  it('lo que supera la planilla queda como costo laboral (quien cobra por transferencia y figura con 0)', () => {
+    const pl = new Map([['2026-10-01|s1', { monto: 0, bloque: 'supervisor' }], ['2026-10-01|v1', { monto: 1_000_000, bloque: 'vigilador' }]])
+    const xs = conciliarLaborales([
+      { id: 'a', fecha: '2026-11-10', importe_c: 160_000_000, categoria: 'PROVEEDORES', bandeja: false, usuario_id: 's1', por: 'nombre' },
+      { id: 'b', fecha: '2026-11-05', importe_c: 1_000_000, categoria: 'PROVEEDORES', bandeja: false, usuario_id: 'v1', por: 'cuil' },
+    ], new Set(['2026-10-01|s1', '2026-10-01|v1']), new Set(), pl)
+    expect(xs[0].excedente_c).toBe(160_000_000 - 100_000)
+    expect(xs[0].bloque).toBe('supervisor')
+    expect(xs[1].excedente_c).toBeUndefined()
+    expect(resumenLaborales('2026-11-01', xs).fueraPlanilla).toBe(160_000_000 - 100_000)
   })
 })

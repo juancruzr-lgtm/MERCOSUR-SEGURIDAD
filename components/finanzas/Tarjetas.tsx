@@ -34,7 +34,11 @@ const COLOR: Record<string, string> = { operativo: C.azul, personal: C.naranja, 
 const CATEGORIAS = ['SERVICIOS', 'SEGUROS', 'PROVEEDORES', 'HONORARIOS', 'GASTOS BANCARIOS', 'IMPUESTOS A CUENTA', 'OTROS GASTOS', 'GASTOS PERSONALES DE LA FAMILIA']
 const titularDe = (d: Datos, t: string | null) => { const x = d.titulares.find((y) => y.tarjeta === t); return t ? `…${t}${x?.titular ? ' · ' + x.titular : ''}` : 'Cargos del resumen' }
 
-type Filtro = { categoria?: string; base?: string; tarjeta?: string | null; tratamiento?: string; texto?: string }
+type Filtro = { categoria?: string; base?: string; tarjeta?: string | null; persona?: string; tratamiento?: string; texto?: string }
+/** Una persona puede tener varias tarjetas (renovación, otra marca): se agrupan por el nombre del titular. */
+const normNombre = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z ]/g, ' ').toUpperCase().split(/\s+/).filter(Boolean).sort().join(' ')
+const personaDe = (d: Datos, t: string | null) => { if (!t) return 'Cargos del resumen'; const x = d.titulares.find((y) => y.tarjeta === t); return x?.titular ? normNombre(x.titular) : `…${t}` }
+const nombrePersona = (d: Datos, clave: string) => { const x = d.titulares.find((y) => y.titular && normNombre(y.titular) === clave); return x?.titular ?? clave }
 
 export default function Tarjetas() {
   const [d, setD] = useState<Datos | null>(null)
@@ -72,7 +76,12 @@ export default function Tarjetas() {
     return Array.from(m, ([clave, cs]) => ({ clave, cs, total: sum(cs) })).sort((a, b) => b.total - a.total)
   }
   const porCategoria = agrupar((c) => c.categoria ?? 'Sin clasificar')
-  const porTarjeta = agrupar((c) => c.tarjeta ?? '')
+  const porTarjeta = agrupar((c) => personaDe(d, c.tarjeta))
+  const tarjetasDe = (p: string) => d.titulares.filter((y) => personaDe(d, y.tarjeta) === p).map((y) => `…${y.tarjeta}`).join(', ')
+  // Por persona y mes, con todos los resúmenes (no sólo el período elegido).
+  const personas = Array.from(new Set(d.consumos.map((c) => personaDe(d, c.tarjeta)))).filter((p) => p !== 'Cargos del resumen')
+  const mesesP = Array.from(new Set(d.consumos.map((c) => c.mes))).sort()
+  const celda = (p: string, m: string, t?: string) => sum(d.consumos.filter((c) => c.mes === m && personaDe(d, c.tarjeta) === p && (!t || c.tratamiento === t)))
   const porComercio = agrupar((c) => c.base).filter((x) => x.total > 0)
   const total = sum(enPeriodo)
 
@@ -118,9 +127,9 @@ export default function Tarjetas() {
               tabla={{ columnas: ['Categoría', 'Total', '%', ''], filas: porCategoria.map((x) => [x.clave, mpesos(x.total), pct(total ? x.total / total : null), <button key="v" className="btn" style={{ fontSize: 11 }} onClick={() => ver({ categoria: x.clave })}>Ver</button>]) }} />
           </Tarjeta>
           <Tarjeta>
-            <Torta pregunta="¿Con qué tarjeta y titular?" subtitulo="Últimos 4 dígitos y titular del resumen."
-              porciones={porTarjeta.filter((x) => x.total > 0).map((x) => ({ etiqueta: titularDe(d, x.clave || null), valor: x.total, tip: { titulo: titularDe(d, x.clave || null), filas: [{ etiqueta: 'total', valor: mpesos(x.total) }, { etiqueta: 'empresa', valor: mpesos(sum(x.cs.filter((c) => c.tratamiento === 'operativo'))) }, { etiqueta: 'personal', valor: mpesos(sum(x.cs.filter((c) => c.tratamiento === 'personal'))) }] } }))}
-              tabla={{ columnas: ['Tarjeta', 'Total', 'Empresa', 'Personal', 'Sin clasificar', 'US$', ''], filas: porTarjeta.map((x) => [titularDe(d, x.clave || null), mpesos(x.total), mpesos(sum(x.cs.filter((c) => c.tratamiento === 'operativo'))), mpesos(sum(x.cs.filter((c) => c.tratamiento === 'personal' || c.tratamiento === 'socio'))), mpesos(sum(x.cs.filter((c) => c.tratamiento === 'bandeja'))), usd(x.cs.reduce((a, c) => a + c.usd_c, 0)), <button key="v" className="btn" style={{ fontSize: 11 }} onClick={() => ver({ tarjeta: x.clave || null })}>Ver</button>]) }} />
+            <Torta pregunta="¿Quién gasta con tarjeta?" subtitulo="Por titular: se suman todas sus tarjetas (últimos 4 dígitos entre paréntesis)."
+              porciones={porTarjeta.filter((x) => x.total > 0).map((x) => ({ etiqueta: (x.clave === 'Cargos del resumen' ? x.clave : `${nombrePersona(d, x.clave)} (${tarjetasDe(x.clave)})`), valor: x.total, tip: { titulo: (x.clave === 'Cargos del resumen' ? x.clave : `${nombrePersona(d, x.clave)} (${tarjetasDe(x.clave)})`), filas: [{ etiqueta: 'total', valor: mpesos(x.total) }, { etiqueta: 'empresa', valor: mpesos(sum(x.cs.filter((c) => c.tratamiento === 'operativo'))) }, { etiqueta: 'personal', valor: mpesos(sum(x.cs.filter((c) => c.tratamiento === 'personal'))) }] } }))}
+              tabla={{ columnas: ['Tarjeta', 'Total', 'Empresa', 'Personal', 'Sin clasificar', 'US$', ''], filas: porTarjeta.map((x) => [(x.clave === 'Cargos del resumen' ? x.clave : `${nombrePersona(d, x.clave)} (${tarjetasDe(x.clave)})`), mpesos(x.total), mpesos(sum(x.cs.filter((c) => c.tratamiento === 'operativo'))), mpesos(sum(x.cs.filter((c) => c.tratamiento === 'personal' || c.tratamiento === 'socio'))), mpesos(sum(x.cs.filter((c) => c.tratamiento === 'bandeja'))), usd(x.cs.reduce((a, c) => a + c.usd_c, 0)), <button key="v" className="btn" style={{ fontSize: 11 }} onClick={() => ver(x.clave === 'Cargos del resumen' ? { tarjeta: null } : { persona: x.clave })}>Ver</button>]) }} />
           </Tarjeta>
         </div>
 
@@ -130,6 +139,24 @@ export default function Tarjetas() {
               tip: { titulo: x.clave, filas: [{ etiqueta: 'total', valor: mpesos(x.total) }, { etiqueta: 'consumos', valor: String(x.cs.length) }, { etiqueta: 'clasificación', valor: TRAT[x.cs[0].tratamiento] ?? '' }] } }))}
             tabla={{ columnas: ['Comercio', 'Total', 'Consumos', 'Clasificación', ''], filas: porComercio.map((x) => [x.clave, mpesos(x.total), String(x.cs.length), `${TRAT[x.cs[0].tratamiento]}${x.cs[0].categoria ? ' · ' + x.cs[0].categoria : ''}`, <button key="v" className="btn" style={{ fontSize: 11 }} onClick={() => ver({ base: x.clave })}>Ver</button>]) }} />
           <Nota>Color: azul empresa, naranja personal, rojo retiro, gris sin clasificar.</Nota>
+        </Tarjeta>
+
+        <Tarjeta>
+          <b>¿Cuánto gasta cada titular por mes?</b>
+          <Nota>Todas las tarjetas de cada persona sumadas, por mes del resumen. Empresa = costo; personal incluye retiros de socios y lo sin clasificar va aparte.</Nota>
+          <TablaScroll>
+            <table className="table" style={{ fontSize: 12 }}>
+              <thead><tr><th>Titular</th><th>Mes</th><th style={R}>Empresa</th><th style={R}>Personal</th><th style={R}>Sin clasificar</th><th style={R}>Total</th></tr></thead>
+              <tbody>{personas.flatMap((p) => {
+                const filas = mesesP.filter((m) => celda(p, m) !== 0)
+                const tot = (t?: string) => filas.reduce((a, m) => a + celda(p, m, t), 0)
+                return [...filas.map((m, i) => <tr key={p + m}><td>{i === 0 ? <b>{nombrePersona(d, p)}</b> : ''}</td><td>{mesLargo(m)}</td><td style={R}>{mpesos(celda(p, m, 'operativo'))}</td>
+                  <td style={R}>{mpesos(celda(p, m, 'personal') + celda(p, m, 'socio'))}</td><td style={R}>{mpesos(celda(p, m, 'bandeja'))}</td><td style={R}><b>{mpesos(celda(p, m))}</b></td></tr>),
+                  <tr key={p + 'tot'} style={{ fontWeight: 600, borderBottom: '2px solid var(--border, #ccc)' }}><td /><td>Total · promedio {mpesos(filas.length ? tot() / filas.length : 0)}/mes</td><td style={R}>{mpesos(tot('operativo'))}</td>
+                  <td style={R}>{mpesos(tot('personal') + tot('socio'))}</td><td style={R}>{mpesos(tot('bandeja'))}</td><td style={R}>{mpesos(tot())}</td></tr>]
+              })}</tbody>
+            </table>
+          </TablaScroll>
         </Tarjeta>
 
         <Conciliar d={d} onCambio={recargar} />
@@ -296,7 +323,7 @@ function Detalle({ d, consumos, filtro, setFiltro, onCambio }: { d: Datos; consu
   const [msg, setMsg] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState(false)
   const lista = consumos.filter((c) => (filtro.categoria == null || (c.categoria ?? 'Sin clasificar') === filtro.categoria) && (filtro.base == null || c.base === filtro.base)
-    && (filtro.tarjeta === undefined || c.tarjeta === filtro.tarjeta) && (filtro.tratamiento == null || c.tratamiento === filtro.tratamiento)
+    && (filtro.tarjeta === undefined || c.tarjeta === filtro.tarjeta) && (!filtro.persona || personaDe(d, c.tarjeta) === filtro.persona) && (filtro.tratamiento == null || c.tratamiento === filtro.tratamiento)
     && (!filtro.texto || `${c.comercio} ${c.categoria ?? ''} ${c.detalle ?? ''}`.toLowerCase().includes(filtro.texto.toLowerCase())))
     .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.pesos_c - a.pesos_c)
   const total = lista.reduce((a, c) => a + c.pesos_c, 0)
@@ -311,7 +338,7 @@ function Detalle({ d, consumos, filtro, setFiltro, onCambio }: { d: Datos; consu
     } catch (e: any) { setMsg(e.message) }
     setOcupado(false)
   }
-  const etiquetaFiltro = [filtro.categoria && `categoría ${filtro.categoria}`, filtro.base && `comercio ${filtro.base}`, filtro.tarjeta !== undefined && `tarjeta ${titularDe(d, filtro.tarjeta ?? null)}`, filtro.tratamiento && TRAT[filtro.tratamiento]].filter(Boolean).join(' · ')
+  const etiquetaFiltro = [filtro.categoria && `categoría ${filtro.categoria}`, filtro.base && `comercio ${filtro.base}`, filtro.tarjeta !== undefined && `tarjeta ${titularDe(d, filtro.tarjeta ?? null)}`, filtro.persona && `titular ${nombrePersona(d, filtro.persona)}`, filtro.tratamiento && TRAT[filtro.tratamiento]].filter(Boolean).join(' · ')
   return (
     <Tarjeta>
       <div id="tarjetas-detalle" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>

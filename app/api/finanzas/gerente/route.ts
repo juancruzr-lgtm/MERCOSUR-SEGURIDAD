@@ -202,7 +202,24 @@ export async function GET(req: NextRequest) {
       }
       lineasEstructura.push({ id: m.id, mes: mesDe(m.fecha), origen: 'banco', grupo: gr.grupo, sub: gr.sub, importe_c: imp })
     }
-    const pagosLaborales = conciliarLaborales(pagosPersona, liquidados, new Set(eventualesPersonas.map((p) => `${p.mes}|${p.usuario_id}`)))
+    const planilla = new Map<string, { monto: number; bloque: string }>()
+    for (const c of costos as any[]) { const kk = `${mesDe(c.mes)}|${c.usuario_id}`; const x = planilla.get(kk) ?? { monto: 0, bloque: c.bloque }; x.monto += Number(c.sueldo_c ?? 0) + Number(c.extras_c ?? 0); planilla.set(kk, x) }
+    // Efectivo bajo custodia y antigüedad (sólo fechas e importes; sin nombres).
+    const [libroEf, legajos] = await Promise.all([
+      opcional('el efectivo bajo custodia', () => fetchPaginado<any>((a, b) => db.from('fin_efectivo').select('fecha, tipo, destino, importe_c, movimiento_id, categoria').is('anulado_at', null).order('id').range(a, b))),
+      opcional('la antigüedad del personal', () => fetchPaginado<any>((a, b) => db.from('legajo_datos_personales').select('empleado_id, fecha_ingreso').not('fecha_ingreso', 'is', null).order('empleado_id').range(a, b))),
+    ])
+    const movPorId = new Map((egresos as any[]).map((m) => [m.id, m]))
+    const efectivo = {
+      origenes: (libroEf as any[]).filter((x) => x.tipo === 'ingreso' && x.movimiento_id).map((x) => {
+        const m = movPorId.get(x.movimiento_id)
+        return { id: x.movimiento_id as string, mes: mesDe(m?.fecha ?? x.fecha)!, importe_c: Number(x.importe_c), enEstructura: Boolean(m && m.tratamiento === 'operativo' && m.estado !== 'bandeja' && ESTRUCTURA.includes(m.categoria ?? '')) }
+      }),
+      // Sueldos pagados en efectivo ya están en la planilla: no suman otra vez.
+      gastos: (libroEf as any[]).filter((x) => x.tipo === 'aplicacion' && x.destino === 'gasto_empresa' && x.categoria !== 'SUELDOS').map((x) => ({ mes: mesDe(x.fecha)!, categoria: x.categoria as string, importe_c: Number(x.importe_c) })),
+    }
+    const antiguedad = Object.fromEntries((legajos as any[]).map((x) => [x.empleado_id, x.fecha_ingreso]))
+    const pagosLaborales = conciliarLaborales(pagosPersona, liquidados, new Set(eventualesPersonas.map((p) => `${p.mes}|${p.usuario_id}`)), planilla)
     // Candidatos a pago de eventual: pagos a la persona imputables a un período en que fue eventual.
     const detalleDe = new Map((egresos as any[]).map((m) => [m.id, m.detalle ?? m.categoria ?? '']))
     const candidatosEventuales = pagosLaborales.filter((x) => x.tipo === 'eventual')
@@ -257,8 +274,8 @@ export async function GET(req: NextRequest) {
       eventuales, eventualesPersonas, candidatosEventuales,
       // Se restan de la estructura sólo los pagos con costo laboral ya contado (liquidación o estimado de eventual).
       pagosPersonal: pagosLaborales.filter((x) => x.tipo !== 'sin_costo_laboral' && !x.bandeja && x.categoria && ESTRUCTURA.includes(x.categoria))
-        .map((x) => ({ id: x.id, mes: x.mesPago, importe_c: -x.importe_c })),
-      pagosLaborales, nombresConciliacion, recibosFuera, lineasEstructura, consumosGrupo,
+        .map((x) => ({ id: x.id, mes: x.mesPago, importe_c: -(x.importe_c - (x.excedente_c ?? 0)) })),
+      pagosLaborales, nombresConciliacion, recibosFuera, lineasEstructura, consumosGrupo, efectivo, antiguedad,
       ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),
       personales: [...personales.map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), detalle: x.detalle ?? '', importe_c: Number(x.importe_c), tratamiento: x.tratamiento,
         socio: socioDe.has(x.id) ? nombreSocio.get(socioDe.get(x.id)) ?? null : null, fuente: 'banco' })), ...personalesTarjeta],

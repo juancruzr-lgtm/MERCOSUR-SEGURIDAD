@@ -5,6 +5,8 @@ import { useState } from 'react'
 import { equilibrioBase, equilibrioProyectado, type Supuestos } from '@/lib/finanzas/costos'
 import { C, Nota, Sello, TablaScroll, Tarjeta, horasTxt, mesLargo, pct, pesos0, type BaseSimulador, type Tablero, type Valor } from './comun'
 import { BarrasH, type FilaH } from './graficos'
+import { useGerente } from './Gerente'
+import { baseSimuladorGerente } from '@/lib/finanzas/gerente'
 
 export const ROTULO_SIMULACION = 'Simulación: no modifica tarifas, contratos, liquidaciones, facturas ni cobranzas'
 const COMP: { k: 'rem' | 'nr' | 'extras' | 'cargas' | 'aguinaldo' | 'otros' | 'indirecto' | 'estructura'; t: string; base: (b: BaseSimulador) => number }[] = [
@@ -34,7 +36,14 @@ export function simular(b: BaseSimulador, s: Supuestos) {
 const num = (s: string) => { const n = Number(s.replace(',', '.')); return Number.isFinite(n) ? n : 0 }
 
 export default function Simulador({ t }: { t: Tablero }) {
-  const b = t.baseSimulador
+  // Base: el último mes real del tablero del gerente (horas de turno, costo sin duplicaciones). Si
+  // todavía no cargó, la base del resultado (método del análisis), rotulada como tal.
+  const { g } = useGerente(t)
+  const ult = g ? [...g.calculos].reverse().find((c) => c.costo.nat === 'real' && c.costo.horas > 0) : undefined
+  const tb = t.baseSimulador
+  const fracRem = tb && tb.sueldoRem + tb.sueldoNr > 0 ? tb.sueldoRem / (tb.sueldoRem + tb.sueldoNr) : 0.8
+  const b = ult ? { ...baseSimuladorGerente(ult, fracRem), fraccionRemunerativaSupuesta: !tb || tb.fraccionRemunerativaSupuesta } : tb
+  const deGerente = Boolean(ult)
   const [f, setF] = useState({ rem: '0', nr: '0', extrasIndexa: true, nrLlevaCargas: false, estructura: '0', horas: '' })
   if (!b) return <Tarjeta><b>{ROTULO_SIMULACION}</b><Nota>No hay un mes con resultado completo y horas en el período: no hay base para simular. Cargá los parámetros que faltan o ampliá el período.</Nota></Tarjeta>
   const horas = num(f.horas) > 0 ? num(f.horas) : b.horas
@@ -45,7 +54,7 @@ export default function Simulador({ t }: { t: Tablero }) {
     { etiqueta: `${x.t} · actual`, color: C.naranja, valor: { v: x.actualHora, nat: 'real', fuente: `base: ${mesLargo(b.mes)}` } as Valor, tip: { titulo: `${x.t} · actual`, filas: [{ etiqueta: 'por hora', valor: pesos0(x.actualHora), nat: 'real' as const, fuente: `base del simulador (${mesLargo(b.mes)})` }] } },
     { etiqueta: `${x.t} · simulado`, color: C.naranja, valor: P('simulación', x.proyectadoHora), tip: { titulo: `${x.t} · simulado`, filas: [{ etiqueta: 'por hora', valor: pesos0(x.proyectadoHora), nat: 'proyectado' as const, fuente: 'simulación de paritaria' }] } },
   ])
-  const clientes = t.clientes.filter((c) => c.mes === b.mes && c.precioHora != null).sort((a, z) => z.precioHora! - a.precioHora!)
+  const clientes = (ult ? ult.clientes.map((c) => ({ cliente: c.cliente, precioHora: c.precioHora })) : t.clientes.filter((c) => c.mes === b.mes)).filter((c) => c.precioHora != null).sort((a, z) => z.precioHora! - a.precioHora!)
   const filasCli: FilaH[] = clientes.map((c) => ({
     etiqueta: c.cliente, color: c.precioHora! < r.proyectado ? C.rojo : C.azul, valor: { v: c.precioHora!, nat: 'real', fuente: 'ingresos ÷ horas del cliente' },
     marcaTexto: c.precioHora! < r.proyectado ? '▼ bajo el nuevo equilibrio' : undefined,
@@ -60,7 +69,7 @@ export default function Simulador({ t }: { t: Tablero }) {
     <div style={{ display: 'grid', gap: 12 }}>
       <Tarjeta>
         <div role="note" style={{ fontWeight: 600, border: `1px dashed ${C.azul}`, borderRadius: 8, padding: '6px 10px' }}>{ROTULO_SIMULACION}</div>
-        <Nota>Base: {mesLargo(b.mes)} · {horasTxt(b.horas)}{b.fraccionRemunerativaSupuesta ? ' · la parte remunerativa del sueldo se SUPONE en 80 % (no hay liquidación del mes)' : ''}. Todo lo simulado lleva el sello <Sello nat="proyectado" />.</Nota>
+        <Nota>Base: {mesLargo(b.mes)} · {horasTxt(b.horas)} {deGerente ? 'de turnos, con el costo del tablero del gerente (sin duplicaciones; supervisión y administración en «Indirecto»)' : '(método del análisis: el tablero del gerente todavía no cargó)'}{b.fraccionRemunerativaSupuesta ? ' · la parte remunerativa del sueldo se SUPONE en 80 % (no hay liquidación del mes)' : ''}. Todo lo simulado lleva el sello <Sello nat="proyectado" />.</Nota>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'end' }}>
           {campo('Suba remunerativa', 'rem', '%')}{campo('Suba no remunerativa', 'nr', '%')}{campo('Suba de estructura', 'estructura', '%')}{campo('Horas del mes', 'horas', 'h')}
           <label style={{ fontSize: 12, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={f.extrasIndexa} onChange={(e) => setF({ ...f, extrasIndexa: e.target.checked })} />Las extras siguen al básico</label>
