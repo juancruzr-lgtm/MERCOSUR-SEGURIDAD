@@ -115,7 +115,7 @@ describe('aumento acordado por cliente', () => {
       { cliente: 'B', concepto: 'abono', desde: '2026-01-01', hasta: null, precio_c: 50_000_000 },
     ]
     const a = aumentoAcordado(t, 'A', '2026-11-01')
-    expect(a.vigente).toBe(10_000)
+    expect(a.vigente).toBe(1_000_000)
     expect(a.proximo?.desde).toBe('2026-12-01')
     expect(a.proximo?.variacion).toBeCloseTo(0.1)
     expect(aumentoAcordado(t, 'B', '2026-11-01').proximo).toBeNull()

@@ -54,9 +54,10 @@ export function aumentoAcordado(tarifas: TarifaCliente[], cliente: string, mes: 
   const tipo = abono ? 'abono' : xs.length ? 'hora' : null
   if (!tipo) return { concepto: null, vigente: null, proximo: null }
   const deTipo = xs.filter((t) => (tipo === 'abono' ? t.concepto === 'abono' : t.concepto !== 'abono'))
-  const prom = (ys: TarifaCliente[]) => (ys.length ? ys.reduce((a, t) => a + t.precio_c, 0) / ys.length / 100 : null)
+  // Importes en centavos, como todo el modelo.
+  const prom = (ys: TarifaCliente[]) => (ys.length ? ys.reduce((a, t) => a + t.precio_c, 0) / ys.length : null)
   // Abonos: suma de las sedes vigentes; por hora: promedio de las tarifas vigentes.
-  const valor = (ys: TarifaCliente[]) => (tipo === 'abono' ? (ys.length ? ys.reduce((a, t) => a + t.precio_c, 0) / 100 : null) : prom(ys))
+  const valor = (ys: TarifaCliente[]) => (tipo === 'abono' ? (ys.length ? ys.reduce((a, t) => a + t.precio_c, 0) : null) : prom(ys))
   const vig = deTipo.filter((t) => t.desde <= fin && (!t.hasta || t.hasta >= ini))
   const futuras = deTipo.filter((t) => t.desde > fin).sort((a, b) => a.desde.localeCompare(b.desde))
   const vigente = valor(vig)
