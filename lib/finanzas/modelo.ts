@@ -31,7 +31,7 @@ export interface ModeloMes {
   /** De lo pendiente, lo que podría no ser costo de la empresa (tarjeta sin clasificar, tarjeta sin resumen, efectivo sin destino, sin clasificar). */
   dudoso: number
   /** Costos que todavía faltan incorporar (hoy no están en el costo). */
-  faltantes: { aguinaldo: number; total: number }
+  faltantes: { aguinaldo: number; embargos: number; total: number }
   /** Parte conciliada: confirmado ÷ total. */
   conciliado: { ingresos: number | null; costos: number | null }
   /** Ingresos estimados sin abono, tarifa ni remito vigente (precio del último mes facturado). */
@@ -55,7 +55,7 @@ const suma = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x),
 const ph = (v: number, h: number) => (h ? v / h : null)
 
 /** `aguinaldoReferencia`: provisión del último mes anterior con aguinaldo cargado (para detectar el que falta). */
-export function modeloDelMes(c: CalculoMes, aguinaldoReferencia = 0): ModeloMes {
+export function modeloDelMes(c: CalculoMes, aguinaldoReferencia = 0, embargosReferencia = 0): ModeloMes {
   const k = c.costo, g = totalesGrupo(k.grupos), h = k.horas
   const ingresosEstimados = suma(c.clientes, (x) => x.aFacturar)
   const nat = (n: string) => suma(k.grupos.filter((x) => x.nat === n), (x) => x.importe)
@@ -67,6 +67,8 @@ export function modeloDelMes(c: CalculoMes, aguinaldoReferencia = 0): ModeloMes 
   const DUDOSO = /^(Sin clasificar|Consumos de tarjeta sin clasificar|Extracciones de efectivo|Tarjeta sin resumen)/
   const dudoso = k.nat === 'real' ? suma(k.grupos.filter((x) => x.grupo === 'sin_asignar' && DUDOSO.test(x.sub)), (x) => x.importe) : 0
   const aguinaldoFalta = k.nat === 'real' && !k.rubros.aguinaldo ? aguinaldoReferencia : 0
+  // Embargos de los sueldos del mes todavía no depositados (se pagan a mediados del mes siguiente).
+  const embargosFalta = k.nat === 'real' && !k.embargos ? embargosReferencia : 0
   const costoEstimado = k.nat === 'real' ? nat('estimado') + k.cargasProvisionadas : k.costo
   const ingresosSinTarifa = suma(c.clientes.filter((x) => x.estimadoCon === 'precio_anterior'), (x) => x.aFacturar)
   const costoConfirmado = k.costo - costoPendiente - costoEstimado
@@ -80,11 +82,11 @@ export function modeloDelMes(c: CalculoMes, aguinaldoReferencia = 0): ModeloMes 
     ingresos: k.ingresos, ingresosConfirmados: k.ingresos - ingresosEstimados, ingresosEstimados,
     grupos: g, costo: k.costo, costoConfirmado, costoEstimado, costoPendiente, tarjetaSinClasificar: k.tarjetaBandeja,
     sinGrupo: g.sin_asignar - (k.nat === 'real' ? k.tarjetaBandeja : 0), ingresosSinTarifa, dudoso: Math.max(0, dudoso),
-    faltantes: { aguinaldo: aguinaldoFalta, total: aguinaldoFalta },
+    faltantes: { aguinaldo: aguinaldoFalta, embargos: embargosFalta, total: aguinaldoFalta + embargosFalta },
     conciliado: { ingresos: k.ingresos ? (k.ingresos - ingresosEstimados) / k.ingresos : null, costos: k.costo ? costoConfirmado / k.costo : null },
     // Rango en los dos sentidos. Desfavorable: falta incorporar costos (aguinaldo sin cargar) y no se
     // cobran los ingresos estimados sin tarifa documentada. Favorable: lo dudoso resulta no ser costo de la empresa.
-    resultado, rango: { min: resultado - ingresosSinTarifa - aguinaldoFalta, max: resultado + Math.max(0, dudoso) },
+    resultado, rango: { min: resultado - ingresosSinTarifa - aguinaldoFalta - embargosFalta, max: resultado + Math.max(0, dudoso) },
     habitual, fijo: ef.fijo, variable: ef.variable, contribucion: ef.contribucion,
     equilibrioHoras: eq.horasEq, equilibrioFacturacion: eq.facturacionEq, margenSeguridad: eq.margenSeguridad,
     porHora: {
@@ -111,7 +113,8 @@ export function unificarResultado<T extends { resultado: MesResultado[]; cliente
   const modelo: Record<string, ModeloMes> = {}
   for (const c of calculos) {
     const ref = calculos.filter((x) => x.costo.mes < c.costo.mes && x.costo.nat === 'real' && x.costo.rubros.aguinaldo > 0).pop()
-    modelo[c.costo.mes] = modeloDelMes(c, ref?.costo.rubros.aguinaldo ?? 0)
+    const refEmb = calculos.filter((x) => x.costo.mes < c.costo.mes && x.costo.nat === 'real' && (x.costo.embargos ?? 0) > 0).pop()
+    modelo[c.costo.mes] = modeloDelMes(c, ref?.costo.rubros.aguinaldo ?? 0, refEmb?.costo.embargos ?? 0)
   }
   const resultado = t.resultado.map((r): MesResultado => {
     const m = modelo[r.mes]

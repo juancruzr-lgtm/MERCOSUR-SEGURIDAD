@@ -20,6 +20,7 @@ export const maxDuration = 60
 
 const NO_CUENTAN = ['reemplazado', 'anulado', 'cancelado']
 const mesDe = (d: string) => `${d.slice(0, 7)}-01`
+const mesAnterior = (m: string) => { const [a, mm] = m.slice(0, 7).split('-').map(Number); return mm === 1 ? `${a - 1}-12-01` : `${a}-${String(mm - 1).padStart(2, '0')}-01` }
 export async function GET(req: NextRequest) {
   const c = await clienteTitular(req, 'ver_tablero_gerente')
   if ('respuesta' in c) return c.respuesta
@@ -182,6 +183,22 @@ export async function GET(req: NextRequest) {
     // Conciliación laboral: CUIL (huella) o nombre (detalle o contraparte) contra el padrón completo.
     let k: ReturnType<typeof cifrador> | null = null
     try { k = cifrador() } catch (e) { if (!(e instanceof SinClave)) throw e; avisos.push('Sin clave de cifrado: la conciliación de pagos a personal usa sólo el detalle') }
+    // Beneficiarios de cheques: los eCheqs importados se cruzan con el débito bancario por importe y fecha
+    // (±10 días, uno a uno). Los cheques en papel no tienen listado: quedan sin beneficiario.
+    const chequesEmitidos = await opcional('los eCheqs emitidos', () => fetchPaginado<any>((a, b) => db.from('fin_cheques').select('id, fecha_pago, importe_c, contraparte_cifrada')
+      .eq('sentido', 'emitido').order('id').range(a, b)))
+    const debitosCheque = (egresos as any[]).filter((m) => /^Cheques y eCheqs/.test(m.detalle ?? '') && m.fecha >= desde)
+    const usados = new Set<string>()
+    const beneficiariosCheque: { mes: string; beneficiario: string; importe_c: number }[] = []
+    for (const ch of (chequesEmitidos as any[]).sort((a, b) => String(a.fecha_pago).localeCompare(String(b.fecha_pago)))) {
+      const dias = (m: any) => Math.abs(new Date(m.fecha).getTime() - new Date(ch.fecha_pago).getTime()) / 86_400_000
+      const m = debitosCheque.filter((x) => !usados.has(x.id) && -Number(x.importe_c) === Number(ch.importe_c) && dias(x) <= 10).sort((a, b) => dias(a) - dias(b))[0]
+      if (!m) continue
+      usados.add(m.id)
+      let nombre = 'eCheq (beneficiario cifrado)'
+      if (k && ch.contraparte_cifrada) { try { const t = k.descifrar(ch.contraparte_cifrada); try { nombre = JSON.parse(t)?.nombre ?? t } catch { nombre = t } } catch { /* ilegible */ } }
+      beneficiariosCheque.push({ mes: mesDe(m.fecha), beneficiario: nombre, importe_c: Number(ch.importe_c) })
+    }
     const porHuella = new Map<string, string>()
     if (k) for (const p of personal as any[]) { const cuil = String(p.cuil ?? '').replace(/\D/g, ''); if (cuil.length === 11) porHuella.set(huella(cuil), p.id) }
     const padron = (personal as any[]).map((p) => ({ id: p.id, nombre: p.nombre ?? '', apellido: p.apellido ?? '' }))
@@ -290,12 +307,13 @@ export async function GET(req: NextRequest) {
       pagosPersonal: pagosLaborales.filter((x) => x.tipo !== 'sin_costo_laboral' && !x.bandeja && x.categoria && ESTRUCTURA.includes(x.categoria))
         .map((x) => ({ id: x.id, mes: x.mesPago, importe_c: -(x.importe_c - (x.excedente_c ?? 0)) })),
       objetivosPorNombre: objPorNombre.length,
-      pagosLaborales, nombresConciliacion, recibosFuera, lineasEstructura, consumosGrupo, efectivo, antiguedad,
-      // Embargos judiciales: se descuentan del recibo (no están en el neto ni en el F.931) y se depositan aparte.
+      pagosLaborales, nombresConciliacion, recibosFuera, lineasEstructura, consumosGrupo, efectivo, antiguedad, beneficiariosCheque,
       // Reembolsos individuales pagados por haberes (control contra la planilla de gastos de supervisores).
       // Se excluye el pago masivo mensual (extras fuera de recibo, ya contados como extras).
       reembolsos: egresos.filter((x: any) => x.categoria === 'SUELDOS' && /reembolso de gastos/i.test(x.detalle ?? '') && -Number(x.importe_c) < 5_000_000_00).map((x: any) => ({ mes: mesDe(x.fecha), importe_c: -Number(x.importe_c) })),
-      embargos: egresos.filter((x: any) => x.categoria === 'SUELDOS' && /embargo|orden(es)? judicial/i.test(x.detalle ?? '')).map((x: any) => ({ mes: mesDe(x.fecha), importe_c: -Number(x.importe_c) })),
+      // Embargos judiciales: se descuentan del recibo (el sueldo de la planilla es el neto, sin el embargo) y se
+      // depositan a mediados del mes siguiente: corresponden a los sueldos del mes anterior al depósito.
+      embargos: egresos.filter((x: any) => x.categoria === 'SUELDOS' && /embargo|orden(es)? judicial/i.test(x.detalle ?? '')).map((x: any) => ({ mes: mesAnterior(mesDe(x.fecha)), importe_c: -Number(x.importe_c) })),
       ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),
       personales: [...personales.map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), detalle: x.detalle ?? '', importe_c: Number(x.importe_c), tratamiento: x.tratamiento,
         socio: socioDe.has(x.id) ? nombreSocio.get(socioDe.get(x.id)) ?? null : null, fuente: 'banco' })), ...personalesTarjeta],

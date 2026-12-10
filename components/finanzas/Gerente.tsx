@@ -238,12 +238,22 @@ const movDeSub = (sub: string): Decision['mov'] =>
   /^Proveedores|^Cheques/.test(sub) ? { categoria: 'PROVEEDORES' } : /^Extracciones de efectivo/.test(sub) ? { categoria: 'EFECTIVO' }
   : /^Tarjeta sin resumen/.test(sub) ? { categoria: 'TARJETA DE CRÉDITO' } : /^Sin clasificar/.test(sub) ? { tratamiento: 'bandeja' }
   : /\(sin grupo asignado\)$/.test(sub) ? { categoria: sub.replace(/ \(sin grupo asignado\)$/, '') } : undefined
+/** Beneficiarios de cheques del mes identificados por el listado de eCheqs; el resto son cheques en papel sin listado. */
+function chequesDelMes(g: G, mes: string, total: number): string {
+  const bs = g.beneficiariosCheque.filter((x) => x.mes === mes)
+  if (!bs.length) return '. Sin eCheqs del mes en el listado importado: son cheques en papel (falta el listado de cheques del banco)'
+  const por = new Map<string, number>()
+  for (const b of bs) por.set(b.beneficiario, (por.get(b.beneficiario) ?? 0) + b.importe_c)
+  const ident = bs.reduce((a, b) => a + b.importe_c, 0)
+  return `. Por eCheq: ${Array.from(por).sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${mpesos(v)}`).join(', ')}. Sin beneficiario (cheques en papel): ${mpesos(Math.max(0, total - ident))}`
+}
+
 function bandeja(g: G): Decision[] {
   const out: Decision[] = []
   for (const { costo: k, clientes: cls } of g.calculos) {
     if (k.nat !== 'real') continue
     const sa = k.grupos.filter((x) => x.grupo === 'sin_asignar' && !/^Diferencia/.test(x.sub))
-    for (const x of sa.filter((y) => y.importe >= 100_000_00)) out.push({ mes: k.mes, tema: 'Costo sin grupo asignado', detalle: `${x.sub}: cuenta en el costo hasta clasificarlo, pero no está confirmado`, impacto: x.importe, donde: 'detalle', nat: 'pendiente', mov: movDeSub(x.sub),
+    for (const x of sa.filter((y) => y.importe >= 100_000_00 || (/^Sin clasificar/.test(y.sub) && y.importe > 0))) out.push({ mes: k.mes, tema: 'Costo sin grupo asignado', detalle: `${x.sub}: cuenta en el costo hasta clasificarlo, pero no está confirmado${/^Cheques/.test(x.sub) ? chequesDelMes(g, k.mes, x.importe) : ''}`, impacto: x.importe, donde: 'detalle', nat: 'pendiente', mov: movDeSub(x.sub),
       opciones: /^Sin clasificar|^Extracciones|^Tarjeta sin resumen/.test(x.sub) ? 'empresa: operativo (B), administrativo (C) o extraordinario (E) · personal o socio (F) · traspaso o inversión (no es costo)' : 'operativo (B: vigilancia, vehículos, equipos) · administrativo (C: oficina, honorarios, software) · extraordinario (E) · pago a personal (sueldos o eventuales) · personal o socio (F)' })
     const dif = k.grupos.find((x) => /^Diferencia/.test(x.sub))
     if (dif && Math.abs(dif.importe) >= 100_000_00) out.push({ mes: k.mes, tema: /extractos/i.test(dif.fuente) ? 'Estructura sin egreso que la explique' : 'Estructura del análisis distinta de los extractos', detalle: /extractos/i.test(dif.fuente) ? 'diferencia entre la estructura del resultado y los egresos del mes (revisar en la auditoría del costo)' : `la estructura del mes sale de un valor cargado (${dif.fuente.replace('estructura tomada de: ', '')}); los egresos reales del mes difieren en este importe. Decidir si se reemplaza por los extractos`, impacto: dif.importe, donde: 'margen', nat: 'pendiente' })
