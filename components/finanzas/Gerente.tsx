@@ -272,10 +272,14 @@ function ComposicionHora({ g, c }: { g: G; c: CalculoMes }) {
       { id: 'margen', t: 'Margen sobre ventas', v: res, h: null, grupos: [] as GrupoEconomico[] },
     ]
   }
+  if (!k.grupos.length) return <Nota>{mesLargo(k.mes)} es un mes estimado (sin costos por persona importados): no se abre por grupo económico. Elegí un mes con sueldos cargados.</Nota>
   const cs = conceptos(k)
-  const acum = g.calculos.map((x) => conceptos(x.costo))
+  // Meses estimados (sin costos por persona) no se abren por grupo: se muestran «—» y no entran al acumulado.
+  const conGrupos = g.calculos.filter((x) => x.costo.grupos.length > 0)
+  const acum = conGrupos.map((x) => conceptos(x.costo))
+  const sinAbrir = g.calculos.filter((x) => !x.costo.grupos.length).map((x) => mesCorto(x.costo.mes))
   const acumV = (i: number) => acum.reduce((a, x) => a + x[i].v, 0)
-  const acumH = g.calculos.reduce((a, x) => a + x.costo.horas, 0)
+  const acumH = conGrupos.reduce((a, x) => a + x.costo.horas, 0)
   const nat = k.nat === 'real' ? 'real' : 'estimado'
   const pasos: Paso[] = cs.filter((x) => ['precio', 'directo', 'indirecto', 'administrativo', 'fiscal', 'extraordinario', 'sin_asignar', 'resultado'].includes(x.id) && (x.id === 'precio' || x.id === 'resultado' || Math.abs(x.h ?? 0) >= 1)).map((x) => ({
     etiqueta: x.t.replace(/^([A-E]) · /, '$1 ').replace('Precio efectivo por hora (sin IVA)', 'Precio').replace('Costo sin grupo asignado (pendiente)', 'Sin asignar').replace('Resultado por hora', 'Resultado'),
@@ -294,7 +298,7 @@ function ComposicionHora({ g, c }: { g: G; c: CalculoMes }) {
         fmt={pesos0} pasos={pasos} tabla={{ columnas: ['Concepto', '$/h'], filas: pasos.map((p) => [p.etiqueta, h0(p.valor.v)]) }} />
       <TablaScroll>
         <table className="table" style={{ fontSize: 12 }}>
-          <thead><tr><th>Concepto</th><th style={R}>{mesCorto(k.mes)}</th><th style={R}>$/h</th><th style={R}>% ventas</th><th style={R}>Acumulado del período</th><th style={R}>$/h acumulado</th>{g.calculos.map((x) => <th key={x.costo.mes} style={R}>$/h {mesCorto(x.costo.mes)}</th>)}</tr></thead>
+          <thead><tr><th>Concepto</th><th style={R}>{mesCorto(k.mes)}</th><th style={R}>$/h</th><th style={R}>% ventas</th><th style={R}>Acumulado del período</th><th style={R}>$/h acumulado</th>{conGrupos.map((x) => <th key={x.costo.mes} style={R}>$/h {mesCorto(x.costo.mes)}</th>)}</tr></thead>
           <tbody>{cs.map((x, i) => {
             const ab = abierto === x.id && x.grupos.length > 0
             const fuerte = ['precio', 'operativo', 'total', 'resultado', 'margen'].includes(x.id)
@@ -304,11 +308,12 @@ function ComposicionHora({ g, c }: { g: G; c: CalculoMes }) {
                 {x.id === 'margen' ? <><td style={R}>{pct(k.ingresos ? x.v / k.ingresos : null)}</td><td /><td /><td style={R}>{pct(acumV(0) ? acumV(i) / acumV(0) : null)}</td><td />{acum.map((a, j) => <td key={j} style={R}>{pct(a[0].v ? a[i].v / a[0].v : null)}</td>)}</>
                   : <><td style={R}>{mpesos(x.v)}</td><td style={R}>{h0(x.h)}</td><td style={R}>{pct(k.ingresos ? x.v / k.ingresos : null)}</td><td style={R}>{mpesos(acumV(i))}</td><td style={R}>{acumH ? pesos0(acumV(i) / acumH) : '—'}</td>{acum.map((a, j) => <td key={j} style={R}>{h0(a[i].h)}</td>)}</>}
               </tr>,
-              ...(ab ? subs(x.grupos).map((s) => <tr key={x.id + s.sub} style={{ color: C.tenue }}><td style={{ paddingLeft: 22 }}>{s.sub} <span title={s.fuente}>· {NAT[s.nat]}</span></td><td style={R}>{mpesos(s.importe)}</td><td style={R}>{h ? pesos0(s.importe / h) : '—'}</td><td style={R}>{pct(k.ingresos ? s.importe / k.ingresos : null)}</td><td colSpan={2 + g.calculos.length} style={{ fontSize: 11 }}>{s.fuente}</td></tr>) : []),
+              ...(ab ? subs(x.grupos).map((s) => <tr key={x.id + s.sub} style={{ color: C.tenue }}><td style={{ paddingLeft: 22 }}>{s.sub} <span title={s.fuente}>· {NAT[s.nat]}</span></td><td style={R}>{mpesos(s.importe)}</td><td style={R}>{h ? pesos0(s.importe / h) : '—'}</td><td style={R}>{pct(k.ingresos ? s.importe / k.ingresos : null)}</td><td colSpan={2 + conGrupos.length} style={{ fontSize: 11 }}>{s.fuente}</td></tr>) : []),
             ]
           })}</tbody>
         </table>
       </TablaScroll>
+      {sinAbrir.length > 0 && <Nota>Sin apertura por grupo (meses estimados, sin costos por persona): {sinAbrir.join(', ')}. El acumulado incluye sólo los meses abiertos.</Nota>}
       <b>Qué cobrar y cuántas horas hacen falta ({mesLargo(k.mes)})</b>
       <TablaScroll>
         <table className="table" style={{ fontSize: 12 }}>
