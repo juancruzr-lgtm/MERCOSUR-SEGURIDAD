@@ -355,6 +355,8 @@ export interface PrecioRemito { cliente: string; desde: string; hasta: string | 
 
 export interface EntradaGerente {
   meses: string[]
+  /** Beneficiarios de cheques identificados por el listado de eCheqs (cruce con el débito por importe y fecha). */
+  beneficiariosCheque?: { mes: string; beneficiario: string; importe_c: number }[]
   /** Reembolsos individuales pagados por haberes en el mes: sólo control (no suman al costo: pueden estar ya contados como excedente de supervisión). */
   reembolsos?: { mes: string; importe_c: number }[]
   /** Embargos judiciales depositados en el mes (parte de la remuneración que no está en el neto ni en el F.931). */
@@ -942,6 +944,7 @@ export function armarGerente(e: EntradaGerente) {
   return {
     horas,
     calculos,
+    beneficiariosCheque: e.beneficiariosCheque ?? [],
     deuda: deudaPorCliente(e),
     facturadoCobrado: facturadoVsCobrado(e),
     socios: personalesPorSocio(e),
