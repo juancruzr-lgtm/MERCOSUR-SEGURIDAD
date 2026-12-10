@@ -7,7 +7,7 @@ import type { NextRequest } from 'next/server'
 import { clienteTitular, errorBase, responder } from '../_comun'
 import { fetchPaginado } from '@/lib/fetch-paginado'
 import { huella, SinClave } from '@/lib/finanzas/cifrado'
-import { CAT_EVENTUALES, GASTOS_ANUALES, horasTurno, hoyArgentina, esPagoAPersonal, leerDetalleEventual, conciliarLaborales, type PagoBancoPersona } from '@/lib/finanzas/gerente'
+import { CAT_EVENTUALES, GASTOS_ANUALES, horasTurno, hoyArgentina, esPagoAPersonal, leerDetalleEventual, conciliarLaborales, clienteDeObjetivoSinContrato, type PagoBancoPersona } from '@/lib/finanzas/gerente'
 import { ESTRUCTURA } from '@/lib/finanzas/tablero'
 import { esExtraordinario, grupoDe, type LineaGrupo } from '@/lib/finanzas/estructura-economica'
 import { NO_COSTO } from '@/lib/finanzas/tarjetas'
@@ -38,11 +38,13 @@ export async function GET(req: NextRequest) {
   }
   try {
     // Objetivo → cliente: contrato vigente del objetivo (el último); si no tiene, el texto del objetivo.
-    const [objetivos, vinculos, clientes, contratos] = await Promise.all([
+    const [objetivos, vinculos, clientes, contratos, receptores, alias] = await Promise.all([
       fetchPaginado<any>((a, b) => db.from('objetivos').select('id, cliente, es_prueba').order('id').range(a, b)),
       fetchPaginado<any>((a, b) => db.from('fact_contrato_objetivos').select('objetivo_id, desde, contrato_id').is('anulado_at', null).order('id').range(a, b)),
       fetchPaginado<any>((a, b) => db.from('fact_clientes').select('id, razon_social').order('id').range(a, b)),
       fetchPaginado<any>((a, b) => db.from('fact_contratos').select('id, cliente_id, dias_vencimiento, estado').order('id').range(a, b)),
+      opcional('los receptores de facturas sin cliente', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes').select('receptor_nombre').is('cliente_id', null).eq('ambiente', 'produccion').is('archivado_at', null).not('receptor_nombre', 'is', null).order('id').range(a, b))),
+      opcional('los alias de clientes', () => fetchPaginado<any>((a, b) => db.from('fact_cliente_alias').select('cliente_id, alias').is('anulado_at', null).order('id').range(a, b))),
     ])
     const nombreCli = new Map(clientes.map((x: any) => [x.id, x.razon_social as string]))
     const cliDeContrato = new Map(contratos.map((k: any) => [k.id, nombreCli.get(k.cliente_id) ?? 'Sin cliente']))
@@ -52,7 +54,19 @@ export async function GET(req: NextRequest) {
       if (!prev || (v.desde ?? '') > prev.desde) ultimo.set(v.objetivo_id, { desde: v.desde ?? '', cliente: cliDeContrato.get(v.contrato_id) ?? 'Sin cliente' })
     }
     const prueba = new Set(objetivos.filter((o: any) => o.es_prueba).map((o: any) => o.id))
-    const cliDeObj = new Map(objetivos.map((o: any) => [o.id, ultimo.get(o.id)?.cliente ?? `${o.cliente ?? 'Sin cliente'} (sin contrato)`]))
+    // Objetivo sin vínculo a un contrato: se asigna al cliente por alias o por el primer nombre de la
+    // razón social cuando coincide con un único cliente (sólo para el análisis; no toca los vínculos).
+    // Candidatos: nombre con que figuran los ingresos (razón social o receptor de facturas sin cliente).
+    const nombresIngreso = Array.from(new Set([...clientes.map((x: any) => x.razon_social as string), ...(receptores as any[]).map((x) => String(x.receptor_nombre))]))
+    const asignarPorNombre = clienteDeObjetivoSinContrato(nombresIngreso.map((n) => ({ id: n, razon_social: n })), (alias as any[]).map((x) => ({ cliente_id: nombreCli.get(x.cliente_id) ?? '', alias: x.alias })).filter((x) => x.cliente_id))
+    const objPorNombre: string[] = []
+    const cliDeObj = new Map(objetivos.map((o: any) => {
+      const v = ultimo.get(o.id)?.cliente
+      if (v) return [o.id, v]
+      const id = asignarPorNombre(o.cliente ?? '')
+      if (id) { objPorNombre.push(o.id); return [o.id, id] }
+      return [o.id, `${o.cliente ?? 'Sin cliente'} (sin contrato)`]
+    }))
     const plazos: Record<string, number> = {}
     for (const k of contratos) if (k.dias_vencimiento != null && k.estado !== 'finalizado') {
       const n = nombreCli.get(k.cliente_id); if (n) plazos[n] = Math.max(plazos[n] ?? 0, Number(k.dias_vencimiento))
@@ -75,7 +89,7 @@ export async function GET(req: NextRequest) {
         .is('anulado_at', null).gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
       opcional('la facturación', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes').select('cliente_id, receptor_nombre, tipo, fecha_emision, total_c')
         .eq('ambiente', 'produccion').is('archivado_at', null).gte('fecha_emision', desde).lt('fecha_emision', finHasta).order('id').range(a, b))),
-      opcional('las tarifas por hora de remito', () => fetchPaginado<any>((a, b) => db.from('fact_tarifas').select('contrato_id, concepto, precio, tratamiento_iva, alicuota_iva, vigencia_desde, vigencia_hasta')
+      opcional('las tarifas por hora de remito', () => fetchPaginado<any>((a, b) => db.from('fact_tarifas').select('contrato_id, objetivo_id, concepto, precio, tratamiento_iva, alicuota_iva, vigencia_desde, vigencia_hasta')
         .in('concepto', ['hora_remito', 'hora', 'hora_diurna', 'hora_nocturna', 'abono']).order('id').range(a, b))),
       opcional('los ajustes de ingreso', () => fetchPaginado<any>((a, b) => db.from('fin_ingreso_ajuste').select('id, mes, cliente_id, importe_c, motivo')
         .gte('mes', desde).lt('mes', finHasta).order('id').range(a, b))),
@@ -265,7 +279,7 @@ export async function GET(req: NextRequest) {
       facturas: facturas.map((x: any) => ({ mes: mesDe(x.fecha_emision), cliente: cli(x.cliente_id, x.receptor_nombre), total_c: (NC.has(x.tipo) ? -1 : 1) * Math.abs(Number(x.total_c ?? 0)) })),
       // Clientes que se cobran por horas × precio del remito (la factura es una parte; el resto va en remito).
       // Tarifas normales vigentes (sin feriados ni adicionales): para estimar lo que falta facturar.
-      tarifas: tarifasRemito.filter((x: any) => x.concepto !== 'hora_remito').map((x: any) => ({ cliente: cliDeContrato.get(x.contrato_id) ?? 'Sin cliente', concepto: x.concepto, desde: x.vigencia_desde, hasta: x.vigencia_hasta ?? null,
+      tarifas: tarifasRemito.filter((x: any) => x.concepto !== 'hora_remito').map((x: any) => ({ cliente: cliDeContrato.get(x.contrato_id) ?? 'Sin cliente', concepto: x.concepto, objetivo: x.objetivo_id ?? null, desde: x.vigencia_desde, hasta: x.vigencia_hasta ?? null,
         precio_c: Math.round(Number(x.precio) * 100 / (x.tratamiento_iva === 'incluido' ? 1 + Number(x.alicuota_iva ?? 0) / 100 : 1)) })),
       preciosRemito: tarifasRemito.filter((x: any) => x.concepto === 'hora_remito').map((x: any) => ({ cliente: cliDeContrato.get(x.contrato_id) ?? 'Sin cliente', desde: x.vigencia_desde, hasta: x.vigencia_hasta ?? null,
         precio_c: Math.round(Number(x.precio) * 100 / (x.tratamiento_iva === 'incluido' ? 1 + Number(x.alicuota_iva ?? 0) / 100 : 1)) })),
@@ -275,6 +289,7 @@ export async function GET(req: NextRequest) {
       // Se restan de la estructura sólo los pagos con costo laboral ya contado (liquidación o estimado de eventual).
       pagosPersonal: pagosLaborales.filter((x) => x.tipo !== 'sin_costo_laboral' && !x.bandeja && x.categoria && ESTRUCTURA.includes(x.categoria))
         .map((x) => ({ id: x.id, mes: x.mesPago, importe_c: -(x.importe_c - (x.excedente_c ?? 0)) })),
+      objetivosPorNombre: objPorNombre.length,
       pagosLaborales, nombresConciliacion, recibosFuera, lineasEstructura, consumosGrupo, efectivo, antiguedad,
       ajustes: ajustes.map((x: any) => ({ id: x.id, mes: mesDe(x.mes), cliente: cli(x.cliente_id), cliente_id: x.cliente_id, importe_c: Number(x.importe_c), motivo: x.motivo })),
       personales: [...personales.map((x: any) => ({ id: x.id, mes: mesDe(x.fecha), detalle: x.detalle ?? '', importe_c: Number(x.importe_c), tratamiento: x.tratamiento,

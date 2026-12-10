@@ -154,6 +154,8 @@ export interface MesResultado {
   resultadoHistorico: number | null
   resultadoHistoricoNat: Naturaleza | null
   resultadoHistoricoFuente: string | null
+  /** Estructura del análisis histórico reemplazada por los extractos del mes (para conciliar). */
+  estructuraAnalisis?: number | null
 }
 
 const V = (v: number | null, nat: Naturaleza, fuente: string): Valor => ({ v, nat, fuente })
@@ -186,7 +188,12 @@ export function resultadoDelMes(mes: string, e: Entrada, flujo: MesFlujo, tasaCa
   const aguinaldo = pv('aguinaldo', 'AGUINALDO', 'análisis') ?? NADA('importe manual del titular')
   const otros = pv('otros_haberes', 'OTROS HABERES', 'análisis') ?? NADA('cargar «otros haberes»')
   const estCat = flujo.fuente === 'extractos' ? -sumar(flujo.porCategoria.filter((c) => ESTRUCTURA.includes(c.categoria)), (c) => c.total) : null
-  const estructura = pv('estructura', 'ESTRUCTURA', 'análisis') ?? (estCat != null ? V(estCat, 'real', 'gastos reales del mes en los extractos') : NADA('sin extractos del mes'))
+  // Titular > extractos completos del mes > análisis histórico (estimado). El análisis queda para conciliar.
+  const estPar = par('estructura') ? pv('estructura', 'ESTRUCTURA', 'análisis') : null
+  const estHis = his('ESTRUCTURA')
+  const estructura = estPar ?? (estCat != null ? V(estCat, 'real', estHis ? 'gastos reales del mes en los extractos (reemplazan el estimado del análisis)' : 'gastos reales del mes en los extractos')
+    : estHis ? V(Number(estHis.valor_c), natDe(estHis.naturaleza), estHis.fuente || 'análisis') : NADA('sin extractos del mes'))
+  const estructuraAnalisis = !estPar && estCat != null && estHis ? Number(estHis.valor_c) : null
   const dreiBanco = flujo.fuente === 'extractos' ? -sumar(e.resumen.filter((f) => f.mes === mes && f.categoria === 'DREI'), (f) => Number(f.total_c)) : null
   const drei = pv('drei', 'DREI', 'análisis') ?? (dreiBanco ? V(dreiBanco, 'real', 'débitos DReI del mes') : NADA('sin débitos DReI del mes'))
   const iibb = pv('iibb', 'IIBB', 'análisis') ?? (ingresos.v != null ? V(Math.round(ingresos.v * TASA_IIBB), 'estimado', 'calculado: 4,5 % de los ingresos (criterio del análisis)') : NADA())
@@ -202,7 +209,7 @@ export function resultadoDelMes(mes: string, e: Entrada, flujo: MesFlujo, tasaCa
     mes, ingresos, sueldos, extras, cargas, aguinaldo, otros, estructura, drei, iibb, horas,
     costo, resultado, margen: resultado != null && ingresos.v ? resultado / ingresos.v : null,
     precioHora: ingresos.v != null && h ? ingresos.v / h : null, costoHora: costo != null && h ? costo / h : null,
-    completo, resultadoHistorico: rh ? Number(rh.valor_c) : null, resultadoHistoricoNat: rh ? natDe(rh.naturaleza) : null, resultadoHistoricoFuente: rh ? rh.fuente : null,
+    completo, resultadoHistorico: rh ? Number(rh.valor_c) : null, resultadoHistoricoNat: rh ? natDe(rh.naturaleza) : null, resultadoHistoricoFuente: rh ? rh.fuente : null, estructuraAnalisis,
   }
 }
 

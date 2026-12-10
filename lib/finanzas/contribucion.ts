@@ -105,7 +105,8 @@ export interface ContribucionCliente {
   contribucion: number; contribucionHora: number | null; contribucionPct: number | null
   estructura: number; resultado: number
   /** pierde: no cubre ni su costo variable · sostiene: contribuye aunque el resultado repartido sea negativo · gana: positivo después de la estructura. */
-  tipo: 'pierde' | 'sostiene' | 'gana'
+  tipo: 'pierde' | 'sostiene' | 'gana' | 'sin_precio'
+  modalidad: MargenCliente['modalidad']; abonoVigente: number | null; estimadoCon: MargenCliente['estimadoCon']
 }
 
 export function contribucionCliente(x: MargenCliente): ContribucionCliente {
@@ -117,10 +118,11 @@ export function contribucionCliente(x: MargenCliente): ContribucionCliente {
   const estructura = x.costo - laboral - variables - impuestos
   const resultado = x.ingresos - x.costo
   return {
-    cliente: x.cliente, nat: x.nat, horas: x.horas, ingresos: x.ingresos, precioHora: x.horas ? x.ingresos / x.horas : null,
+    cliente: x.cliente, nat: x.nat, horas: x.horas, ingresos: x.ingresos, precioHora: x.horas && x.ingresos ? x.ingresos / x.horas : null,
     laboral, variables, impuestos, contribucion, contribucionHora: x.horas ? contribucion / x.horas : null,
     contribucionPct: x.ingresos ? contribucion / x.ingresos : null, estructura, resultado,
-    tipo: contribucion < 0 ? 'pierde' : resultado < 0 ? 'sostiene' : 'gana',
+    tipo: !x.ingresos && x.horas ? 'sin_precio' : contribucion < 0 ? 'pierde' : resultado < 0 ? 'sostiene' : 'gana',
+    modalidad: x.modalidad ?? null, abonoVigente: x.abonoVigente ?? null, estimadoCon: x.estimadoCon ?? null,
   }
 }
 
@@ -154,7 +156,10 @@ export function equilibrioEmpresa(c: CalculoMes) {
   const horas = suma(clientes, (x) => x.horas), ingresos = suma(clientes, (x) => x.ingresos), contribucion = suma(clientes, (x) => x.contribucion)
   const mcHora = horas ? contribucion / horas : 0, mcPct = ingresos ? contribucion / ingresos : 0
   const horasEq = mcHora > 0 ? fijo / mcHora : null
+  const nSup = c.costo.dotacion.supervisores, horasPorSup = nSup ? c.costo.horas / nSup : null
+  const costoSup = nSup ? (c.costo.rubros.supervision + c.costo.rubros.gastos_supervisores) / nSup : 0
   return {
+    escalon: { supervisores: nSup, horasPorSupervisor: horasPorSup, costoSupervisor: costoSup, administrativos: c.costo.dotacion.administrativos },
     fijo, extraordinario, horas, ingresos, contribucion, mcHora, mcPct,
     horasEq, facturacionEq: mcPct > 0 ? fijo / mcPct : null,
     diferenciaHoras: horasEq == null ? null : horas - horasEq,
@@ -235,6 +240,10 @@ export function simularPerdida(c: CalculoMes, perdidos: string[], o: OpcionesPer
       caja: -lagIngresos + ahorroAcum - (dias >= 30 ? costoDesv : 0), nota,
     }
   }
+  // Equilibrio con la mezcla que queda (contribución por hora de los clientes que siguen).
+  const restantes = c.clientes.filter((x) => !set.has(x.cliente)).map(contribucionCliente)
+  const hRest = suma(restantes, (x) => x.horas), mcRest = hRest ? suma(restantes, (x) => x.contribucion) / hRest : 0
+  const eqTras = (fijo: number) => (mcRest > 0 ? fijo / mcRest : null)
   const ev0 = impuestos + variablesCli
   const ev30 = ev0 + ahorroEventuales + (desvincular ? sueldoSeparados : 0)
   const ev90 = ev30 + ahorroSup
@@ -242,6 +251,8 @@ export function simularPerdida(c: CalculoMes, perdidos: string[], o: OpcionesPer
     clientes: cs, ingresos, horas, impuestos, laboral: laboralCli, variables: variablesCli,
     personas: personas.length, dedicados: dedicados.length, reasignados: reasignados.length, separados: separados.length,
     horasReasignadas: hReasig, ahorroEventuales, costoDesvinculacion: costoDesv, sinAntiguedad: desv.filter((d) => !d.conAntiguedad).length,
+    equilibrioAntes: equilibrioEmpresa(c).horasEq, equilibrioDespues: eqTras(ef.fijo - ahorroSup), horasQueQuedan: hRest, mcHoraQueQueda: mcRest,
+    capacidadEventuales: k.horasSinCosto,
     parciales: personas.length - dedicados.length, supervisoresQueSobran: Math.min(nSup, supSobran), ahorroSupervision: ahorroSup,
     horizontes: [
       mk(0, ev0, 0, 'Inmediato: se dejan de facturar las horas; el personal sigue cobrando (preaviso). Bajan los impuestos sobre esas ventas y los eventuales de esos clientes.'),
@@ -292,6 +303,7 @@ export function simularNuevo(c: CalculoMes, n: NuevoContrato) {
     precioMinimo, precioIntegral: integral,
     precioObjetivo: 1 - tasa - n.margenObjetivo > 0 ? (propioHora + parteEstructura) / (1 - tasa - n.margenObjetivo) : null,
     tasaImpuestos: tasa,
+    equilibrioDespues: (() => { const e0 = equilibrioEmpresa(c); const mc = (e0.contribucion + contribucion) / (e0.horas + n.horas); return mc > 0 ? (e0.fijo + n.recursosMes + escalon) / mc : null })(),
   }
 }
 
