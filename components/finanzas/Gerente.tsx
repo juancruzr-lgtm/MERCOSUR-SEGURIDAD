@@ -218,7 +218,7 @@ function Composicion({ g }: { g: G }) {
 interface Decision { mes: string; tema: string; detalle: string; impacto: number; donde: Pestana; nat: 'pendiente' | 'estimado' | 'provisionado' }
 function bandeja(g: G): Decision[] {
   const out: Decision[] = []
-  for (const { costo: k } of g.calculos) {
+  for (const { costo: k, clientes: cls } of g.calculos) {
     if (k.nat !== 'real') continue
     const sa = k.grupos.filter((x) => x.grupo === 'sin_asignar' && !/^Diferencia/.test(x.sub))
     for (const x of sa.filter((y) => y.importe >= 100_000_00)) out.push({ mes: k.mes, tema: 'Costo sin grupo asignado', detalle: `${x.sub}: definir si es operativo, administrativo o extraordinario (se reclasifica en Gastos; ya cuenta en el costo)`, impacto: x.importe, donde: 'detalle', nat: 'pendiente' })
@@ -229,6 +229,7 @@ function bandeja(g: G): Decision[] {
     if (ant.length) out.push({ mes: k.mes, tema: 'Ingresos estimados sin tarifa cargada', detalle: `${ant.map((x) => x.cliente).join(', ')}: sin factura del mes ni tarifa vigente; se usa el precio del último mes facturado`, impacto: ant.reduce((a, x) => a + x.importe, 0), donde: 'cobrado', nat: 'estimado' })
     const est = k.eventuales.filter((x) => x.estado === 'estimado')
     if (est.length) out.push({ mes: k.mes, tema: 'Eventuales sin pago identificado', detalle: `${est.length} persona(s) con turnos y sin liquidación ni pago confirmado: se estima al costo medio. Confirmar el pago en «Personal y eventuales»`, impacto: est.reduce((a, x) => a + x.costo, 0), donde: 'eventuales', nat: 'estimado' })
+    for (const x of cls.filter((y) => y.horas > 0 && !y.ingresos)) out.push({ mes: k.mes, tema: 'Cliente con horas y sin ingresos identificados', detalle: `${x.cliente}: ${Math.round(x.horas)} h sin factura, tarifa ni precio anterior; no se le calcula precio ni contribución`, impacto: 0, donde: 'contribucion', nat: 'pendiente' })
     if (k.laborales.nSinCosto) out.push({ mes: k.mes, tema: 'Transferencias a personal sin costo asignado', detalle: `${k.laborales.nSinCosto} pago(s) a personas del padrón que no concilian con liquidación ni eventual`, impacto: k.laborales.sinCosto, donde: 'eventuales', nat: 'pendiente' })
     if (k.recibosFuera.neto > 0) out.push({ mes: k.mes, tema: 'Recibos del estudio fuera de la planilla', detalle: `${k.recibosFuera.n} recibo(s): definir si son costo del mes (liquidaciones finales, ajustes)`, impacto: k.recibosFuera.neto, donde: 'eventuales', nat: 'pendiente' })
     if (k.noTrabajadas.n && !k.noTrabajadas.aplicado) out.push({ mes: k.mes, tema: 'Sueldo de horas no trabajadas', detalle: `${k.noTrabajadas.n} vigilador(es) cobran el mes con pocas horas (vacaciones, licencias, jornadas cortas). Hoy pesa en sus clientes; se puede repartir entre todos (no cambia el total)`, impacto: k.noTrabajadas.exceso, donde: 'margen', nat: 'pendiente' })
@@ -561,7 +562,7 @@ function Abrir({ onClick, children }: { onClick: () => void; children: ReactNode
 function Correccion({ k }: { k: CalculoMes['costo'] }) {
   const corregida = k.rubros.estructura
   const dif = corregida - k.estructuraAnterior
-  if (!dif && !k.tarjetaPersonal) return null
+  if (!dif && !k.tarjetaPersonal && k.estructuraAnalisis == null) return null
   const costoAnt = k.costo - dif
   const pasos: [string, number][] = [['Estructura anterior (pagado en el mes según extractos)', k.estructuraAnterior], ['− Pagos a personal (ya están en sueldos y eventuales)', -k.estructuraPersonal],
     ['− Pago bancario de tarjetas con resumen importado', -k.tarjetaPagada], ['+ Consumos de tarjeta de la empresa del ciclo', k.tarjetaEmpresa], ['+ Consumos de tarjeta sin clasificar (se mantienen)', k.tarjetaBandeja],
@@ -569,6 +570,7 @@ function Correccion({ k }: { k: CalculoMes['costo'] }) {
   return (
     <div style={{ display: 'grid', gap: 4 }}>
       <b style={{ fontSize: 13 }}>Cálculo anterior y corregido</b>
+      {k.estructuraAnalisis != null && <Nota>Estructura reconstruida con los extractos del mes: {mpesos(k.estructuraAnterior)} (antes se usaba el estimado del análisis histórico, {mpesos(k.estructuraAnalisis)}; diferencia {mpesos(k.estructuraAnterior - k.estructuraAnalisis)}). Las correcciones de abajo sólo son válidas sobre los extractos.</Nota>}
       <table className="table" style={{ fontSize: 12, maxWidth: 640 }}><tbody>
         {pasos.filter(([, v]) => v).map(([t, v]) => <tr key={t}><td>{t}</td><td style={R}>{mpesos(v)}</td></tr>)}
         <tr style={{ fontWeight: 600 }}><td>Estructura corregida</td><td style={R}>{mpesos(corregida)}</td></tr>

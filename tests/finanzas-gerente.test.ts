@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   RUBROS, SIN_ASIGNAR, armarGerente, calcularMes, deudaPorCliente, estimarMes, horasTurno, hoyArgentina, leerHojaCostos, personalesPorSocio, tramoDe,
   type EntradaGerente,
- detalleEventual, leerDetalleEventual, conciliarLaborales, resumenLaborales } from '@/lib/finanzas/gerente'
+ detalleEventual, leerDetalleEventual, conciliarLaborales, resumenLaborales, abonosVigentes, clienteDeObjetivoSinContrato } from '@/lib/finanzas/gerente'
 import type { MesResultado, Valor } from '@/lib/finanzas/tablero'
 import { equilibrioDelMes, totalesGrupo } from '@/lib/finanzas/gerente'
 import { grupoDe } from '@/lib/finanzas/estructura-economica'
@@ -348,5 +348,29 @@ describe('pagos a personal por encima de la planilla', () => {
     expect(xs[0].bloque).toBe('supervisor')
     expect(xs[1].excedente_c).toBeUndefined()
     expect(resumenLaborales('2026-11-01', xs).fueraPlanilla).toBe(160_000_000 - 100_000)
+  })
+})
+
+describe('abonos por sede', () => {
+  it('los abonos por sede reemplazan al general desde que empiezan, aunque el general no esté cerrado', () => {
+    const t = [
+      { concepto: 'abono', desde: '2026-10-01', objetivo: null, precio_c: 100 },
+      { concepto: 'abono', desde: '2026-11-01', objetivo: 'o1', precio_c: 80 },
+      { concepto: 'abono', desde: '2026-11-01', objetivo: 'o2', precio_c: 20 },
+    ]
+    expect(abonosVigentes(t).reduce((a, p) => a + p.precio_c, 0)).toBe(100)
+    expect(abonosVigentes(t.slice(0, 1)).map((p) => p.precio_c)).toEqual([100])
+    expect(abonosVigentes([...t.slice(0, 1), { concepto: 'abono', desde: '2026-12-01', objetivo: null, precio_c: 120 }]).map((p) => p.precio_c)).toEqual([120])
+  })
+})
+
+describe('objetivos sin contrato', () => {
+  it('se asignan por alias o por el primer nombre si es único; si hay duda, no', () => {
+    const f = clienteDeObjetivoSinContrato([{ id: 'l', razon_social: 'LAROMET S A' }, { id: 'm1', razon_social: 'MUNICIPALIDAD DE ROSARIO' }, { id: 'm2', razon_social: 'MUNICIPALIDAD DE FUNES' }], [{ cliente_id: 'x', alias: 'Ecco Sur' }])
+    expect(f('Laromet')).toBe('l')
+    expect(f('LAROMET IRIGOYEN')).toBe('l')
+    expect(f('Municipalidad')).toBeNull()
+    expect(f('ECCO SUR')).toBe('x')
+    expect(f('ECCO')).toBeNull()
   })
 })

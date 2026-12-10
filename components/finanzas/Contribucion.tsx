@@ -10,7 +10,7 @@ import { coberturaEstructura, comportamientoCostos, contribucionCliente, equilib
 
 const R = { textAlign: 'right' as const }
 const h0 = (v: number | null | undefined) => (v == null ? '—' : pesos0(v))
-const TIPO = { pierde: 'No cubre su costo variable', sostiene: 'Contribuye (resultado repartido negativo)', gana: 'Contribuye y gana' }
+const TIPO = { sin_precio: 'Sin ingresos identificados (no se evalúa)', pierde: 'No cubre su costo variable', sostiene: 'Contribuye (resultado repartido negativo)', gana: 'Contribuye y gana' }
 const COMP = { variable: 'Variable', semivariable: 'Semivariable', fijo: 'Fijo', extraordinario: 'Extraordinario', sin_datos: 'Sin datos (se trata como fijo)' }
 const EVIT = { si: 'Sí', con_demora: 'Con demora', por_escalones: 'Por escalones', no: 'No' }
 
@@ -37,8 +37,8 @@ export default function Contribucion({ calculos, plazos, antiguedad, hoy }: { ca
 
 function PorCliente({ c }: { c: CalculoMes }) {
   const cs = c.clientes.map(contribucionCliente).sort((a, b) => b.contribucion - a.contribucion)
-  const filas: FilaH[] = cs.filter((x) => x.contribucionHora != null).map((x) => ({
-    etiqueta: x.cliente, color: x.tipo === 'pierde' ? C.rojo : x.tipo === 'sostiene' ? C.naranja : C.azul, valor: { v: x.contribucionHora!, nat: x.nat, fuente: 'tablero del gerente' },
+  const filas: FilaH[] = cs.filter((x) => x.contribucionHora != null && x.tipo !== 'sin_precio').map((x) => ({
+    etiqueta: x.cliente, color: x.tipo === 'sin_precio' ? C.gris : x.tipo === 'pierde' ? C.rojo : x.tipo === 'sostiene' ? C.naranja : C.azul, valor: { v: x.contribucionHora!, nat: x.nat, fuente: 'tablero del gerente' },
     tip: { titulo: x.cliente, filas: [{ etiqueta: 'contribución por hora', valor: h0(x.contribucionHora) }, { etiqueta: 'resultado por hora (con estructura)', valor: h0(x.horas ? x.resultado / x.horas : null) }, { etiqueta: 'situación', valor: TIPO[x.tipo] }] },
   }))
   return (
@@ -48,8 +48,8 @@ function PorCliente({ c }: { c: CalculoMes }) {
         tabla={{ columnas: ['Cliente', 'Contribución/h', 'Situación'], filas: filas.map((f) => [f.etiqueta, h0(f.valor.v), f.tip.filas[2].valor]) }} />
       <TablaScroll>
         <table className="table" style={{ fontSize: 12 }}>
-          <thead><tr><th>Cliente</th><th style={R}>Horas</th><th style={R}>Ingresos</th><th style={R}>Precio/h</th><th style={R}>Costo laboral</th><th style={R}>Variables</th><th style={R}>Impuestos</th><th style={R}>Contribución</th><th style={R}>Contrib./h</th><th style={R}>% contrib.</th><th style={R}>Estructura asignada</th><th style={R}>Resultado</th><th>Situación</th></tr></thead>
-          <tbody>{cs.map((x) => <tr key={x.cliente}><td>{x.cliente}{x.nat !== 'real' ? <> <Sello nat={x.nat} /></> : null}</td><td style={R}>{horasTxt(x.horas)}</td><td style={R}>{mpesos(x.ingresos)}</td><td style={R}>{h0(x.precioHora)}</td>
+          <thead><tr><th>Cliente</th><th style={R}>Horas</th><th style={R}>Ingresos</th><th style={R}>Precio/h</th><th>Facturación</th><th style={R}>Costo laboral</th><th style={R}>Variables</th><th style={R}>Impuestos</th><th style={R}>Contribución</th><th style={R}>Contrib./h</th><th style={R}>% contrib.</th><th style={R}>Estructura asignada</th><th style={R}>Resultado</th><th>Situación</th></tr></thead>
+          <tbody>{cs.map((x) => <tr key={x.cliente}><td>{x.cliente}{x.nat !== 'real' ? <> <Sello nat={x.nat} /></> : null}</td><td style={R}>{horasTxt(x.horas)}</td><td style={R}>{mpesos(x.ingresos)}</td><td style={R}>{h0(x.precioHora)}</td><td style={{ fontSize: 11 }}>{x.modalidad === 'abono' ? `abono ${mpesos(x.abonoVigente ?? 0)}/mes (precio/h equivalente)` : x.modalidad === 'remito' ? 'horas × remito' : x.modalidad === 'hora' ? 'tarifa por hora' : '—'}{x.estimadoCon ? ` · sin factura: estimado por ${x.estimadoCon === 'abono' ? 'abono vigente' : x.estimadoCon === 'tarifa' ? 'tarifa vigente' : x.estimadoCon === 'remito' ? 'remito' : 'precio del último mes'}` : ''}</td>
             <td style={R}>{mpesos(x.laboral)}</td><td style={R}>{mpesos(x.variables)}</td><td style={R}>{mpesos(x.impuestos)}</td><td style={R}><b>{mpesos(x.contribucion)}</b></td><td style={R}>{h0(x.contribucionHora)}</td><td style={R}>{pct(x.contribucionPct)}</td>
             <td style={R}>{mpesos(x.estructura)}</td><td style={R}>{mpesos(x.resultado)}</td><td>{TIPO[x.tipo]}</td></tr>)}</tbody>
         </table>
@@ -107,12 +107,14 @@ function Equilibrio({ c, calculos }: { c: CalculoMes; calculos: CalculoMes[] }) 
             <tr style={{ fontWeight: 600 }}><td>Facturación necesaria (sin IVA)</td><td style={R}>{eq.facturacionEq == null ? '—' : mpesos(eq.facturacionEq)}</td></tr>
             <tr><td>Horas actuales por encima (o debajo) del equilibrio</td><td style={R}>{eq.diferenciaHoras == null ? '—' : horasTxt(eq.diferenciaHoras)}</td></tr>
             <tr><td>Margen de seguridad (cuánto pueden caer las ventas con la misma mezcla antes de perder)</td><td style={R}>{pct(eq.margenSeguridad)}</td></tr>
+            <tr><td>Supervisión: {eq.escalon.supervisores} supervisor(es), {eq.escalon.horasPorSupervisor ? Math.round(eq.escalon.horasPorSupervisor) : '—'} h por supervisor hoy</td><td style={R}>otro supervisor (~{mpesos(eq.escalon.costoSupervisor)}/mes) cada {eq.escalon.horasPorSupervisor ? Math.round(eq.escalon.horasPorSupervisor) : '—'} h adicionales</td></tr>
+            <tr><td>Administración: {eq.escalon.administrativos} persona(s)</td><td style={R}>sin datos de capacidad: no se proyecta un escalón (decisión del titular)</td></tr>
             {eq.extraordinario ? <tr><td>Extraordinarios del mes (fuera del equilibrio habitual)</td><td style={R}>{mpesos(eq.extraordinario)}</td></tr> : null}
           </tbody>
         </table>
       </TablaScroll>
       <Lineas pregunta="¿Cómo cambia el costo por hora según las horas vendidas?" fmt={pesos0} x={eq.curva.map((p) => `${Math.round(p.f * 100)} %`)}
-        subtitulo="Con la estructura fija de este mes: más horas diluyen el costo fijo. No contempla escalones (supervisores) ni capacidad del personal: para eso, la simulación de nuevos contratos."
+        subtitulo="Con la estructura fija de este mes: más horas diluyen el costo fijo. Al crecer, cada escalón de horas por supervisor suma un supervisor (ver la tabla); la simulación de contratos nuevos lo incluye."
         series={[{ nombre: 'Costo fijo por hora', color: C.naranja, valores: eq.curva.map((p) => ({ v: p.fijoHora, nat: 'proyectado', fuente: 'simulación' })) }, { nombre: 'Costo total por hora', color: C.azul, valores: eq.curva.map((p) => ({ v: p.totalHora, nat: 'proyectado', fuente: 'simulación' })) }]}
         tabla={{ columnas: ['Horas', 'Fijo/h', 'Total/h'], filas: eq.curva.map((p) => [horasTxt(p.horas), h0(p.fijoHora), h0(p.totalHora)]) }} />
       <ColumnasAgrupadas pregunta="¿Cómo evolucionaron los costos fijos y variables?" series={[{ nombre: 'Variable', color: C.azul }, { nombre: 'Fijo', color: C.naranja }]}
@@ -165,6 +167,7 @@ function Perdida({ c, plazos, antiguedad, hoy }: { c: CalculoMes; plazos: Record
       </div>
       {!sel.length ? <Nota>Elegí uno o más clientes.</Nota> : <>
         <Nota>Pierde {horasTxt(s.horas)} y {mpesos(s.ingresos)} de ingresos por mes. Personas afectadas: {s.personas} ({s.dedicados} con la mitad o más de sus horas ahí: {s.reasignados} reasignables, {s.separados} sin lugar; {s.parciales} siguen en otros objetivos). Desvinculación estimada: {mpesos(s.costoDesvinculacion)} (indemnización por antigüedad + preaviso + integración; bruto ≈ neto ÷ 0,83{s.sinAntiguedad ? `; ${s.sinAntiguedad} sin fecha de ingreso en el legajo: se toma 1 año` : ''}). Supervisores que sobran por escalón: {s.supervisoresQueSobran}.</Nota>
+        <Nota>Reasignar no ahorra por sí mismo: sólo baja el costo si el vigilador reemplaza horas que hoy se pagan a eventuales ({horasTxt(s.capacidadEventuales)} en el mes). Es un supuesto: no se verificó que los horarios y objetivos sean compatibles. Si no hay horas de eventuales para cubrir, el sueldo se mantiene o hay desvinculación. Equilibrio: {s.equilibrioAntes == null ? '—' : horasTxt(s.equilibrioAntes)} hoy → {s.equilibrioDespues == null ? 'la contribución no alcanza' : horasTxt(s.equilibrioDespues)} con los clientes que quedan ({horasTxt(s.horasQueQuedan)} vendidas, {pesos0(s.mcHoraQueQueda)}/h de contribución).</Nota>
         <TablaScroll>
           <table className="table" style={{ fontSize: 12 }}>
             <thead><tr><th>Plazo</th><th style={R}>Ingresos del mes</th><th style={R}>Costo evitado</th><th style={R}>Costo que permanece</th><th style={R}>Costo/h</th><th style={R}>Fijo/h</th><th style={R}>Resultado del mes</th><th style={R}>Margen</th><th style={R}>Caja acumulada</th><th>Qué pasa</th></tr></thead>
@@ -212,6 +215,7 @@ function Nuevo({ c }: { c: CalculoMes }) {
             <tr><td>Contribución adicional</td><td style={R}>{mpesos(r.contribucion)} ({h0(r.contribucionHora)}/h)</td></tr>
             <tr style={{ fontWeight: 600 }}><td>Resultado incremental por mes</td><td style={R}>{mpesos(r.resultadoIncremental)}</td></tr>
             {r.inicial ? <tr><td>Puesta en marcha: se recupera en</td><td style={R}>{r.recuperoMeses == null ? 'no se recupera' : `${r.recuperoMeses.toFixed(1)} meses`}</td></tr> : null}
+            <tr><td>Horas de equilibrio de la empresa: antes → después</td><td style={R}>{equilibrioEmpresa(c).horasEq == null ? '—' : horasTxt(equilibrioEmpresa(c).horasEq!)} → {r.equilibrioDespues == null ? '—' : horasTxt(r.equilibrioDespues)}</td></tr>
             <tr><td>Costo promedio por hora de la empresa: antes → después</td><td style={R}>{h0(r.costoHoraAntes)} → {h0(r.costoHoraDespues)}</td></tr>
             <tr><td>Margen de la empresa: antes → después</td><td style={R}>{pct(r.margenAntes)} → {pct(r.margenDespues)}</td></tr>
             <tr style={{ fontWeight: 600 }}><td>Precio mínimo incremental (cubre su costo laboral, recursos e impuestos)</td><td style={R}>{h0(r.precioMinimo)}</td></tr>

@@ -330,6 +330,25 @@ export function anualNormalizado(mes: string, anuales: GastoAnual[]): { pagado: 
   return { pagado: pagado || 0, normalizado: Math.round(normalizado) || 0 }
 }
 
+/**
+ * Cliente de un objetivo sin contrato vinculado, por su nombre: alias registrado o, si no, el primer
+ * nombre (≥ 4 letras) de la razón social cuando coincide con un único cliente (o receptor de facturas
+ * sin cliente cargado). Si hay duda, null.
+ */
+export function clienteDeObjetivoSinContrato(clientes: { id: string; razon_social: string }[], alias: { cliente_id: string; alias: string }[]) {
+  // id = nombre con que figuran los ingresos (razón social del cliente o receptor de facturas sin cliente).
+  const norm = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+  const porAlias = new Map<string, Set<string>>()
+  for (const a of alias) { const k = norm(a.alias); if (!porAlias.has(k)) porAlias.set(k, new Set()); porAlias.get(k)!.add(a.cliente_id) }
+  const porPrimera = new Map<string, Set<string>>()
+  for (const c of clientes) { const k = norm(c.razon_social).split(' ')[0]; if (k.length < 4) continue; if (!porPrimera.has(k)) porPrimera.set(k, new Set()); porPrimera.get(k)!.add(c.id) }
+  return (nombre: string): string | null => {
+    const n = norm(nombre); if (!n) return null
+    const a = porAlias.get(n); if (a?.size === 1) return Array.from(a)[0]
+    const p = porPrimera.get(n.split(' ')[0]); return p?.size === 1 ? Array.from(p)[0] : null
+  }
+}
+
 export interface PrecioRemito { cliente: string; desde: string; hasta: string | null; precio_c: number }
 
 export interface EntradaGerente {
@@ -360,7 +379,7 @@ export interface EntradaGerente {
   /** Precio por hora (neto, centavos) de clientes que se cobran horas × precio del remito: ingreso esperado del mes. */
   preciosRemito?: PrecioRemito[]
   /** Tarifas contractuales normales (hora, diurna, nocturna, abono), netas de IVA. Nunca feriados ni adicionales. */
-  tarifas?: (PrecioRemito & { concepto: string })[]
+  tarifas?: (PrecioRemito & { concepto: string; objetivo?: string | null })[]
   /** Movimientos de estructura que son pagos a personal de la app (ya están en el costo de personal). */
   pagosPersonal?: PagoPersonal[]
   tarjeta?: TarjetaGerente
@@ -470,8 +489,12 @@ export interface CostoMes {
   estructuraDetalle: { categoria: string; total: number }[]
   /** Pagos a personal que estaban en estructura y se restaron (ya están en sueldos, extras o eventuales). */
   estructuraPersonal: number
-  /** Estructura antes de las correcciones (la del resultado: pagos del mes en los extractos). */
+  /** Estructura antes de las correcciones (pagos del mes en los extractos). */
   estructuraAnterior: number
+  /** De dónde sale la estructura: extractos del mes, valor cargado por el titular o análisis histórico (sin extractos). */
+  estructuraFuente: 'extractos' | 'titular' | 'análisis' | 'sin dato'
+  /** Estructura del análisis histórico cuando los extractos la reemplazan (para conciliar). */
+  estructuraAnalisis: number | null
   /** Pago bancario de tarjetas vinculado a un resumen: sale de la estructura (se reemplaza por los consumos). */
   tarjetaPagada: number
   /** Consumos de la empresa del ciclo (entran a la estructura) y sin clasificar (se mantienen). */
@@ -490,6 +513,11 @@ export interface MargenCliente {
   rubros: Record<Rubro, number>
   precioHora: number | null; costoHora: number | null; margenHora: number | null
   margen: number; margenPct: number | null
+  /** Cómo se factura: abono fijo (el precio por hora es equivalente, no contractual), por hora o por remito. */
+  modalidad: 'abono' | 'hora' | 'remito' | null
+  /** Abono mensual vigente (neto de IVA), si corresponde. */
+  abonoVigente: number | null
+  estimadoCon: IngresoMes['estimadoCon'] | null
 }
 
 const cero = (): Record<Rubro, number> => Object.fromEntries(RUBROS.map((r) => [r.k, 0])) as Record<Rubro, number>
@@ -602,6 +630,12 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
     tot[rubro] = v ?? 0
   }
   deResultado('estructura', 'estructura'); deResultado('aguinaldo', 'aguinaldo'); deResultado('otros', 'otros'); deResultado('drei', 'drei')
+  // Las correcciones (personal, tarjeta, anuales, eventuales, efectivo) se calculan sobre los extractos:
+  // sólo son válidas si la estructura también sale de los extractos. Un valor estimado del análisis
+  // histórico se reemplaza por los extractos del mes cuando están completos; el análisis queda para conciliar.
+  const estRes = estructuraDeExtractos(mes, e, r)
+  tot.estructura = estRes.valor ?? tot.estructura
+  if (estRes.valor != null && faltan.includes('estructura')) faltan.splice(faltan.indexOf('estructura'), 1)
   const estructuraAnterior = tot.estructura
   const estructuraPersonal = Math.min(tot.estructura, Math.max(0, -suma((e.pagosPersonal ?? []).filter((p) => p.mes === mes), (p) => p.importe_c)))
   tot.estructura -= estructuraPersonal
@@ -655,7 +689,7 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   const costo: CostoMes = {
     mes, nat: 'real', fuente: 'costos por persona importados + turnos del mes', tasaCargas: tasa, tasaCargasNat: tasaNat,
     rubros: tot, faltan, horas: horasTot, horasSinCosto: suma(horasSinCosto, (t) => t.horas), eventuales, eventualesEstimadoTodo, personasVig, noTrabajadas, clientesDesvio, recibosFuera, estructuraEventuales, laborales: resumenLaborales(mes, e.pagosLaborales ?? []), ingresos: ingTot, costo: costoTot, estructuraDetalle, estructuraPersonal,
-    estructuraAnterior, ...tj, anualPagado, anualNormalizado: an.normalizado, grupos: [], efectivoOrigen, efectivoGastos,
+    estructuraAnterior, estructuraFuente: estRes.fuente, estructuraAnalisis: estRes.analisis, ...tj, anualPagado, anualNormalizado: an.normalizado, grupos: [], efectivoOrigen, efectivoGastos,
     dotacion: { vigiladores: new Set(costos.filter((c) => c.bloque === 'vigilador').map((c) => c.usuario_id)).size, supervisores: new Set(costos.filter((c) => c.bloque === 'supervisor').map((c) => c.usuario_id)).size, administrativos: new Set(costos.filter((c) => c.bloque === 'administrativo').map((c) => c.usuario_id)).size },
     revisionIngresos: Array.from(ingresosMes, ([cliente, x]) => [
       ...(x.estimadoCon ? [{ cliente, tipo: 'estimado' as const, base: x.estimadoCon, importe: x.aFacturar }] : []),
@@ -665,6 +699,16 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
   costo.grupos = gruposDelMes(mes, e, costo)
   const lista = Array.from(porCli, ([cliente, rr]) => armarMargen(mes, cliente, 'real', horasCli.get(cliente) ?? 0, ingresosMes.get(cliente), rr))
   return { costo, clientes: lista.sort((a, b) => b.ingresos - a.ingresos) }
+}
+
+/** Estructura base del mes: titular > extractos completos > análisis histórico. */
+export function estructuraDeExtractos(mes: string, e: Pick<EntradaGerente, 'flujo'>, r: MesResultado | undefined): { valor: number | null; fuente: CostoMes['estructuraFuente']; analisis: number | null } {
+  const est = r?.estructura
+  const fl = e.flujo.find((f) => f.mes === mes)
+  const ext = fl?.fuente === 'extractos' ? -suma(fl.porCategoria.filter((c) => ESTRUCTURA.includes(c.categoria)), (c) => c.total) : null
+  if (est?.v != null && est.fuente === 'cargado por el titular') return { valor: est.v, fuente: 'titular', analisis: null }
+  if (ext != null) return { valor: ext, fuente: 'extractos', analisis: r?.estructuraAnalisis ?? (est?.v != null && !est.fuente.startsWith('gastos reales del mes en los extractos') ? est.v : null) }
+  return { valor: est?.v ?? null, fuente: est?.v != null ? 'análisis' : 'sin dato', analisis: null }
 }
 
 /** Corrección de tarjeta de un mes. Sin estructura del mes no se resta el pago (no hay de dónde). */
@@ -679,7 +723,22 @@ function corregirTarjeta(mes: string, e: EntradaGerente, estructura: number, apl
   }
 }
 
-type IngresoMes = { facturado: number; ajuste: number; aFacturar: number; ingresos: number; estimadoCon?: 'remito' | 'abono' | 'tarifa' | 'precio_anterior'; desvioTarifa?: number }
+type IngresoMes = { facturado: number; ajuste: number; aFacturar: number; ingresos: number; estimadoCon?: 'remito' | 'abono' | 'tarifa' | 'precio_anterior'; desvioTarifa?: number; modalidad?: 'abono' | 'hora' | 'remito'; abono?: number }
+
+/**
+ * Abonos vigentes de un cliente en el mes, sin superponer: si hay abonos por sede (objetivo), reemplazan
+ * al abono general desde la fecha en que empiezan aunque el general no se haya cerrado; de cada clave
+ * (general o sede) vale sólo la última vigencia.
+ */
+export function abonosVigentes<T extends { concepto: string; desde: string; objetivo?: string | null }>(vig: T[]): T[] {
+  const ab = vig.filter((p) => p.concepto === 'abono')
+  const ultima = new Map<string, T>()
+  for (const p of ab) { const k = p.objetivo ?? 'general'; const x = ultima.get(k); if (!x || p.desde > x.desde) ultima.set(k, p) }
+  const porSede = Array.from(ultima.values()).filter((p) => p.objetivo)
+  const desdeSedes = porSede.reduce((a, p) => (p.desde > a ? p.desde : a), '')
+  const general = ultima.get('general')
+  return [...porSede, ...(general && !(porSede.length && general.desde < desdeSedes) ? [general] : [])]
+}
 /** Revisión permanente de ingresos: estimaciones y facturas que no condicen con la tarifa vigente. */
 export interface RevisionIngreso { cliente: string; tipo: 'estimado' | 'desvio_tarifa'; base: string; importe: number; desvio?: number }
 
@@ -705,14 +764,19 @@ function ingresosPorCliente(mes: string, e: Pick<EntradaGerente, 'ingresos' | 'a
     const pr = (e.preciosRemito ?? []).find((p) => p.cliente === cli && p.desde <= medio && (!p.hasta || p.hasta >= medio))
     if (pr) {
       const falta = Math.round(h * pr.precio_c) - (x?.ingresos ?? 0)
+      const y0 = get(cli); y0.modalidad = 'remito'
       if (falta > 0) { const y = get(cli); y.aFacturar += falta; y.ingresos += falta; y.estimadoCon = 'remito' }
       continue
     }
     const vig = (e.tarifas ?? []).filter((p) => p.cliente === cli && p.desde <= medio && (!p.hasta || p.hasta >= medio))
-    const abono = vig.filter((p) => p.concepto === 'abono')
+    const abono = abonosVigentes(vig)
     const porHora = vig.filter((p) => p.concepto === 'hora').length ? vig.filter((p) => p.concepto === 'hora') : vig.filter((p) => p.concepto === 'hora_diurna' || p.concepto === 'hora_nocturna')
     // Facturado del mes contra la tarifa normal vigente: un desvío grande indica una factura de otro
     // período imputada a este mes, una tarifa de feriado o un adicional (no corrige: avisa).
+    const valorAbono = suma(abono, (p) => p.precio_c)
+    if (abono.length) { const y = get(cli); y.modalidad = 'abono'; y.abono = valorAbono } else if (porHora.length) get(cli).modalidad = 'hora'
+    // Abono: lo facturado del mes debe coincidir con el abono vigente (si no, factura de otro período, ajuste o adicional).
+    if (x?.facturado && abono.length && valorAbono) { const d = x.facturado / valorAbono - 1; if (Math.abs(d) > 0.05) x.desvioTarifa = d }
     if (x?.facturado && !abono.length && porHora.length) {
       const esperado = h * suma(porHora, (p) => p.precio_c) / porHora.length
       const d = esperado ? x.facturado / esperado - 1 : 0
@@ -722,7 +786,7 @@ function ingresosPorCliente(mes: string, e: Pick<EntradaGerente, 'ingresos' | 'a
     // Tarifa contractual normal vigente en el mes (no la de feriado ni la del mes anterior):
     // abono → importe fijo; por hora → horas × tarifa (promedio de diurna/nocturna si no hay «hora»).
     if (abono.length || porHora.length) {
-      const v = abono.length ? suma(abono, (p) => p.precio_c) : Math.round(h * suma(porHora, (p) => p.precio_c) / porHora.length)
+      const v = abono.length ? valorAbono : Math.round(h * suma(porHora, (p) => p.precio_c) / porHora.length)
       const y = get(cli); y.aFacturar += v; y.ingresos += v; y.estimadoCon = abono.length ? 'abono' : 'tarifa'
       continue
     }
@@ -743,8 +807,10 @@ function armarMargen(mes: string, cliente: string, nat: Naturaleza, horas: numbe
   return {
     mes, cliente, nat, horas, facturado: ing?.facturado ?? 0, ajuste: ing?.ajuste ?? 0, aFacturar: ing?.aFacturar ?? 0, ingresos,
     directo, indirecto: costo - directo, costo, rubros: rr,
-    precioHora: horas ? ingresos / horas : null, costoHora: horas ? costo / horas : null, margenHora: horas ? margen / horas : null,
+    // Sin ingresos identificados no hay precio (no es cero): queda en la bandeja hasta conciliarlo.
+    precioHora: horas && ingresos ? ingresos / horas : null, costoHora: horas ? costo / horas : null, margenHora: horas ? margen / horas : null,
     margen, margenPct: ingresos ? margen / ingresos : null,
+    modalidad: ing?.modalidad ?? null, abonoVigente: ing?.abono ?? null, estimadoCon: ing?.estimadoCon ?? null,
   }
 }
 
@@ -774,7 +840,7 @@ export function estimarMes(mes: string, e: EntradaGerente, ref: CalculoMes): Cal
   }
   const horas = suma(Array.from(horasCli.values()), (x) => x)
   return {
-    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, eventuales: [], eventualesEstimadoTodo: 0, personasVig: [], noTrabajadas: { umbralHora: 0, mediana: 0, n: 0, exceso: 0, aplicado: false, personas: [] }, clientesDesvio: [], recibosFuera: { n: 0, neto: 0, conHoras: 0 }, estructuraEventuales: 0, laborales: resumenLaborales(mes, []), ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [], estructuraPersonal: 0, estructuraAnterior: 0, ...corregirTarjeta(mes, e, 0, false), anualPagado: 0, anualNormalizado: 0, grupos: [], revisionIngresos: [], efectivoOrigen: 0, efectivoGastos: 0, dotacion: { vigiladores: 0, supervisores: 0, administrativos: 0 } },
+    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, eventuales: [], eventualesEstimadoTodo: 0, personasVig: [], noTrabajadas: { umbralHora: 0, mediana: 0, n: 0, exceso: 0, aplicado: false, personas: [] }, clientesDesvio: [], recibosFuera: { n: 0, neto: 0, conHoras: 0 }, estructuraEventuales: 0, laborales: resumenLaborales(mes, []), ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [], estructuraPersonal: 0, estructuraAnterior: 0, estructuraFuente: 'sin dato', estructuraAnalisis: null, ...corregirTarjeta(mes, e, 0, false), anualPagado: 0, anualNormalizado: 0, grupos: [], revisionIngresos: [], efectivoOrigen: 0, efectivoGastos: 0, dotacion: { vigiladores: 0, supervisores: 0, administrativos: 0 } },
     clientes: lista.sort((a, b) => b.ingresos - a.ingresos),
   }
 }
