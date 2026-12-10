@@ -20,11 +20,12 @@ import Simulador from './Simulador'
 import Gerente, { GerenteCtx, useGerenteDatos } from './Gerente'
 import { unificarResultado } from '@/lib/finanzas/modelo'
 import Gastos from './Gastos'
+import Familia from './Familia'
 import { AltaCuenta, Importar, Lista, Parametros, Reglas } from './Operacion'
 import { mesesEntre } from '@/lib/finanzas/tablero'
 
-export type Seccion = 'resumen' | 'gerente' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
-const ANALISIS: Seccion[] = ['resumen', 'gerente', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador']
+export type Seccion = 'resumen' | 'gerente' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
+const ANALISIS: Seccion[] = ['resumen', 'gerente', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador']
 
 export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionInicial?: Seccion } = {}) {
   const [seccion, setSeccion] = useState<Seccion>(seccionInicial)
@@ -54,7 +55,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
   if (!estado) return <div className="card" style={{ padding: 16 }}>Cargando…</div>
   const alias = new Map(estado.cuentas.map((c) => [c.id, c.alias]))
   const menu: [Seccion, string][] = [
-    ['resumen', 'Resumen'], ['gerente', 'Tablero del gerente'], ['gastos', 'Gastos'], ['flujo', 'Flujo de caja'], ['resultado', 'Resultado y costos'], ['clientes', 'Clientes'], ['simulador', 'Simulador de paritaria'],
+    ['resumen', 'Resumen'], ['gerente', 'Tablero del gerente'], ['familia', 'Economía familiar'], ['gastos', 'Gastos'], ['flujo', 'Flujo de caja'], ['resultado', 'Resultado y costos'], ['clientes', 'Clientes'], ['simulador', 'Simulador de paritaria'],
     ['bandeja', `Pendientes (${estado.bandeja})`], ['movimientos', 'Movimientos'], ['importar', 'Importar'], ['reglas', 'Reglas'], ['parametros', 'Parámetros'],
   ]
   const analisis = ANALISIS.includes(seccion)
@@ -117,6 +118,7 @@ function Analisis({ t, seccion, bandeja, ir }: { t: Tablero; seccion: Seccion; b
     <GerenteCtx.Provider value={ger}>
       {seccion === 'resumen' && <Resumen t={tu} bandeja={bandeja} />}
       {seccion === 'gerente' && <Gerente t={t} />}
+      {seccion === 'familia' && <Familia t={t} />}
       {seccion === 'gastos' && <Gastos t={t} />}
       {seccion === 'flujo' && <Flujo t={t} ir={ir} />}
       {seccion === 'resultado' && <Resultado t={tu} ir={ir} />}
