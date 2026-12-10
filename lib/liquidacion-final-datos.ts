@@ -398,7 +398,7 @@ export const mesDeLaFinal = (f: Pick<FinalFila, 'mes'> & { baja?: { fecha_baja?:
 
 /** Conceptos en orden alfabético por nombre (JC 10/12/2026), sin contar comillas o signos iniciales; a igual nombre, por código. */
 export function ordenarConceptos<T extends { codigo: string; concepto?: string | null }>(lineas: T[]): T[] {
-  const clave = (s?: string | null) => String(s ?? '').replace(/^[^\p{L}\p{N}]+/u, '')
+  const clave = (s?: string | null) => String(s ?? '').replace(/^[^A-Za-z0-9À-ÿ]+/, '')
   return [...lineas].sort((a, b) => clave(a.concepto).localeCompare(clave(b.concepto), 'es', { sensitivity: 'base' }) || String(a.codigo).localeCompare(String(b.codigo)))
 }
 
