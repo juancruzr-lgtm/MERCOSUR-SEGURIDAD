@@ -11,6 +11,7 @@ import Tarjetas from './Tarjetas'
 import Efectivo from './Efectivo'
 import Contribucion from './Contribucion'
 import { ComposicionPrecio, EvolucionHora, EMPRESA } from './Hora'
+import { aumentoAcordado, type TarifaCliente } from '@/lib/finanzas/composicion-hora'
 import AuditoriaCosto, { type FocoAuditoria } from './AuditoriaCosto'
 import { BarrasH, Cascada, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH, type Paso } from './graficos'
 import type { GrupoEconomico } from '@/lib/finanzas/estructura-economica'
@@ -29,6 +30,7 @@ interface Datos {
   saldos: SaldoComprobante[]; cobros: CobroMes[]; facturas: FacturaMes[]
   ajustes: (AjusteIngreso & { id: string; cliente_id: string })[]; personales: Personal[]
   preciosRemito?: PrecioRemito[]
+  tarifas?: TarifaCliente[]
   pagosPersonal?: PagoPersonal[]
   anuales?: GastoAnual[]
   eventuales?: (PagoEventual & { fecha: string; detalle: string })[]
@@ -418,6 +420,44 @@ function Margen({ g, ir, flujo, datos, valuar, setValuar, repartir, setRepartir,
             tabla={{ columnas: ['Cliente', 'Margen por hora'], filas: filas.map((f) => [f.etiqueta, pesos0(f.valor.v!)]) }} />
           <ComposicionPrecio c={c} cliente={cliSel} setCliente={setCliSel} datos={{ costos: datos.costos, nombres: datos.nombresConciliacion ?? {} }} ir={ir} />
         </div>
+        <b style={{ fontSize: 14 }}>Precio, costo y resultado por hora de cada cliente · {mesLargo(m)}</b>
+        <TablaScroll>
+          <table className="table" style={{ fontSize: 13, borderCollapse: 'separate', borderSpacing: '0 2px' }}>
+            <thead><tr style={{ verticalAlign: 'bottom' }}>
+              <th style={{ minWidth: 220, padding: '6px 10px' }}>Cliente</th><th style={{ ...R, padding: '6px 10px' }}>Horas del mes</th>
+              <th style={{ ...R, padding: '6px 10px' }}>Precio del mes<br /><span style={{ fontWeight: 400, fontSize: 11 }}>$ por hora, sin IVA</span></th>
+              <th style={{ ...R, padding: '6px 10px' }}>Costo de la hora<br /><span style={{ fontWeight: 400, fontSize: 11 }}>$ por hora</span></th>
+              <th style={{ ...R, padding: '6px 10px' }}>Gana o pierde<br /><span style={{ fontWeight: 400, fontSize: 11 }}>$ por hora</span></th>
+              <th style={{ ...R, padding: '6px 10px' }}>Resultado del mes</th><th style={{ ...R, padding: '6px 10px' }}>Margen</th>
+              <th style={{ padding: '6px 10px', minWidth: 210 }}>Aumento acordado<br /><span style={{ fontWeight: 400, fontSize: 11 }}>tarifa cargada para los meses siguientes</span></th>
+            </tr></thead>
+            <tbody>
+              {c.clientes.filter((x) => x.horas > 0 || x.ingresos).map((x) => {
+                const au = aumentoAcordado(datos.tarifas ?? [], x.cliente, m)
+                const pad = { padding: '7px 10px' }
+                return (
+                  <tr key={x.cliente} style={{ background: C.fondo2 }}>
+                    <td style={pad}><Abrir onClick={() => setCliSel(x.cliente)}>{x.cliente}</Abrir></td>
+                    <td style={{ ...R, ...pad }}>{num(x.horas)}</td>
+                    <td style={{ ...R, ...pad }}>{h0(x.precioHora)}{x.aFacturar ? <div style={{ fontSize: 11, opacity: 0.75 }}>incluye {mpesos(x.aFacturar)} sin facturar <Sello nat="estimado" /></div> : null}</td>
+                    <td style={{ ...R, ...pad }}>{h0(x.costoHora)}</td>
+                    <td style={{ ...R, ...pad, color: (x.margenHora ?? 0) < 0 ? C.rojo : C.aqua, fontWeight: 700 }}>{h0(x.margenHora)}</td>
+                    <td style={{ ...R, ...pad, color: x.margen < 0 ? C.rojo : undefined }}>{mpesos(x.margen)}</td>
+                    <td style={{ ...R, ...pad }}>{pct(x.margenPct)}</td>
+                    <td style={{ ...pad, fontSize: 12 }}>{au.proximo
+                      ? <><b>{au.proximo.variacion != null ? `${au.proximo.variacion > 0 ? '+' : ''}${pct(au.proximo.variacion)}` : 'nueva tarifa'}</b> desde {mesLargo(au.proximo.desde)}<div style={{ opacity: 0.75 }}>{au.concepto === 'abono' ? `abono ${mpesos(au.proximo.precio)} por mes` : `${pesos0(au.proximo.precio)} por hora`}{x.costoHora != null && au.concepto === 'hora' ? ` · gana ${pesos0(au.proximo.precio - x.costoHora)}/h con el costo de este mes` : ''}</div></>
+                      : <span style={{ opacity: 0.7 }}>{au.concepto ? `sin aumento cargado (${au.concepto === 'abono' ? 'abono' : 'tarifa'} vigente${au.vigente != null ? ` ${au.concepto === 'abono' ? mpesos(au.vigente) : pesos0(au.vigente) + '/h'}` : ''})` : 'sin tarifa cargada'}</span>}</td>
+                  </tr>)
+              })}
+              <tr style={{ fontWeight: 700 }}><td style={{ padding: '7px 10px' }}>Total empresa</td><td style={{ ...R, padding: '7px 10px' }}>{num(t.h)}</td><td style={{ ...R, padding: '7px 10px' }}>{t.h ? pesos0(t.i / t.h) : '—'}</td>
+                <td style={{ ...R, padding: '7px 10px' }}><Abrir onClick={() => setFoco('total')}>{t.h ? pesos0(t.c / t.h) : '—'}</Abrir></td><td style={{ ...R, padding: '7px 10px', color: t.m < 0 ? C.rojo : C.aqua }}>{t.h ? pesos0(t.m / t.h) : '—'}</td>
+                <td style={{ ...R, padding: '7px 10px' }}>{mpesos(t.m)}</td><td style={{ ...R, padding: '7px 10px' }}>{pct(t.i ? t.m / t.i : null)}</td><td /></tr>
+            </tbody>
+          </table>
+        </TablaScroll>
+        <Nota>Precio del mes = ingresos del mes (facturado + ajustes + lo que falta facturar a la tarifa vigente) ÷ horas. Costo de la hora = costo directo e indirecto repartido a ese cliente ÷ sus horas. El aumento acordado sale sólo de las tarifas cargadas en Facturación con vigencia posterior al mes: si un aumento está acordado pero no cargado, no aparece.</Nota>
+        <details>
+          <summary style={{ cursor: 'pointer', fontSize: 13 }}>Ver el detalle de ingresos y costos (facturado, ajustes, a facturar, directo e indirecto por hora)</summary>
         <TablaScroll>
           <table className="table" style={{ fontSize: 12 }}>
             <thead><tr><th>Cliente</th><th style={R}>Horas</th><th style={R}>Facturado</th><th style={R}>Ajuste</th><th style={R}>A facturar (est.)</th><th style={R}>Precio/h</th><th style={R}>Directo/h</th><th style={R}>Indirecto/h</th><th style={R}>Costo/h</th><th style={R}>Margen/h</th><th style={R}>Margen</th><th style={R}>%</th></tr></thead>
@@ -433,6 +473,7 @@ function Margen({ g, ir, flujo, datos, valuar, setValuar, repartir, setRepartir,
             </tbody>
           </table>
         </TablaScroll>
+        </details>
         {aud && foco && <AuditoriaCosto a={aud} foco={foco} onCerrar={() => setFoco(null)} />}
         <Nota>Tocá el directo, el indirecto o el costo por hora del total para ver de qué se compone. Directo = sueldo de recibo + cargas + extras de cada vigilador, repartido por sus horas en cada cliente. Indirecto = supervisión, administración, estructura, aguinaldo, otros haberes y gastos de supervisores, por horas; DReI e IIBB, por lo facturado.</Nota>
       </Tarjeta>
