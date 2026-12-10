@@ -39,6 +39,7 @@ const POR_CATEGORIA: Record<string, [GrupoEconomico, string]> = {
   'TECNOLOGIA ADMINISTRATIVA': ['administrativo', 'Tecnología administrativa'], 'TECNOLOGÍA ADMINISTRATIVA': ['administrativo', 'Tecnología administrativa'],
   HONORARIOS: ['administrativo', 'Honorarios profesionales'],
   INTERESES: ['fiscal', 'Intereses'],
+  'COSTO FISCAL': ['fiscal', 'Otros costos fiscales'],
   'GASTOS BANCARIOS': ['fiscal', 'Comisiones e impuestos bancarios'],
   DREI: ['fiscal', 'DReI'],
   EXTRAORDINARIOS: ['extraordinario', 'Compras y gastos extraordinarios'],

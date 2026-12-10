@@ -42,7 +42,7 @@ export interface Entrada {
 // EVENTUALES: pagos confirmados a eventuales. En el resultado por caja quedan acá; el tablero del
 // gerente los saca de la estructura y los usa como costo laboral directo del período trabajado.
 // OTROS GASTOS (compras con débito) y EFECTIVO son egresos operativos: antes no entraban en ningún costo.
-export const ESTRUCTURA = ['PROVEEDORES', 'TARJETA DE CRÉDITO', 'SERVICIOS', 'SEGUROS', 'HONORARIOS', 'GASTOS BANCARIOS', 'EVENTUALES', 'OTROS GASTOS', 'EFECTIVO']
+export const ESTRUCTURA = ['PROVEEDORES', 'TARJETA DE CRÉDITO', 'SERVICIOS', 'SEGUROS', 'HONORARIOS', 'GASTOS BANCARIOS', 'EVENTUALES', 'OTROS GASTOS', 'EFECTIVO', 'COSTO FISCAL']
 const NC = new Set([3, 8, 203, 13, 53, 113]) // notas de crédito A, B, FCE A…
 const B = new Set([6, 7, 8, 206, 207, 208]) // comprobantes B: total ÷ 1,21
 export const TASA_IIBB = 0.045
