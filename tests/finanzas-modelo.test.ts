@@ -122,3 +122,17 @@ describe('aumento acordado por cliente', () => {
     expect(aumentoAcordado(t, 'C', '2026-11-01').concepto).toBeNull()
   })
 })
+
+describe('exportación a Excel', () => {
+  it('convierte los textos de pantalla en números', async () => {
+    const { aCelda } = await import('@/lib/finanzas/excel')
+    expect(aCelda('$ 13.723')).toMatchObject({ v: 13723 })
+    expect(aCelda('-$ 778')).toMatchObject({ v: -778 })
+    expect(aCelda('-2,2 M$')).toMatchObject({ v: -2_200_000 })
+    expect(aCelda('15,9 %').v).toBeCloseTo(0.159)
+    expect(aCelda('2.692')).toMatchObject({ v: 2692 })
+    expect(aCelda('$ 15.848\nincluye 16,2 M$ sin facturar')).toMatchObject({ v: 15848, nota: 'incluye 16,2 M$ sin facturar' })
+    expect(aCelda('LAROMET S A')).toMatchObject({ v: 'LAROMET S A' })
+    expect(aCelda('+13,0 % desde dic 2026').v).toBe('+13,0 % desde dic 2026')
+  })
+})

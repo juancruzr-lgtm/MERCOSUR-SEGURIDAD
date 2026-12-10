@@ -191,13 +191,23 @@ function PanelComposicion({ p, m, c, historia, t, ir, onCerrar }: { p: Panel; m:
   const subs = (gs: GrupoEconomico[]) => k.grupos.filter((x) => gs.includes(x.grupo)).sort((a, b) => b.importe - a.importe)
   const mov = (sub: string) => { const d = movDeSub(sub); return d && ir ? <button className="btn" style={{ fontSize: 11, padding: '0 6px' }} onClick={() => ir({ seccion: 'movimientos', desde: m.mes.slice(0, 10), hasta: finMes(m.mes), ...d })}>Movimientos</button> : null }
   const tablaSubs = (gs: GrupoEconomico[]) => {
-    const xs = subs(gs), tot = xs.reduce((a, x) => a + x.importe, 0)
+    const tot = subs(gs).reduce((a, x) => a + x.importe, 0)
+    const hh = (v: number) => (m.horas ? pesos(Math.round(v / m.horas)) : '—')
+    // Un bloque por grupo, con su nombre completo y subtotal; debajo, cada concepto con su respaldo y sus movimientos.
     return (
       <table className="table" style={{ fontSize: 12 }}>
-        <thead><tr><th>Grupo</th><th>Concepto</th><th style={RR}>Importe</th><th style={RR}>$/h</th><th style={RR}>%</th><th>Naturaleza</th><th /></tr></thead>
-        <tbody>{xs.map((x) => <tr key={x.grupo + x.sub}><td>{GRUPOS.find((g) => g.k === x.grupo)?.letra}</td><td>{x.sub}</td><td style={RR}>{mpesos(x.importe)}</td><td style={RR}>{m.horas ? pesos(Math.round(x.importe / m.horas)) : '—'}</td>
-          <td style={RR}>{pct(tot ? x.importe / tot : null)}</td><td><Sello nat={x.nat === 'pendiente' ? 'falta' : x.nat} titulo={x.fuente} /></td><td>{mov(x.sub)}</td></tr>)}
-          <tr style={{ fontWeight: 600 }}><td /><td>Total</td><td style={RR}>{mpesos(tot)}</td><td style={RR}>{m.horas ? pesos(Math.round(tot / m.horas)) : '—'}</td><td /><td /><td /></tr></tbody>
+        <thead><tr><th>Grupo y concepto</th><th style={RR}>Importe</th><th style={RR}>$/h</th><th style={RR}>% del total</th><th>Respaldo</th><th /></tr></thead>
+        <tbody>{gs.map((g) => {
+          const xs = subs([g]), st = xs.reduce((a, x) => a + x.importe, 0)
+          if (!xs.length) return null
+          const nombre = g === 'sin_asignar' ? 'Costo sin grupo asignado (pagos que todavía no tienen rubro: hay que clasificarlos)' : GRUPOS.find((x) => x.k === g)?.t ?? g
+          return [
+            <tr key={g} style={{ fontWeight: 700, background: 'rgba(148,163,184,.12)' }}><td>{nombre}</td><td style={RR}>{mpesos(st)}</td><td style={RR}>{hh(st)}</td><td style={RR}>{pct(tot ? st / tot : null)}</td><td /><td /></tr>,
+            ...xs.map((x) => <tr key={g + x.sub}><td style={{ paddingLeft: 22 }}>{x.sub}</td><td style={RR}>{mpesos(x.importe)}</td><td style={RR}>{hh(x.importe)}</td>
+              <td style={RR}>{pct(tot ? x.importe / tot : null)}</td><td><Sello nat={x.nat === 'pendiente' ? 'falta' : x.nat} titulo={x.fuente} /></td><td>{mov(x.sub)}</td></tr>),
+          ]
+        })}
+          <tr style={{ fontWeight: 700 }}><td>Total</td><td style={RR}>{mpesos(tot)}</td><td style={RR}>{hh(tot)}</td><td /><td /><td /></tr></tbody>
       </table>)
   }
   const porGrupo = (gs: GrupoEconomico[]) => gs.map((g) => ({ t: GRUPOS.find((x) => x.k === g)!.t, v: m.grupos[g] }))
@@ -215,7 +225,7 @@ function PanelComposicion({ p, m, c, historia, t, ir, onCerrar }: { p: Panel; m:
   } else if (p === 'servicio') {
     titulo = `Prestar el servicio en ${mesLargo(m.mes)}: ${mpesos(m.grupos.directo + m.grupos.indirecto)}`
     cuerpo = <><TortaPartes pregunta="Directo e indirecto" partes={porGrupo(['directo', 'indirecto'])} />{tablaSubs(['directo', 'indirecto'])}</>
-    nota = 'A = vigiladores (sueldo, cargas, extras, eventuales). B = supervisión, vehículos, aguinaldo y otros indirectos. Las personas y su costo por cliente están en Rentabilidad por cliente → composición de la hora.'
+    nota = 'Costo operativo directo = vigiladores (sueldo, cargas, extras, eventuales). Costo operativo indirecto = supervisión, vehículos, aguinaldo y otros indirectos. Las personas y su costo por cliente están en Rentabilidad por cliente → composición de la hora.'
   } else if (p === 'administrar') {
     titulo = `Administrar en ${mesLargo(m.mes)}: ${mpesos(m.grupos.administrativo)} (+ fiscal y financiero ${mpesos(m.grupos.fiscal)})`
     cuerpo = <><TortaPartes pregunta="Administración, fiscal y financiero" partes={subs(['administrativo', 'fiscal']).map((x) => ({ t: x.sub, v: x.importe }))} />{tablaSubs(['administrativo', 'fiscal'])}</>
@@ -228,7 +238,7 @@ function PanelComposicion({ p, m, c, historia, t, ir, onCerrar }: { p: Panel; m:
       <TortaPartes pregunta="¿Qué compone la estructura fija y semivariable?" partes={cc.filter((x) => x.comportamiento !== 'variable').map((x) => ({ t: x.concepto, v: x.importe }))} />
       <table className="table" style={{ fontSize: 12 }}><thead><tr><th>Rubro</th><th style={RR}>Importe</th><th>Comportamiento</th><th>¿Baja si se pierde un cliente?</th><th>Criterio</th></tr></thead>
         <tbody>{cc.map((x) => <tr key={x.concepto}><td>{x.concepto}</td><td style={RR}>{mpesos(x.importe)}</td><td>{COMP[x.comportamiento]}</td><td>{EV[x.evitable] ?? x.evitable}</td><td style={{ fontSize: 11 }}>{x.criterio}</td></tr>)}</tbody></table>
-      <b style={{ fontSize: 13 }}>Rubro → concepto → movimientos</b>
+      <b style={{ fontSize: 13 }}>Detalle por grupo: cada concepto, su respaldo y el botón para ver los movimientos del banco</b>
       {tablaSubs(['indirecto', 'administrativo', 'fiscal', 'extraordinario', 'sin_asignar'])}
     </>
     nota = `Costo fijo = costo total − variable atribuible a clientes (laboral, eventuales, impuestos sobre ventas) − extraordinarios. Es un subtotal: incluye supervisión, administración y estructura general; no se suma a «prestar el servicio» ni a «administrar», que miran los mismos costos por grupo. Desde «Movimientos» se llega a la persona o proveedor y al movimiento original.`
