@@ -79,10 +79,17 @@ export async function GET(req: NextRequest) {
       const m = ant ?? p.periodo_mes
       if (/^\d{4}-\d{2}/.test(String(m ?? ''))) mesPref.set(p.id, `${String(m).slice(0, 7)}-01`)
     }
+    const cliDe = (x: any) => (x.fact_clientes ? cli(x.fact_clientes) : (x.receptor_nombre ?? 'Sin cliente'))
+    const dia = (x: any) => Number(String(x.fecha_emision).slice(8, 10))
+    const nFin = new Map<string, number>()
+    for (const x of comps as any[]) if (!x.servicio_desde && !x.prefactura_id && [1, 6, 11, 51, 201, 206, 211].includes(Number(x.tipo)) && dia(x) >= 20) nFin.set(cliDe(x), (nFin.get(cliDe(x)) ?? 0) + 1)
+    const finDeMes = new Set(Array.from(nFin).filter(([, n]) => n >= 2).map(([c]) => c))
     const mesComprobante = (x: any): { mes: string; fuente: 'servicio' | 'prefactura' | 'deducido' } =>
       x.servicio_desde ? { mes: mesDe(centroPeriodo(x.servicio_desde, x.servicio_hasta))!, fuente: 'servicio' }
         : x.prefactura_id && mesPref.has(x.prefactura_id) ? { mes: mesPref.get(x.prefactura_id)!, fuente: 'prefactura' }
-          : { mes: mesAnterior(mesDe(x.fecha_emision)!), fuente: 'deducido' }
+          // Sin documentación: mes vencido, salvo los clientes que facturan el mes en curso a fin de mes
+          // (dos o más facturas sin período emitidas del 20 en adelante). El control de tarifa avisa si no condice.
+          : { mes: finDeMes.has(cliDe(x)) && dia(x) >= 20 ? mesDe(x.fecha_emision)! : mesAnterior(mesDe(x.fecha_emision)!), fuente: 'deducido' }
     const entrada: Entrada = {
       cobertura,
       personalDetalle: pers.map((x: any) => ({ mes: mesDe(x.fecha)!, detalle: x.detalle ?? '', total_c: Number(x.importe_c) })),
