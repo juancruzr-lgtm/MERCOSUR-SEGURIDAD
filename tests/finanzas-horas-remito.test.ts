@@ -14,4 +14,10 @@ describe('horas cobradas con remito', () => {
     const con = horasPorCliente({ ...base, horasFacturadas: [{ mes: '2026-01-01', cliente: 'Cliente A', horas: 90 }], ingresos, preciosRemito })
     expect(con.find((h) => h.cliente === 'Cliente A')!.facturadas).toBe(90)
   })
+  it('sin precio del mes usa el más cercano; sin aprobaciones en el mes no suma', () => {
+    const pr = [{ cliente: 'Cliente A', desde: '2026-02-01', hasta: null, precio_c: 1_000 }]
+    expect(horasDeRemitos('2026-01-01', { ingresos, preciosRemito: pr })[0].horas).toBe(100)
+    const r = horasPorCliente({ meses: ['2026-01-01'], mesEnCurso: '2026-03-01', turnos: [{ mes: '2026-01-01', cliente: 'Cliente A', horas: 100 }] as any, horasFacturadas: [], ingresos, preciosRemito: pr })
+    expect(r[0].facturadas).toBeNull()
+  })
 })
