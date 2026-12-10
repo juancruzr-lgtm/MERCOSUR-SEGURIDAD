@@ -480,6 +480,8 @@ export interface CostoMes {
   grupos: GrupoMes[]
   /** Personas por bloque con costo en el mes (para escalones de estructura). */
   dotacion: { vigiladores: number; supervisores: number; administrativos: number }
+  /** Cargas sociales provisionadas con tasa (todos los bloques) mientras no esté el F.931 real del mes. */
+  cargasProvisionadas: number
   /** Efectivo bajo custodia: egresos que pasaron a efectivo (restados) y gastos pagados en efectivo (sumados). */
   efectivoOrigen: number
   efectivoGastos: number
@@ -690,6 +692,7 @@ export function calcularMes(mes: string, e: EntradaGerente): CalculoMes | null {
     mes, nat: 'real', fuente: 'costos por persona importados + turnos del mes', tasaCargas: tasa, tasaCargasNat: tasaNat,
     rubros: tot, faltan, horas: horasTot, horasSinCosto: suma(horasSinCosto, (t) => t.horas), eventuales, eventualesEstimadoTodo, personasVig, noTrabajadas, clientesDesvio, recibosFuera, estructuraEventuales, laborales: resumenLaborales(mes, e.pagosLaborales ?? []), ingresos: ingTot, costo: costoTot, estructuraDetalle, estructuraPersonal,
     estructuraAnterior, estructuraFuente: estRes.fuente, estructuraAnalisis: estRes.analisis, ...tj, anualPagado, anualNormalizado: an.normalizado, grupos: [], efectivoOrigen, efectivoGastos,
+    cargasProvisionadas: tasaNat === 'real' ? 0 : tot.cargas_vig + suma(costos.filter((c) => c.bloque !== 'vigilador'), (c) => costoPersona(c, tasa).cargas),
     dotacion: { vigiladores: new Set(costos.filter((c) => c.bloque === 'vigilador').map((c) => c.usuario_id)).size, supervisores: new Set(costos.filter((c) => c.bloque === 'supervisor').map((c) => c.usuario_id)).size, administrativos: new Set(costos.filter((c) => c.bloque === 'administrativo').map((c) => c.usuario_id)).size },
     revisionIngresos: Array.from(ingresosMes, ([cliente, x]) => [
       ...(x.estimadoCon ? [{ cliente, tipo: 'estimado' as const, base: x.estimadoCon, importe: x.aFacturar }] : []),
@@ -840,7 +843,7 @@ export function estimarMes(mes: string, e: EntradaGerente, ref: CalculoMes): Cal
   }
   const horas = suma(Array.from(horasCli.values()), (x) => x)
   return {
-    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, eventuales: [], eventualesEstimadoTodo: 0, personasVig: [], noTrabajadas: { umbralHora: 0, mediana: 0, n: 0, exceso: 0, aplicado: false, personas: [] }, clientesDesvio: [], recibosFuera: { n: 0, neto: 0, conHoras: 0 }, estructuraEventuales: 0, laborales: resumenLaborales(mes, []), ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [], estructuraPersonal: 0, estructuraAnterior: 0, estructuraFuente: 'sin dato', estructuraAnalisis: null, ...corregirTarjeta(mes, e, 0, false), anualPagado: 0, anualNormalizado: 0, grupos: [], revisionIngresos: [], efectivoOrigen: 0, efectivoGastos: 0, dotacion: { vigiladores: 0, supervisores: 0, administrativos: 0 } },
+    costo: { mes, nat: 'estimado', fuente: `estimado: costo medio por hora de ${ref.costo.mes.slice(0, 7)} × horas del mes`, tasaCargas: ref.costo.tasaCargas, tasaCargasNat: 'estimado', rubros: tot, faltan: [], horas, horasSinCosto: 0, eventuales: [], eventualesEstimadoTodo: 0, personasVig: [], noTrabajadas: { umbralHora: 0, mediana: 0, n: 0, exceso: 0, aplicado: false, personas: [] }, clientesDesvio: [], recibosFuera: { n: 0, neto: 0, conHoras: 0 }, estructuraEventuales: 0, laborales: resumenLaborales(mes, []), ingresos: ingTot, costo: suma(RUBROS, (x) => tot[x.k]), estructuraDetalle: [], estructuraPersonal: 0, estructuraAnterior: 0, estructuraFuente: 'sin dato', estructuraAnalisis: null, ...corregirTarjeta(mes, e, 0, false), anualPagado: 0, anualNormalizado: 0, grupos: [], revisionIngresos: [], efectivoOrigen: 0, efectivoGastos: 0, dotacion: { vigiladores: 0, supervisores: 0, administrativos: 0 }, cargasProvisionadas: 0 },
     clientes: lista.sort((a, b) => b.ingresos - a.ingresos),
   }
 }
