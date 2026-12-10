@@ -49,7 +49,7 @@ export function useGerenteDatos(t: Tablero, activo = true) {
   const [datos, setDatos] = useState<Datos | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
-  const [valuarSinCosto, setValuar] = useState(true)
+  const [valuarSinCosto, setValuar] = useState(false)
   const [repartirNoTrabajadas, setRepartir] = useState(false)
   useEffect(() => {
     if (!activo) return

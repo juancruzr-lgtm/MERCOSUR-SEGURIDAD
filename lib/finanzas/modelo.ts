@@ -39,6 +39,19 @@ export interface ModeloMes {
   /** Consumos de tarjeta sin clasificar incluidos en el costo (podrían ser personales). */
   tarjetaSinClasificar: number
   resultado: number
+  /**
+   * Tres resultados, sin mezclar respaldos:
+   * - documentado: ingresos con comprobante − costos con documento (planilla, extractos, tarjetas, efectivo; incluye lo
+   *   pagado sin grupo asignado, que es dinero que salió);
+   * - provisional (= resultado): + servicio prestado sin facturar a la tarifa vigente − obligaciones devengadas
+   *   respaldadas (cargas con tasa hasta el F.931, aguinaldo devengado, impuestos sobre lo facturado, anuales 1/12);
+   * - proyectado: − estimaciones sin respaldo (horas sin liquidación al costo medio, promedios del análisis anterior).
+   */
+  resultados: { documentado: number; provisional: number; proyectado: number }
+  /** Obligaciones devengadas respaldadas incluidas en el provisional (no documentadas todavía). */
+  costoProvisionado: number
+  /** Lo que falta determinar y su posible incidencia (no está en el costo). */
+  sinDeterminar: { concepto: string; horas?: number; incidencia: number; fuente: string }[]
   /** Rango con fundamento: si los pendientes no fueran costo de la empresa (máximo) o si los ingresos estimados no se facturaran (mínimo). */
   rango: { min: number; max: number }
   habitual: number
@@ -69,11 +82,26 @@ export function modeloDelMes(c: CalculoMes, aguinaldoReferencia = 0, embargosRef
   const aguinaldoFalta = k.nat === 'real' && !k.rubros.aguinaldo ? aguinaldoReferencia : 0
   // Embargos de los sueldos del mes todavía no depositados (se pagan a mediados del mes siguiente).
   const embargosFalta = k.nat === 'real' && !k.embargos ? embargosReferencia : 0
-  const costoEstimado = k.nat === 'real' ? nat('estimado') + k.cargasProvisionadas : k.costo
+  // Provisionado: obligaciones devengadas con respaldo (cargas con tasa, aguinaldo devengado, IIBB/DReI, anuales).
+  const costoProvisionado = k.nat === 'real' ? k.cargasProvisionadas + suma(k.grupos.filter((x) => x.nat === 'provisionado' && x.sub !== 'Cargas sociales de vigiladores'), (x) => x.importe) : 0
+  // Estimado sin respaldo que esté dentro del costo (sólo si se pidió valuar horas sin liquidación).
+  const costoHipotetico = k.nat === 'real' ? nat('estimado') : k.costo
+  const costoEstimado = k.nat === 'real' ? costoHipotetico + costoProvisionado : k.costo
   const ingresosSinTarifa = suma(c.clientes.filter((x) => x.estimadoCon === 'precio_anterior'), (x) => x.aFacturar)
   const costoConfirmado = k.costo - costoPendiente - costoEstimado
   const ef = estructuraFija(c), eq = equilibrioEmpresa(c)
   const resultado = k.ingresos - k.costo
+  const sd = k.sinDocumentar ?? { horas: 0, estimado: 0, personas: 0 }
+  const excl = k.excluidos ?? []
+  const sinDeterminar: ModeloMes['sinDeterminar'] = [
+    ...(sd.horas ? [{ concepto: `Horas de ${sd.personas} persona(s) sin liquidación ni pago identificado (bajas o eventuales)`, horas: sd.horas, incidencia: sd.estimado, fuente: 'turnos del mes; costo medio sólo como referencia' }] : []),
+    ...excl.map((x) => ({ concepto: x.concepto, incidencia: x.importe, fuente: x.fuente })),
+    ...(aguinaldoFalta ? [{ concepto: 'Aguinaldo del mes sin cargar', incidencia: aguinaldoFalta, fuente: 'provisión del último mes con aguinaldo' }] : []),
+    ...(embargosFalta ? [{ concepto: 'Embargos de los sueldos del mes sin depositar', incidencia: embargosFalta, fuente: 'último mes con embargos' }] : []),
+  ]
+  const documentado = k.nat === 'real' ? (k.ingresos - ingresosEstimados) - (k.costo - costoProvisionado - costoHipotetico) : 0
+  const provisional = k.nat === 'real' ? k.ingresos - (k.costo - costoHipotetico) : resultado
+  const proyectado = k.nat === 'real' ? provisional - costoHipotetico - (costoHipotetico ? 0 : sd.estimado) - suma(excl, (x) => x.importe) : resultado
   const habitual = k.costo - g.extraordinario
   const variableHora = ph(ef.variable, h)
   const tasaFiscal = k.ingresos ? (k.rubros.iibb + k.rubros.drei) / k.ingresos : 0
@@ -86,7 +114,7 @@ export function modeloDelMes(c: CalculoMes, aguinaldoReferencia = 0, embargosRef
     conciliado: { ingresos: k.ingresos ? (k.ingresos - ingresosEstimados) / k.ingresos : null, costos: k.costo ? costoConfirmado / k.costo : null },
     // Rango en los dos sentidos. Desfavorable: falta incorporar costos (aguinaldo sin cargar) y no se
     // cobran los ingresos estimados sin tarifa documentada. Favorable: lo dudoso resulta no ser costo de la empresa.
-    resultado, rango: { min: resultado - ingresosSinTarifa - aguinaldoFalta - embargosFalta, max: resultado + Math.max(0, dudoso) },
+    resultado, resultados: { documentado, provisional, proyectado }, costoProvisionado, sinDeterminar, rango: { min: resultado - ingresosSinTarifa - aguinaldoFalta - embargosFalta, max: resultado + Math.max(0, dudoso) },
     habitual, fijo: ef.fijo, variable: ef.variable, contribucion: ef.contribucion,
     equilibrioHoras: eq.horasEq, equilibrioFacturacion: eq.facturacionEq, margenSeguridad: eq.margenSeguridad,
     porHora: {

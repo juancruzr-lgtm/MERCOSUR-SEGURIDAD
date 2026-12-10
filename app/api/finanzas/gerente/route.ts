@@ -258,10 +258,10 @@ export async function GET(req: NextRequest) {
     // Recibos fuera de la planilla: una fila por (mes, CUIL), de la versión vigente más nueva.
     const mesPeriodo = new Map(periodos.map((p: any) => [p.id, `${p.mes}-01`]))
     const resInfo = new Map(resultados.map((r: any) => [r.id, { mes: mesPeriodo.get(r.periodo_id) as string, orden: `${String(r.version).padStart(4, '0')}|${r.importado_at}` }]))
-    const porCuilUid = new Map((personal as any[]).map((p) => [String(p.cuil ?? '').replace(/D/g, ''), p.id as string]))
+    const porCuilUid = new Map((personal as any[]).map((p) => [String(p.cuil ?? '').replace(/\D/g, ''), p.id as string]))
     const recibo = new Map<string, { mes: string; cuil: string; orden: string; neto: number; imponible: number }>()
     for (const f of filasRecibo as any[]) {
-      const ri = resInfo.get(f.resultado_id); const cuil = String(f.cuil ?? '').replace(/D/g, '')
+      const ri = resInfo.get(f.resultado_id); const cuil = String(f.cuil ?? '').replace(/\D/g, '')
       if (!ri || cuil.length !== 11) continue
       const kk = `${ri.mes}|${cuil}`, prev = recibo.get(kk)
       if (!prev || ri.orden > prev.orden) recibo.set(kk, { mes: ri.mes, cuil, orden: ri.orden, neto: Number(f.neto) || 0, imponible: Number(f.imponible) || 0 })
