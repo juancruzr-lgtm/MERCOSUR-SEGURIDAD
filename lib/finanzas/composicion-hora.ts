@@ -39,3 +39,31 @@ export function sujetoDe(c: CalculoMes, cliente: string): Sujeto | null {
 }
 export const valor = (s: Sujeto, k: Clave) => suma(CONCEPTOS.find((x) => x.k === k)!.rubros, (r) => s.rubros[r])
 
+
+/** Tarifa normal de un cliente (sin IVA): por hora o abono mensual, con su vigencia. */
+export interface TarifaCliente { cliente: string; concepto: string; desde: string; hasta: string | null; precio_c: number }
+/**
+ * Precio pactado del mes y próximo aumento acordado (tarifa cargada con vigencia posterior al mes).
+ * Sólo lee las tarifas cargadas en Facturación: si no hay una tarifa futura, no hay aumento acordado.
+ */
+export function aumentoAcordado(tarifas: TarifaCliente[], cliente: string, mes: string): { concepto: 'hora' | 'abono' | null; vigente: number | null; proximo: { desde: string; precio: number; variacion: number | null } | null } {
+  const finMes = (m: string) => { const [a, mm] = m.slice(0, 7).split('-').map(Number); return `${m.slice(0, 7)}-${String(new Date(a, mm, 0).getDate()).padStart(2, '0')}` }
+  const ini = mes.slice(0, 10), fin = finMes(mes)
+  const xs = tarifas.filter((t) => t.cliente === cliente && (t.concepto === 'abono' || t.concepto === 'hora' || t.concepto === 'hora_diurna'))
+  const abono = xs.some((t) => t.concepto === 'abono' && t.desde <= fin && (!t.hasta || t.hasta >= ini))
+  const tipo = abono ? 'abono' : xs.length ? 'hora' : null
+  if (!tipo) return { concepto: null, vigente: null, proximo: null }
+  const deTipo = xs.filter((t) => (tipo === 'abono' ? t.concepto === 'abono' : t.concepto !== 'abono'))
+  const prom = (ys: TarifaCliente[]) => (ys.length ? ys.reduce((a, t) => a + t.precio_c, 0) / ys.length / 100 : null)
+  // Abonos: suma de las sedes vigentes; por hora: promedio de las tarifas vigentes.
+  const valor = (ys: TarifaCliente[]) => (tipo === 'abono' ? (ys.length ? ys.reduce((a, t) => a + t.precio_c, 0) / 100 : null) : prom(ys))
+  const vig = deTipo.filter((t) => t.desde <= fin && (!t.hasta || t.hasta >= ini))
+  const futuras = deTipo.filter((t) => t.desde > fin).sort((a, b) => a.desde.localeCompare(b.desde))
+  const vigente = valor(vig)
+  if (!futuras.length) return { concepto: tipo, vigente, proximo: null }
+  const desde = futuras[0].desde
+  // Lo vigente a partir de esa fecha (las sedes sin tarifa nueva siguen con la suya).
+  const enton = deTipo.filter((t) => t.desde <= desde && (!t.hasta || t.hasta >= desde))
+  const precio = valor(enton) ?? valor(futuras.filter((t) => t.desde === desde))!
+  return { concepto: tipo, vigente, proximo: { desde, precio, variacion: vigente ? precio / vigente - 1 : null } }
+}
