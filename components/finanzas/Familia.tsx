@@ -49,6 +49,9 @@ export default function Familia({ t }: { t: Tablero }) {
   const parcial = d.mesEnCurso
   const enVista = (p: { mes: string }) => (vista === 'acumulado' ? cerrados.includes(p.mes) : p.mes === vista)
   const nMeses = vista === 'acumulado' ? cerrados.length : 1
+  // Los sueldos se promedian sobre los meses con planilla cargada; el resto, sobre todos los meses completos.
+  const nPlanilla = vista === 'acumulado' ? Math.max(1, cerrados.filter((m) => d.mesesConPlanilla.includes(m)).length) : 1
+  const promedio = (x: { total: number; sueldos: number; extras: number }) => (x.total - x.sueldos - x.extras) / Math.max(1, nMeses) + (x.sueldos + x.extras) / nPlanilla
   const cuenta = (p: Partida) => conSueldos || (p.concepto !== 'sueldos' && p.concepto !== 'extras')
   const psV = partidas.filter(enVista).filter(cuenta)
   const nombre = (g: string) => grupos.find((x) => x.id === g)?.nombre ?? 'Familia, sin asignar'
@@ -139,7 +142,7 @@ export default function Familia({ t }: { t: Tablero }) {
               {CONCEPTOS.filter((c) => conSueldos || c.fam).map((c) => <tr key={c.k}><td>{c.t}{!c.fam && <span style={{ fontSize: 11, opacity: 0.6 }}> (costo de la empresa)</span>}</td>{grupos.map((g) => <td key={g.id} style={R}>{celda(g.id, c.k)}</td>)}<td style={R}>{celda(null, c.k)}</td></tr>)}
               <tr style={{ fontWeight: 600 }}><td>Total destinado a fines familiares (sin sueldos)</td>{grupos.map((g) => <td key={g.id} style={R}>{celda(g.id, 'familiar')}</td>)}<td style={R}>{celda(null, 'familiar')}</td></tr>
               {conSueldos && <tr style={{ fontWeight: 600 }}><td>Total de recursos recibidos o consumidos</td>{grupos.map((g) => <td key={g.id} style={R}>{celda(g.id, 'total')}</td>)}<td style={R}>{celda(null, 'total')}</td></tr>}
-              <tr><td>Promedio mensual</td>{grupos.map((g) => <td key={g.id} style={R}>{pesos0(totGrupo.get(g.id)!.total / Math.max(1, nMeses))}</td>)}<td style={R}>{pesos0(totFam.total / Math.max(1, nMeses))}</td></tr>
+              <tr><td>Promedio mensual</td>{grupos.map((g) => <td key={g.id} style={R}>{pesos0(promedio(totGrupo.get(g.id)!))}</td>)}<td style={R}>{pesos0(promedio(totFam))}</td></tr>
               <tr><td>Participación sobre el total familiar</td>{grupos.map((g) => <td key={g.id} style={R}>{pct(totFam.total ? totGrupo.get(g.id)!.total / totFam.total : null)}</td>)}<td style={R}>100 %</td></tr>
               {vista !== 'acumulado' && <tr style={{ opacity: 0.8 }}><td>Promedio mensual jul–último mes completo</td>{grupos.map((g) => <td key={g.id} style={R}>{pesos0(suma(partidas.filter((p) => p.grupo === g.id && enCerr(p) && cuenta(p))) / Math.max(1, cerrados.length))}</td>)}<td style={R}>{pesos0(suma(partidas.filter((p) => enCerr(p) && cuenta(p))) / Math.max(1, cerrados.length))}</td></tr>}
               <tr style={{ opacity: 0.8 }}><td>Consumos de tarjeta pendientes de clasificar (aparte)</td>{grupos.map((g) => { const ps = pendientes.filter((p) => p.grupo === g.id && enVista(p)); return <td key={g.id} style={R}>{ps.length ? <button className="btn" style={{ border: 'none', background: 'none', padding: 0, color: 'inherit', textDecoration: 'underline dotted' }} onClick={() => abrir(`${g.nombre} · tarjeta pendiente de clasificar`, ps)}>{pesos0(suma(ps))}</button> : '—'}</td> })}<td style={R}>{pesos0(suma(pendientes.filter(enVista)))}</td></tr>

@@ -104,6 +104,10 @@ export function totales(ps: Partida[]): Totales {
 
 /** Cuotas que vencen en los próximos resúmenes, por grupo y mes (a partir de la última cuota informada). */
 export function cuotasFuturas(ts: TarjetaFam[]): { grupo: string; mes: string; importe_c: number; partidas: { comercio: string; cuota: string; importe_c: number; tarjeta: string | null; tratamiento: string }[] }[] {
+  // Sólo el último resumen de cada tarjeta: las cuotas que informa son las que quedan por vencer.
+  const ultMes = new Map<string, string>()
+  for (const c of ts) { const k = c.tarjeta ?? ''; if ((ultMes.get(k) ?? '') < c.mes) ultMes.set(k, c.mes) }
+  ts = ts.filter((c) => c.mes === ultMes.get(c.tarjeta ?? ''))
   const ultimo = new Map<string, TarjetaFam>()
   // Para cada compra en cuotas, la última cuota informada (por tarjeta + comercio + total de cuotas + fecha de compra).
   for (const c of ts) {
