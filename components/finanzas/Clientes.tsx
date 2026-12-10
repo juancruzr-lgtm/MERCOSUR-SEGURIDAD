@@ -15,7 +15,8 @@ export default function Clientes({ t }: { t: Tablero }) {
   const cs = t.clientes.filter((c) => c.mes === m)
   const total = cs.reduce((a, c) => a + c.ingresos, 0)
   const res = t.resultado.find((r) => r.mes === m)
-  const fuenteMargen = `${ROT_EST} del mes (${res?.costoHora != null ? pesos0(res.costoHora) + '/h' : 'sin costo por hora'})`
+  const delModelo = !!res?.modelo
+  const fuenteMargen = delModelo ? 'margen del modelo económico: costo laboral de las horas del cliente + su parte de la estructura (igual que Contribución)' : `${ROT_EST} del mes (${res?.costoHora != null ? pesos0(res.costoHora) + '/h' : 'sin costo por hora'})`
 
   const margen: FilaH[] = cs.filter((c) => c.margenEstimado != null).sort((a, b) => b.margenEstimado! - a.margenEstimado!).map((c) => {
     const v: Valor = { v: c.margenEstimado! * 10000, nat: 'estimado', fuente: fuenteMargen }
@@ -37,7 +38,7 @@ export default function Clientes({ t }: { t: Tablero }) {
         <label style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>Mes:
           <select value={m} onChange={(e) => setMes(e.target.value)}>{mesesCon.map((x) => <option key={x} value={x}>{mesLargo(x)}</option>)}</select>
         </label>
-        <Nota>El margen por cliente es <b>{ROT_EST}</b> de toda la empresa: no es un costo propio de cada cliente.</Nota>
+        {delModelo ? <Nota>Margen por cliente del <b>modelo económico</b>: mismo cálculo que Contribución y el tablero del gerente.</Nota> : <Nota>El margen por cliente es <b>{ROT_EST}</b> de toda la empresa: no es un costo propio de cada cliente.</Nota>}
         <TablaScroll>
           <table className="table" style={{ fontSize: 13 }}>
             <thead><tr><th>Cliente</th><th style={{ textAlign: 'right' }}>Ingresos</th><th style={{ textAlign: 'right' }}>Horas</th><th style={{ textAlign: 'right' }}>Precio por hora</th><th style={{ textAlign: 'right' }}>Margen</th><th>Equilibrio</th></tr></thead>

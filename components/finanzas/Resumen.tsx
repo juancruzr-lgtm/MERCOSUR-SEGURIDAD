@@ -4,6 +4,7 @@ import type { ReactNode } from 'react'
 import { C, FUENTE_FLUJO, Nota, Sello, SelloParcial, Tarjeta, costoValor, flujoCompleto, mesCorto, mesLargo, mpesos, natCompuesta, pct, pesos, resultadoValor, valorFlujo,
   type MesResultado, type Naturaleza, type Tablero, type Valor } from './comun'
 import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, type FilaH } from './graficos'
+import type { ModeloMes } from '@/lib/finanzas/modelo'
 
 function Indicador({ titulo, valor, nat, pie, parcial }: { titulo: string; valor: string; nat?: Naturaleza; pie?: ReactNode; parcial?: boolean }) {
   return (
@@ -27,7 +28,8 @@ export default function Resumen({ t, bandeja }: { t: Tablero; bandeja: number })
   const acumFlujo = completos.reduce((a, f) => a + f.flujoOperativo, 0)
 
   const conRes = t.resultado.map((r) => ({ r, v: resultadoValor(r) })).filter((x): x is { r: MesResultado; v: Valor & { informado: boolean } } => x.v != null)
-  const ultR = conRes[conRes.length - 1]
+  // Mes de referencia: el último terminado que calcula el modelo económico (el mes en curso nunca se muestra como resultado).
+  const ultR = [...conRes].reverse().find((x) => x.r.modelo) ?? conRes[conRes.length - 1]
   const calculados = t.resultado.filter((r) => r.resultado != null && r.ingresos.v)
   const acumRes = conRes.reduce((a, x) => a + (x.v.v ?? 0), 0)
   const natAcum = conRes.length ? natCompuesta(conRes.map((x) => x.v)) : 'falta'
@@ -94,6 +96,7 @@ export default function Resumen({ t, bandeja }: { t: Tablero; bandeja: number })
 
   return (
     <div style={{ display: 'grid', gap: 12 }}>
+      {ultR?.r.modelo && <Respuestas m={ultR.r.modelo} bandeja={bandeja} />}
       <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>
         <Indicador titulo={`Flujo operativo · ${ultF ? mesLargo(ultF.mes) : 'sin mes completo'}`} valor={mpesos(ultF?.flujoOperativo)} nat={ultF ? 'real' : 'falta'}
           pie={ultF ? <>Fuente: {FUENTE_FLUJO[ultF.fuente]}{ultimoConDatos && ultimoConDatos.fuente === 'extractos_parcial' && <> · {mesLargo(ultimoConDatos.mes)} está incompleto y no se muestra como mes</>}</> : 'Sin meses con extractos completos ni histórico'} />
@@ -128,5 +131,31 @@ export default function Resumen({ t, bandeja }: { t: Tablero; bandeja: number })
         ) : <Nota>Todavía no hay un mes con datos para comparar.</Nota>}
       </Tarjeta>
     </div>
+  )
+}
+
+/** Las preguntas de la pantalla principal, con las cifras del modelo económico único del mes terminado. */
+function Respuestas({ m, bandeja }: { m: ModeloMes; bandeja: number }) {
+  const op = m.grupos.directo + m.grupos.indirecto
+  const prov = m.nat !== 'real' || m.ingresosEstimados !== 0 || m.costoEstimado !== 0 || m.costoPendiente !== 0
+  const h = (v: number | null) => (v == null ? '—' : `${pesos(Math.round(v))}/h`)
+  const aportan = [...m.clientes].sort((a, b) => b.contribucion - a.contribucion)
+  const cubren = (() => { let acc = 0, n = 0; for (const c of aportan) { if (acc >= m.fijo) break; acc += c.contribucion; n++ } return acc >= m.fijo ? n : null })()
+  const nat: Naturaleza = prov ? 'estimado' : 'real'
+  return (
+    <Tarjeta>
+      <b>{mesLargo(m.mes)}: lo esencial</b>
+      <Nota>Mes terminado. Mismas cifras en Resultado, Gastos, Composición, Contribución y Simulador.{prov ? ' Resultado provisional: hay ingresos o costos estimados o pendientes (ver abajo).' : ''}</Nota>
+      <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
+        <Indicador titulo="¿Cuánto vendí?" valor={mpesos(m.ingresos)} nat={m.ingresosEstimados ? 'estimado' : 'real'} pie={<>{m.horas.toLocaleString('es-AR', { maximumFractionDigits: 0 })} h · {h(m.porHora.precio)}{m.ingresosEstimados ? <> · {mpesos(m.ingresosEstimados)} sin factura todavía</> : null}</>} />
+        <Indicador titulo="¿Cuánto cuesta prestar el servicio?" valor={mpesos(op)} nat={nat} pie={<>vigilancia y supervisión · {h(m.porHora.operativo)}</>} />
+        <Indicador titulo="¿Cuánto cuesta administrar?" valor={mpesos(m.grupos.administrativo)} nat={nat} pie={<>{h(m.porHora.administrativo)} · fiscal y financiero {mpesos(m.grupos.fiscal)}</>} />
+        <Indicador titulo="¿Cuánto cuesta sostener la estructura?" valor={mpesos(m.fijo)} nat={nat} pie="costo fijo del mes (no baja si se pierde un cliente)" />
+        <Indicador titulo={prov ? '¿Cuánto gano? (provisional)' : '¿Cuánto gano?'} valor={mpesos(m.resultado)} nat={nat} pie={<>margen {pct(m.ingresos ? m.resultado / m.ingresos : null)}{prov ? <> · rango {mpesos(m.rango.min)} a {mpesos(m.rango.max)}</> : null}</>} />
+        <Indicador titulo="¿Qué clientes aportan?" valor={aportan.length ? aportan[0].cliente : '—'} pie={<>{aportan.slice(0, 3).map((c) => `${c.cliente} ${mpesos(c.contribucion)}`).join(' · ')}{cubren ? <> · hacen falta {cubren} de {aportan.length} clientes para cubrir la estructura</> : null}</>} />
+        <Indicador titulo="¿Cuánto necesito vender?" valor={mpesos(m.equilibrioFacturacion)} nat={nat} pie={<>{m.equilibrioHoras != null ? `${m.equilibrioHoras.toLocaleString('es-AR', { maximumFractionDigits: 0 })} h` : '—'} de equilibrio · margen de seguridad {pct(m.margenSeguridad)}</>} />
+        <Indicador titulo="¿Qué información falta?" valor={mpesos(m.ingresosEstimados + m.costoEstimado + m.costoPendiente)} nat={prov ? 'estimado' : 'real'} pie={<>ingresos sin factura {mpesos(m.ingresosEstimados)} · costos estimados {mpesos(m.costoEstimado)} · sin clasificar {mpesos(m.costoPendiente)} · {bandeja} movimiento(s) en la bandeja</>} />
+      </div>
+    </Tarjeta>
   )
 }
