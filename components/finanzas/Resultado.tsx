@@ -99,6 +99,7 @@ function ResultadoModelo({ m, selector, serie }: { m: ModeloMes; selector: React
     { etiqueta: 'Resultado', valor: { v: m.resultado, nat: m.costoPendiente || m.costoEstimado || m.ingresosEstimados || m.nat !== 'real' ? 'estimado' : 'real', fuente: 'ingresos − costo del mes' }, tipo: 'total' },
   ] as Omit<Paso, 'tip'>[]).map(conTip)
   const provisional = m.nat !== 'real' || m.ingresosEstimados !== 0 || m.costoEstimado !== 0 || m.costoPendiente !== 0
+  const conRango = m.rango.min !== m.rango.max
   const h = (v: number | null) => (v == null ? '—' : pesos0(v))
   const ph = m.porHora
   return (
@@ -114,11 +115,11 @@ function ResultadoModelo({ m, selector, serie }: { m: ModeloMes; selector: React
             <tbody>
               <tr><td>Ingresos con comprobante</td><td style={{ textAlign: 'right' }}>{pesos(m.ingresosConfirmados)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>facturas, notas de crédito y remitos del período de servicio</td></tr>
               <tr><td>Ingresos estimados sin comprobante</td><td style={{ textAlign: 'right' }}>{pesos(m.ingresosEstimados)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>servicio prestado pendiente de facturar, valuado con el abono o la tarifa vigente; se reemplaza al llegar la factura</td></tr>
-              <tr><td>Costo confirmado</td><td style={{ textAlign: 'right' }}>{pesos(m.costoConfirmado)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>planilla de sueldos, extractos, tarjetas y efectivo clasificados</td></tr>
-              <tr><td>Costo estimado o provisionado</td><td style={{ textAlign: 'right' }}>{pesos(m.costoEstimado)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>eventuales sin pago, cargas o aguinaldo provisionados, gastos anuales normalizados{m.nat !== 'real' ? '; el mes no tiene planilla de sueldos: costo laboral estimado con el mes más cercano' : ''}</td></tr>
-              <tr><td>Costo pendiente de clasificar</td><td style={{ textAlign: 'right' }}>{pesos(m.costoPendiente)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>sin grupo asignado; incluye {pesos(m.tarjetaSinClasificar)} de consumos de tarjeta sin clasificar (cuentan como costo hasta clasificarlos)</td></tr>
+              <tr><td>Costo confirmado</td><td style={{ textAlign: 'right' }}>{pesos(m.costoConfirmado)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>planilla de sueldos, extractos, tarjetas y efectivo{m.sinGrupo ? <>; incluye {pesos(m.sinGrupo)} de costo de la empresa todavía sin grupo económico (A–E)</> : null}</td></tr>
+              <tr><td>Costo estimado o provisionado</td><td style={{ textAlign: 'right' }}>{pesos(m.costoEstimado)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>eventuales sin pago identificado, cargas sociales con tasa hasta el F.931, Ingresos Brutos, gastos anuales normalizados{m.nat !== 'real' ? '; el mes no tiene planilla de sueldos: costo laboral estimado con el mes más cercano' : ''}</td></tr>
+              <tr><td>Consumos de tarjeta sin clasificar</td><td style={{ textAlign: 'right' }}>{pesos(m.costoPendiente)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>podrían ser de la empresa o personales; cuentan como costo hasta clasificarlos</td></tr>
               <tr style={{ fontWeight: 600 }}><td>Resultado {provisional ? 'provisional' : 'confirmado'}</td><td style={{ textAlign: 'right' }}>{pesos(m.resultado)}</td><td style={{ fontSize: 12, fontWeight: 400 }}>margen {pct(m.ingresos ? m.resultado / m.ingresos : null)}</td></tr>
-              {provisional && <tr><td>Rango posible</td><td style={{ textAlign: 'right' }}>{pesos(m.rango.min)} a {pesos(m.rango.max)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>mínimo: si no se facturaran los ingresos estimados; máximo: si los pendientes resultaran no ser costo de la empresa</td></tr>}
+              {conRango && <tr><td>Rango posible</td><td style={{ textAlign: 'right' }}>{pesos(m.rango.min)} a {pesos(m.rango.max)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>mínimo: si no se cobraran los ingresos estimados sin tarifa documentada ({pesos(m.ingresosSinTarifa)}); máximo: si los consumos de tarjeta sin clasificar fueran personales</td></tr>}
             </tbody>
           </table>
         </TablaScroll>

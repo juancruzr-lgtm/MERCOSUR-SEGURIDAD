@@ -9,8 +9,9 @@
  * Confirmado / estimado / pendiente: los ingresos estimados son los meses o clientes sin comprobante
  * (abono o tarifa vigente, remito, precio anterior); los costos estimados o provisionados son los
  * rubros no reales (eventuales sin pago, cargas provisionadas, aguinaldo provisionado, anuales
- * normalizados); los pendientes son los costos sin grupo asignado y los consumos de tarjeta sin
- * clasificar (cuentan como costo hasta clasificarlos: el resultado no se infla).
+ * normalizados); los pendientes son los consumos de tarjeta sin clasificar (cuentan como costo hasta
+ * clasificarlos: el resultado no se infla). El costo sin grupo económico es costo confirmado de la
+ * empresa al que sólo le falta el grupo.
  */
 import { GRUPOS, type GrupoEconomico } from './estructura-economica'
 import { totalesGrupo, type CalculoMes } from './gerente'
@@ -25,6 +26,10 @@ export interface ModeloMes {
   ingresos: number; ingresosConfirmados: number; ingresosEstimados: number
   grupos: Record<GrupoEconomico, number>
   costo: number; costoConfirmado: number; costoEstimado: number; costoPendiente: number
+  /** Costo de la empresa todavía sin grupo económico (A–E): es costo, sólo falta ubicarlo. */
+  sinGrupo: number
+  /** Ingresos estimados sin abono, tarifa ni remito vigente (precio del último mes facturado). */
+  ingresosSinTarifa: number
   /** Consumos de tarjeta sin clasificar incluidos en el costo (podrían ser personales). */
   tarjetaSinClasificar: number
   resultado: number
@@ -47,7 +52,12 @@ export function modeloDelMes(c: CalculoMes): ModeloMes {
   const k = c.costo, g = totalesGrupo(k.grupos), h = k.horas
   const ingresosEstimados = suma(c.clientes, (x) => x.aFacturar)
   const nat = (n: string) => suma(k.grupos.filter((x) => x.nat === n), (x) => x.importe)
-  const costoPendiente = nat('pendiente'), costoEstimado = nat('estimado') + nat('provisionado')
+  // Pendiente = consumos de tarjeta sin clasificar (podrían no ser de la empresa). El costo sin grupo
+  // económico sí es de la empresa: cuenta como confirmado y se informa aparte.
+  // Estimado = estimaciones y provisiones (eventuales sin pago, IIBB, anuales normalizados) + cargas con tasa.
+  const costoPendiente = k.nat === 'real' ? k.tarjetaBandeja : 0
+  const costoEstimado = k.nat === 'real' ? nat('estimado') + k.cargasProvisionadas : k.costo
+  const ingresosSinTarifa = suma(c.clientes.filter((x) => x.estimadoCon === 'precio_anterior'), (x) => x.aFacturar)
   const costoConfirmado = k.costo - costoPendiente - costoEstimado
   const ef = estructuraFija(c), eq = equilibrioEmpresa(c)
   const resultado = k.ingresos - k.costo
@@ -58,7 +68,10 @@ export function modeloDelMes(c: CalculoMes): ModeloMes {
     mes: k.mes, nat: k.nat === 'real' ? 'real' : 'estimado', horas: h,
     ingresos: k.ingresos, ingresosConfirmados: k.ingresos - ingresosEstimados, ingresosEstimados,
     grupos: g, costo: k.costo, costoConfirmado, costoEstimado, costoPendiente, tarjetaSinClasificar: k.tarjetaBandeja,
-    resultado, rango: { min: resultado - ingresosEstimados, max: resultado + Math.max(0, costoPendiente) },
+    sinGrupo: g.sin_asignar - (k.nat === 'real' ? k.tarjetaBandeja : 0), ingresosSinTarifa,
+    // Rango con fundamento: mínimo si los ingresos estimados sin tarifa documentada no se cobraran;
+    // máximo si los consumos de tarjeta sin clasificar resultaran personales.
+    resultado, rango: { min: resultado - ingresosSinTarifa, max: resultado + Math.max(0, costoPendiente) },
     habitual, fijo: ef.fijo, variable: ef.variable, contribucion: ef.contribucion,
     equilibrioHoras: eq.horasEq, equilibrioFacturacion: eq.facturacionEq, margenSeguridad: eq.margenSeguridad,
     porHora: {
