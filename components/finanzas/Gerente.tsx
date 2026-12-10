@@ -4,7 +4,7 @@
 // titular); costo directo por vigilador repartido por sus horas; indirecto por horas.
 // Nada se guarda en el navegador; la planilla de sueldos se lee acá mismo y al servidor viajan
 // sólo importes, usuario_id y (si falta el usuario) el CUIL para cruzarlo.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Tablero, type Valor } from './comun'
 import type { MesFlujo } from '@/lib/finanzas/tablero'
 import Tarjetas from './Tarjetas'
@@ -42,8 +42,8 @@ const h0 = (c: number | null | undefined) => (c == null ? '—' : pesos0(c))
 const R = { textAlign: 'right' as const }
 const real = (v: number | null, fuente = ''): Valor | null => (v == null ? null : { v, nat: 'real', fuente })
 
-/** Datos y cálculo del tablero del gerente (lo reusa la sección Gastos: horas, ingresos y costo del período). */
-export function useGerente(t: Tablero) {
+/** Datos y cálculo del tablero del gerente: se calcula UNA vez en el panel y lo comparten todas las pantallas. */
+export function useGerenteDatos(t: Tablero, activo = true) {
   const desde = t.desde < INICIO ? INICIO : t.desde
   const [datos, setDatos] = useState<Datos | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -51,11 +51,12 @@ export function useGerente(t: Tablero) {
   const [valuarSinCosto, setValuar] = useState(true)
   const [repartirNoTrabajadas, setRepartir] = useState(false)
   useEffect(() => {
+    if (!activo) return
     let vivo = true
     setError(null)
     api<Datos>(`gerente?desde=${desde.slice(0, 7)}&hasta=${t.hasta.slice(0, 7)}`).then((d) => { if (vivo) setDatos(d) }).catch((e) => { if (vivo) setError(e.message) })
     return () => { vivo = false }
-  }, [desde, t.hasta, version])
+  }, [desde, t.hasta, version, activo])
   const recargar = () => setVersion((v) => v + 1)
 
   const meses = useMemo(() => t.meses.filter((m) => m >= desde), [t.meses, desde])
@@ -65,6 +66,15 @@ export function useGerente(t: Tablero) {
     resultado: t.resultado, flujo: t.flujo,
   }), [datos, meses, t, valuarSinCosto, repartirNoTrabajadas])
   return { desde, meses, datos, g, error, recargar, valuarSinCosto, setValuar, repartirNoTrabajadas, setRepartir }
+}
+export type GerenteCalc = ReturnType<typeof useGerenteDatos>
+export const GerenteCtx = createContext<GerenteCalc | null>(null)
+/** Modelo económico único del panel (ver lib/finanzas/modelo.ts). */
+export function useGerente(t: Tablero): GerenteCalc {
+  const g = useContext(GerenteCtx)
+  // Fuera del panel (p. ej. una pantalla suelta) calcula por su cuenta; dentro, comparte el cálculo único.
+  const propio = useGerenteDatos(t, !g)
+  return g ?? propio
 }
 
 export default function Gerente({ t }: { t: Tablero }) {
@@ -234,6 +244,10 @@ function bandeja(g: G): Decision[] {
     if (k.recibosFuera.neto > 0) out.push({ mes: k.mes, tema: 'Recibos del estudio fuera de la planilla', detalle: `${k.recibosFuera.n} recibo(s): definir si son costo del mes (liquidaciones finales, ajustes)`, impacto: k.recibosFuera.neto, donde: 'eventuales', nat: 'pendiente' })
     if (k.noTrabajadas.n && !k.noTrabajadas.aplicado) out.push({ mes: k.mes, tema: 'Sueldo de horas no trabajadas', detalle: `${k.noTrabajadas.n} vigilador(es) cobran el mes con pocas horas (vacaciones, licencias, jornadas cortas). Hoy pesa en sus clientes; se puede repartir entre todos (no cambia el total)`, impacto: k.noTrabajadas.exceso, donde: 'margen', nat: 'pendiente' })
     if (k.tasaCargasNat !== 'real') out.push({ mes: k.mes, tema: 'F.931 del mes sin cargar', detalle: 'las cargas sociales se provisionan con la tasa vigente hasta cargar el F.931 real', impacto: k.rubros.cargas_vig, donde: 'costos', nat: 'provisionado' })
+    const prevAg = g.calculos.filter((x) => x.costo.mes < k.mes && x.costo.nat === 'real' && x.costo.rubros.aguinaldo > 0).pop()
+    if (!k.rubros.aguinaldo && prevAg) out.push({ mes: k.mes, tema: 'Aguinaldo del mes sin cargar', detalle: `los meses anteriores tienen aguinaldo provisionado (lo carga el titular en Parámetros); sin cargarlo, el resultado del mes no es comparable`, impacto: prevAg.costo.rubros.aguinaldo, donde: 'gastos', nat: 'provisionado' })
+    const aFact = cls.filter((x) => x.aFacturar > 0)
+    if (aFact.length) out.push({ mes: k.mes, tema: 'Servicio prestado pendiente de facturar', detalle: `${aFact.map((x) => `${x.cliente} (${x.estimadoCon ?? 'estimado'})`).join(', ')}: se valúa con el abono, la tarifa o el remito vigente y se reemplaza al llegar el comprobante`, impacto: aFact.reduce((a, x) => a + x.aFacturar, 0), donde: 'margen', nat: 'estimado' })
     if (k.tarjetaBandeja >= 100_000_00) out.push({ mes: k.mes, tema: 'Consumos de tarjeta sin clasificar', detalle: 'cuentan como costo de la empresa hasta clasificarlos (empresa / personal / socio)', impacto: k.tarjetaBandeja, donde: 'tarjetas', nat: 'pendiente' })
   }
   return out.sort((a, b) => Math.abs(b.impacto) - Math.abs(a.impacto))

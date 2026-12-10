@@ -4,14 +4,22 @@
 import { useState } from 'react'
 import { C, COMPONENTES, Nota, Sello, TablaScroll, Tarjeta, ValorTxt, horasTxt, mesCorto, mesLargo, natCompuesta, pct, pesos, pesos0, resultadoValor, type Destino, type Tablero, type Valor } from './comun'
 import { Cascada, Lineas, type Paso } from './graficos'
+import { GRUPOS_COSTO, type ModeloMes } from '@/lib/finanzas/modelo'
 
 
 export default function Resultado({ t, ir }: { t: Tablero; ir: (d: Destino) => void }) {
-  const porDefecto = [...t.resultado].reverse().find((r) => resultadoValor(r) != null || r.ingresos.v != null)?.mes ?? t.meses[t.meses.length - 1]
+  // Mes por defecto: el último terminado que calcula el modelo económico (el mes en curso no se muestra como resultado).
+  const porDefecto = [...t.resultado].reverse().find((r) => r.modelo)?.mes ?? [...t.resultado].reverse().find((r) => resultadoValor(r) != null || r.ingresos.v != null)?.mes ?? t.meses[t.meses.length - 1]
   const [mes, setMes] = useState(porDefecto)
   const r = t.resultado.find((x) => x.mes === mes) ?? t.resultado[t.resultado.length - 1]
   if (!r) return <Tarjeta><Nota>Sin meses en el período.</Nota></Tarjeta>
   const rv = resultadoValor(r)
+  const selector = (
+    <label style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>Mes:
+      <select value={r.mes} onChange={(e) => setMes(e.target.value)}>{t.resultado.map((x) => <option key={x.mes} value={x.mes}>{mesLargo(x.mes)}{x.modelo ? '' : ' (histórico)'}</option>)}</select>
+    </label>
+  )
+  if (r.modelo) return <ResultadoModelo m={r.modelo} selector={selector} serie={<SeriePrecioCosto t={t} />} />
   const cargar = (clave: string) => ir({ seccion: 'parametros', mes: r.mes.slice(0, 10), clave })
   const tipDe = (et: string, v: Valor) => ({ titulo: `${et} · ${mesLargo(r.mes)}`, filas: [{ etiqueta: et.toLowerCase(), valor: v.v != null ? pesos(v.v) : 'falta', nat: v.nat, fuente: v.fuente }] })
   const resCalc: Valor = r.resultado != null ? { v: r.resultado, nat: rv!.nat, fuente: rv!.fuente } : { v: null, nat: 'falta', fuente: 'faltan componentes obligatorios (ingresos, sueldos, cargas o estructura)' }
@@ -24,8 +32,6 @@ export default function Resultado({ t, ir }: { t: Tablero; ir: (d: Destino) => v
     { t: 'Ingresos', v: r.ingresos, clave: 'facturado_neto' }, ...COMPONENTES.map((c) => ({ t: c.t, v: r[c.k], clave: c.clave })), { t: 'Horas', v: r.horas, clave: 'horas' },
   ]
 
-  const precio = t.resultado.map((x): Valor | null => x.precioHora == null ? null : { v: x.precioHora, nat: natCompuesta([x.ingresos, x.horas]), fuente: 'ingresos ÷ horas' })
-  const costoH = t.resultado.map((x): Valor | null => x.costoHora == null ? null : { v: x.costoHora, nat: natCompuesta([...COMPONENTES.map((c) => x[c.k]), x.horas]), fuente: 'costo total ÷ horas (equilibrio)' })
 
   return (
     <div style={{ display: 'grid', gap: 12 }}>
@@ -62,14 +68,82 @@ export default function Resultado({ t, ir }: { t: Tablero; ir: (d: Destino) => v
           </table>
         </TablaScroll>
       </Tarjeta>
+      <SeriePrecioCosto t={t} />
+    </div>
+  )
+}
+
+function SeriePrecioCosto({ t }: { t: Tablero }) {
+  const precio = t.resultado.map((x): Valor | null => x.precioHora == null ? null : { v: x.precioHora, nat: natCompuesta([x.ingresos, x.horas]), fuente: 'ingresos ÷ horas' })
+  const costoH = t.resultado.map((x): Valor | null => x.costoHora == null ? null : { v: x.costoHora, nat: natCompuesta([...COMPONENTES.map((c) => x[c.k]), x.horas]), fuente: 'costo total ÷ horas (equilibrio)' })
+
+  return (
+    <Tarjeta>
+      <Lineas pregunta="¿El precio por hora cubre el costo por hora?" x={t.resultado.map((x) => mesCorto(x.mes))} fmt={pesos0}
+        subtitulo="Precio = ingresos ÷ horas; costo = equilibrio (costo total ÷ horas). Punto hueco y línea cortada = no es todo real."
+        series={[{ nombre: 'Precio por hora', color: C.azul, valores: precio }, { nombre: 'Costo por hora (equilibrio)', color: C.naranja, valores: costoH }]}
+        tabla={{ columnas: ['Mes', 'Precio por hora', 'Costo por hora', 'Horas'], filas: t.resultado.map((x, i) => [mesLargo(x.mes),
+          precio[i] ? <>{pesos0(precio[i]!.v)} <Sello nat={precio[i]!.nat} /></> : <Sello nat="falta" />, costoH[i] ? <>{pesos0(costoH[i]!.v)} <Sello nat={costoH[i]!.nat} /></> : <Sello nat="falta" />,
+          x.horas.v != null ? horasTxt(x.horas.v / 100) : '—']) }} />
+    </Tarjeta>
+  )
+}
+
+/** Resultado del modelo económico único: confirmado, estimado y pendiente, por grupo y por hora. */
+function ResultadoModelo({ m, selector, serie }: { m: ModeloMes; selector: React.ReactNode; serie: React.ReactNode }) {
+  const natG = (k: string): Valor['nat'] => (k === 'sin_asignar' ? 'falta' : m.nat === 'real' ? 'real' : 'estimado')
+  const conTip = (p: Omit<Paso, 'tip'>): Paso => ({ ...p, tip: { titulo: `${p.etiqueta} · ${mesLargo(m.mes)}`, filas: [{ etiqueta: p.etiqueta.toLowerCase(), valor: p.valor.v != null ? pesos(p.valor.v) : 'falta', nat: p.valor.nat, fuente: p.valor.fuente }] } })
+  const pasos: Paso[] = ([
+    { etiqueta: 'Ingresos', valor: { v: m.ingresos, nat: m.ingresosEstimados ? 'estimado' : 'real', fuente: 'comprobantes y remitos del período de servicio' }, tipo: 'sube' },
+    ...GRUPOS_COSTO.filter((g) => m.grupos[g.k]).map((g) => ({ etiqueta: g.t, valor: { v: m.grupos[g.k], nat: natG(g.k), fuente: g.t } as Valor, tipo: 'baja' as const })),
+    { etiqueta: 'Resultado', valor: { v: m.resultado, nat: m.costoPendiente || m.costoEstimado || m.ingresosEstimados || m.nat !== 'real' ? 'estimado' : 'real', fuente: 'ingresos − costo del mes' }, tipo: 'total' },
+  ] as Omit<Paso, 'tip'>[]).map(conTip)
+  const provisional = m.nat !== 'real' || m.ingresosEstimados !== 0 || m.costoEstimado !== 0 || m.costoPendiente !== 0
+  const h = (v: number | null) => (v == null ? '—' : pesos0(v))
+  const ph = m.porHora
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
       <Tarjeta>
-        <Lineas pregunta="¿El precio por hora cubre el costo por hora?" x={t.resultado.map((x) => mesCorto(x.mes))} fmt={pesos0}
-          subtitulo="Precio = ingresos ÷ horas; costo = equilibrio (costo total ÷ horas). Punto hueco y línea cortada = no es todo real."
-          series={[{ nombre: 'Precio por hora', color: C.azul, valores: precio }, { nombre: 'Costo por hora (equilibrio)', color: C.naranja, valores: costoH }]}
-          tabla={{ columnas: ['Mes', 'Precio por hora', 'Costo por hora', 'Horas'], filas: t.resultado.map((x, i) => [mesLargo(x.mes),
-            precio[i] ? <>{pesos0(precio[i]!.v)} <Sello nat={precio[i]!.nat} /></> : <Sello nat="falta" />, costoH[i] ? <>{pesos0(costoH[i]!.v)} <Sello nat={costoH[i]!.nat} /></> : <Sello nat="falta" />,
-            x.horas.v != null ? horasTxt(x.horas.v / 100) : '—']) }} />
+        {selector}
+        <Cascada pregunta={`¿Cómo se llega al resultado de ${mesLargo(m.mes)}?`} pasos={pasos}
+          subtitulo="Mismo cálculo que el tablero del gerente, Gastos, Contribución y Simulador. Gris = sin grupo asignado (cuenta como costo hasta clasificarlo)."
+          tabla={{ columnas: ['Concepto', 'Importe'], filas: pasos.map((p) => [p.etiqueta, p.valor.v != null ? pesos(p.valor.v) : '—']) }} />
+        <TablaScroll>
+          <table className="table" style={{ fontSize: 13 }}>
+            <thead><tr><th>{provisional ? 'Resultado provisional' : 'Resultado confirmado'}</th><th style={{ textAlign: 'right' }}>Importe</th><th>Qué significa</th></tr></thead>
+            <tbody>
+              <tr><td>Ingresos con comprobante</td><td style={{ textAlign: 'right' }}>{pesos(m.ingresosConfirmados)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>facturas, notas de crédito y remitos del período de servicio</td></tr>
+              <tr><td>Ingresos estimados sin comprobante</td><td style={{ textAlign: 'right' }}>{pesos(m.ingresosEstimados)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>servicio prestado pendiente de facturar, valuado con el abono o la tarifa vigente; se reemplaza al llegar la factura</td></tr>
+              <tr><td>Costo confirmado</td><td style={{ textAlign: 'right' }}>{pesos(m.costoConfirmado)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>planilla de sueldos, extractos, tarjetas y efectivo clasificados</td></tr>
+              <tr><td>Costo estimado o provisionado</td><td style={{ textAlign: 'right' }}>{pesos(m.costoEstimado)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>eventuales sin pago, cargas o aguinaldo provisionados, gastos anuales normalizados{m.nat !== 'real' ? '; el mes no tiene planilla de sueldos: costo laboral estimado con el mes más cercano' : ''}</td></tr>
+              <tr><td>Costo pendiente de clasificar</td><td style={{ textAlign: 'right' }}>{pesos(m.costoPendiente)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>sin grupo asignado; incluye {pesos(m.tarjetaSinClasificar)} de consumos de tarjeta sin clasificar (cuentan como costo hasta clasificarlos)</td></tr>
+              <tr style={{ fontWeight: 600 }}><td>Resultado {provisional ? 'provisional' : 'confirmado'}</td><td style={{ textAlign: 'right' }}>{pesos(m.resultado)}</td><td style={{ fontSize: 12, fontWeight: 400 }}>margen {pct(m.ingresos ? m.resultado / m.ingresos : null)}</td></tr>
+              {provisional && <tr><td>Rango posible</td><td style={{ textAlign: 'right' }}>{pesos(m.rango.min)} a {pesos(m.rango.max)}</td><td style={{ fontSize: 12, opacity: 0.75 }}>mínimo: si no se facturaran los ingresos estimados; máximo: si los pendientes resultaran no ser costo de la empresa</td></tr>}
+            </tbody>
+          </table>
+        </TablaScroll>
       </Tarjeta>
+      <Tarjeta>
+        <b>¿Cuánto cuesta cada hora de servicio en {mesLargo(m.mes)}?</b> <Nota>{horasTxt(m.horas)} de turnos. Mismas cifras que Composición de la hora y Contribución.</Nota>
+        <TablaScroll>
+          <table className="table" style={{ fontSize: 13 }}>
+            <tbody>
+              <tr><td>Costo operativo (vigilancia y supervisión, grupos A y B)</td><td style={{ textAlign: 'right' }}>{h(ph.operativo)}</td></tr>
+              <tr><td>Costo administrativo (C)</td><td style={{ textAlign: 'right' }}>{h(ph.administrativo)}</td></tr>
+              <tr><td>Costo fiscal y financiero (D)</td><td style={{ textAlign: 'right' }}>{h(ph.fiscal)}</td></tr>
+              <tr><td>Gastos extraordinarios (E)</td><td style={{ textAlign: 'right' }}>{h(ph.extraordinario)}</td></tr>
+              <tr style={{ fontWeight: 600 }}><td>Costo total por hora</td><td style={{ textAlign: 'right' }}>{h(ph.total)}</td></tr>
+              <tr><td>Costo habitual por hora (sin extraordinarios)</td><td style={{ textAlign: 'right' }}>{h(ph.habitual)}</td></tr>
+              <tr><td>Costo incremental de una hora más (variable)</td><td style={{ textAlign: 'right' }}>{h(ph.incremental)}</td></tr>
+              <tr><td>Precio de equilibrio (cubre el costo habitual)</td><td style={{ textAlign: 'right' }}>{h(ph.equilibrio)}</td></tr>
+              <tr style={{ fontWeight: 600 }}><td>Precio efectivo de venta</td><td style={{ textAlign: 'right' }}>{h(ph.precio)}</td></tr>
+              <tr style={{ fontWeight: 600 }}><td>Margen por hora</td><td style={{ textAlign: 'right' }}>{h(ph.margen)}</td></tr>
+              <tr><td>Costo fijo del mes · equilibrio</td><td style={{ textAlign: 'right' }}>{pesos0(m.fijo)} · {m.equilibrioHoras != null ? horasTxt(m.equilibrioHoras) : '—'} ({m.equilibrioFacturacion != null ? pesos0(m.equilibrioFacturacion) : '—'}) · margen de seguridad {pct(m.margenSeguridad)}</td></tr>
+            </tbody>
+          </table>
+        </TablaScroll>
+      </Tarjeta>
+      {serie}
     </div>
   )
 }

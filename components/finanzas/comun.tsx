@@ -91,6 +91,10 @@ export const COMPONENTES: { k: keyof Pick<MesResultado, 'sueldos' | 'extras' | '
 ]
 /** Resultado del mes como Valor: calculado con sus componentes, o el informado por el análisis. */
 export function resultadoValor(r: MesResultado): (Valor & { informado: boolean }) | null {
+  if (r.modelo) {
+    const m = r.modelo, prov = m.nat !== 'real' || m.ingresosEstimados || m.costoEstimado || m.costoPendiente
+    return { v: m.resultado, nat: prov ? 'estimado' : 'real', fuente: prov ? 'modelo económico: resultado provisional (hay ingresos o costos estimados o pendientes)' : 'modelo económico: todo confirmado', informado: false }
+  }
   if (r.resultado != null) {
     const comps = [r.ingresos, ...COMPONENTES.map((c) => r[c.k])]
     const noReales = comps.filter((v) => v.nat !== 'real').length
@@ -99,7 +103,7 @@ export function resultadoValor(r: MesResultado): (Valor & { informado: boolean }
   if (r.resultadoHistorico != null) return { v: r.resultadoHistorico, nat: r.resultadoHistoricoNat ?? 'estimado', fuente: r.resultadoHistoricoFuente ?? 'resultado informado por el análisis (histórico)', informado: true }
   return null
 }
-export const costoValor = (r: MesResultado): Valor | null => r.costo == null ? null : { v: r.costo, nat: natCompuesta(COMPONENTES.map((c) => r[c.k])), fuente: 'suma de los componentes del costo' }
+export const costoValor = (r: MesResultado): Valor | null => r.modelo ? { v: r.modelo.costo, nat: r.modelo.nat !== 'real' || r.modelo.costoEstimado || r.modelo.costoPendiente ? 'estimado' : 'real', fuente: 'modelo económico: costo del mes por grupo (A–E y sin asignar)' } : r.costo == null ? null : { v: r.costo, nat: natCompuesta(COMPONENTES.map((c) => r[c.k])), fuente: 'suma de los componentes del costo' }
 
 // ---------- piezas visuales ----------
 export const C = {

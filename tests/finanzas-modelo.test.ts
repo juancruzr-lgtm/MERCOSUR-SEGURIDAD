@@ -1,0 +1,63 @@
+// Modelo económico único: datos FICTICIOS (clientes A/B, personas p1…). Comprueba que todas las
+// pantallas reciben las mismas cifras y que las partes suman al todo.
+import { describe, expect, it } from 'vitest'
+import { calcularMes, totalesGrupo, type EntradaGerente } from '@/lib/finanzas/gerente'
+import { equilibrioEmpresa, estructuraFija } from '@/lib/finanzas/contribucion'
+import { GRUPOS_COSTO, modeloDelMes, unificarResultado } from '@/lib/finanzas/modelo'
+import type { ClienteMes, MesResultado, Valor } from '@/lib/finanzas/tablero'
+
+const OCT = '2026-10-01', NOV = '2026-11-01'
+const V = (v: number | null, nat: Valor['nat'] = 'real'): Valor => ({ v, nat, fuente: 'prueba' })
+const fila = (mes: string): MesResultado => ({
+  mes, ingresos: V(1_000_000), sueldos: V(999), extras: V(0), cargas: V(50_000), aguinaldo: V(0), otros: V(0), estructura: V(30_000), drei: V(0), iibb: V(45_000, 'estimado'), horas: V(null, 'falta'),
+  costo: 1, resultado: 999_999, margen: null, precioHora: null, costoHora: null, completo: false, resultadoHistorico: null, resultadoHistoricoNat: null, resultadoHistoricoFuente: null,
+})
+const e: EntradaGerente = {
+  meses: [OCT], mesEnCurso: '2026-12-01', hoy: '2026-12-09',
+  turnos: [{ mes: OCT, cliente: 'A', usuario_id: 'p1', horas: 100 }, { mes: OCT, cliente: 'B', usuario_id: 'p2', horas: 100 }],
+  horasFacturadas: [], ingresos: [{ mes: OCT, cliente: 'A', ingresos: 600_000 }, { mes: OCT, cliente: 'B', ingresos: 400_000 }], ajustes: [],
+  costos: [
+    { mes: OCT, usuario_id: 'p1', bloque: 'vigilador', sueldo_c: 200_000, extras_c: 0 },
+    { mes: OCT, usuario_id: 'p2', bloque: 'vigilador', sueldo_c: 200_000, extras_c: 0 },
+    { mes: OCT, usuario_id: 's1', bloque: 'supervisor', sueldo_c: 40_000, extras_c: 0 },
+  ],
+  resultado: [fila(OCT)], flujo: [], gastosSupervisores: [], saldos: [], plazos: {}, cobros: [], facturas: [], personales: [],
+}
+const c = calcularMes(OCT, e)!
+const m = modeloDelMes(c)
+
+describe('modelo económico único', () => {
+  it('los grupos de costo suman el costo total; confirmado + estimado + pendiente = costo', () => {
+    const g = totalesGrupo(c.costo.grupos)
+    expect(GRUPOS_COSTO.reduce((a, x) => a + g[x.k], 0)).toBeCloseTo(m.costo)
+    expect(m.costoConfirmado + m.costoEstimado + m.costoPendiente).toBeCloseTo(m.costo)
+    expect(m.ingresosConfirmados + m.ingresosEstimados).toBeCloseTo(m.ingresos)
+  })
+  it('resultado = ingresos − costo, y el de los clientes suma el de la empresa', () => {
+    expect(m.resultado).toBeCloseTo(c.costo.ingresos - c.costo.costo)
+    expect(m.clientes.reduce((a, x) => a + x.resultado, 0)).toBeCloseTo(m.resultado, 0)
+    expect(m.clientes.reduce((a, x) => a + x.ingresos, 0)).toBeCloseTo(m.ingresos)
+  })
+  it('fijo y equilibrio son los mismos que la pestaña de contribución', () => {
+    expect(m.fijo).toBeCloseTo(estructuraFija(c).fijo)
+    expect(m.equilibrioHoras).toBe(equilibrioEmpresa(c).horasEq)
+    expect(m.porHora.total! * m.horas).toBeCloseTo(m.costo)
+  })
+  it('el rango del resultado provisional encierra al resultado', () => {
+    expect(m.rango.min).toBeLessThanOrEqual(m.resultado)
+    expect(m.rango.max).toBeGreaterThanOrEqual(m.resultado)
+  })
+  it('unificar: el modelo reemplaza al resultado heredado sólo en los meses que calcula', () => {
+    const cli: ClienteMes[] = [{ mes: OCT, cliente: 'A', ingresos: 1, horas: 1, precioHora: 1, margenEstimado: 0.9, bajoEquilibrio: false }, { mes: NOV, cliente: 'Z', ingresos: 5, horas: 1, precioHora: 5, margenEstimado: 0, bajoEquilibrio: null }]
+    const u = unificarResultado({ resultado: [fila(OCT), fila(NOV)], clientes: cli }, [c])
+    const oct = u.resultado[0], nov = u.resultado[1]
+    expect(oct.resultado).toBeCloseTo(m.resultado)
+    expect(oct.costo).toBeCloseTo(m.costo)
+    expect(oct.modelo).toBeDefined()
+    expect(nov.resultado).toBe(999_999)
+    expect(nov.modelo).toBeUndefined()
+    expect(u.clientes.filter((x) => x.mes === OCT).map((x) => x.cliente).sort()).toEqual(['A', 'B'])
+    expect(u.clientes.find((x) => x.mes === OCT && x.cliente === 'A')!.margenEstimado).not.toBe(0.9)
+    expect(u.clientes.some((x) => x.mes === NOV && x.cliente === 'Z')).toBe(true)
+  })
+})
