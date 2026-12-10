@@ -171,7 +171,8 @@ export function gruposDelMes(mes: string, e: EntradaGerente, k: Omit<CostoMes, '
   if (k.tarjetaEmpresa || k.tarjetaBandeja) for (const l of (e.consumosGrupo ?? []).filter((x) => x.mes === mes)) sumar(l.grupo, l.sub, l.importe_c, l.grupo === 'sin_asignar' ? 'pendiente' : 'real', 'resúmenes de tarjeta')
   const abiertos = Array.from(g.values())
   const dif = r.estructura - suma(abiertos, (x) => x.importe)
-  if (Math.abs(dif) >= 100) abiertos.push({ grupo: 'sin_asignar', sub: 'Diferencia entre la estructura del resultado y sus egresos', importe: dif, nat: 'pendiente', fuente: 'conciliación' })
+  const fuenteEst = e.resultado.find((x) => x.mes === mes)?.estructura?.fuente ?? ''
+  if (Math.abs(dif) >= 100) abiertos.push({ grupo: 'sin_asignar', sub: 'Diferencia entre la estructura del resultado y sus egresos', importe: dif, nat: 'pendiente', fuente: fuenteEst ? `estructura tomada de: ${fuenteEst}` : 'conciliación' })
   out.push(...abiertos.filter((x) => Math.abs(x.importe) >= 1))
   return out
 }
