@@ -10,7 +10,8 @@
  * Sin alertas ni evaluaciones sobre gastos personales, socios, aguinaldo ni DReI: se
  * clasifican y se muestran como cualquier categoría (decisión del titular).
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { descargarExcel, hojasDeLaPagina, hojasGenerales } from '@/lib/finanzas/excel'
 import { Leyenda, api, cargarTablero, periodoPorDefecto, type Cuenta, type Destino, type Tablero } from './comun'
 import Resumen from './Resumen'
 import Flujo from './Flujo'
@@ -105,7 +106,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
         : !tablero ? <div className="card" style={{ padding: 12 }}>Cargando…</div>
         : <div style={{ display: 'grid', gap: 12, opacity: cargando ? 0.6 : 1, transition: 'opacity .2s' }}>
             {tablero.avisos.length > 0 && <div style={{ fontSize: 12, opacity: 0.75 }}>{tablero.avisos.join(' · ')}</div>}
-            <Analisis t={tablero} seccion={seccion} bandeja={estado.bandeja} ir={ir} />
+            <Analisis t={tablero} seccion={seccion} bandeja={estado.bandeja} ir={ir} titulo={menu.find(([k]) => k === seccion)?.[1] ?? seccion} />
           </div>)}
       {seccion === 'bandeja' && <Lista estadoFiltro="bandeja" alias={alias} onCambio={recargar} />}
       {seccion === 'movimientos' && <Lista key={drill ? JSON.stringify(drill) : 'libre'} alias={alias} onCambio={recargar} inicial={drill ?? undefined} />}
@@ -117,13 +118,33 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
 }
 
 /** Un solo cálculo económico para todas las pantallas: el tablero del gerente manda sobre el resultado heredado. */
-function Analisis({ t, seccion, bandeja, ir }: { t: Tablero; seccion: Seccion; bandeja: number; ir: (d: Destino) => void }) {
+function Analisis({ t, seccion, bandeja, ir, titulo }: { t: Tablero; seccion: Seccion; bandeja: number; ir: (d: Destino) => void; titulo: string }) {
   const ger = useGerenteDatos(t)
   const tu = useMemo(() => (ger.g ? unificarResultado(t, ger.g.calculos) : t), [t, ger.g])
+  const pagina = useRef<HTMLDivElement>(null)
+  const [bajando, setBajando] = useState(false)
+  const periodo = `${t.desde.slice(0, 7)}_a_${t.hasta.slice(0, 7)}`
+  const archivo = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').toLowerCase()
+  const bajar = async (general: boolean) => {
+    setBajando(true)
+    try {
+      if (general) {
+        const modelos = 'modelo' in tu ? Object.values((tu as typeof tu & { modelo: Record<string, import('@/lib/finanzas/modelo').ModeloMes> }).modelo) : []
+        await descargarExcel(`mis_finanzas_general_${periodo}.xlsx`, hojasGenerales(modelos, ger.g?.calculos ?? [], ger.datos?.tarifas ?? []))
+      } else if (pagina.current) {
+        await descargarExcel(`mis_finanzas_${archivo(titulo)}_${periodo}.xlsx`, hojasDeLaPagina(pagina.current, titulo))
+      }
+    } finally { setBajando(false) }
+  }
   if (ger.error) return <div className="card" style={{ padding: 12 }}>No se pudo calcular el modelo económico: {ger.error}</div>
   if (!ger.g) return <div className="card" style={{ padding: 12 }}>Calculando el modelo económico…</div>
   return (
     <GerenteCtx.Provider value={ger}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end' }}>
+        <button className="btn" disabled={bajando} onClick={() => bajar(false)} title="Cada tabla de esta página en una hoja, con los números como números">⬇ Excel de esta página</button>
+        <button className="btn" disabled={bajando} onClick={() => bajar(true)} title="Resultado por mes, costos por concepto con su respaldo, clientes por mes, aumentos acordados y pendientes, con importes exactos">⬇ Excel general de Mis finanzas</button>
+      </div>
+      <div ref={pagina} style={{ display: 'grid', gap: 12, minWidth: 0 }}>
       {seccion === 'resumen' && <Resumen t={tu} bandeja={bandeja} ir={ir} />}
       {seccion === 'horas' && <Gerente t={t} ir={ir} solo={['horas', 'composicion']} />}
       {seccion === 'rentabilidad' && <><Gerente t={t} ir={ir} solo={['margen', 'contribucion']} /><Clientes t={tu} /></>}
@@ -134,6 +155,7 @@ function Analisis({ t, seccion, bandeja, ir }: { t: Tablero; seccion: Seccion; b
       {seccion === 'resultado' && <Resultado t={tu} ir={ir} />}
       {seccion === 'clientes' && <Clientes t={tu} />}
       {seccion === 'simulador' && <Simulador t={t} />}
+      </div>
     </GerenteCtx.Provider>
   )
 }
