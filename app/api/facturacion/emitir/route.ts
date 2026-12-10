@@ -161,7 +161,9 @@ export async function POST(req: NextRequest) {
       consulta: (id, x) => rpc('fact_emision_consulta', { p_emision_id: id, p_encontrado: x.encontrado, p_respuesta: x.respuesta ?? {},
         p_cae: x.cae ?? null, p_cae_vto: x.caeVto ?? null, p_fecha: x.fecha ?? null, p_total_c: x.totalC ?? null, p_numero: x.numero }),
     }, { hoy, fechaEmision, condicionIva: cli?.condicion_iva ?? '', cbuFce: cbuFceDe(conf), plazoDias: kPlazo?.dias_vencimiento ?? null })
-    return responder({ ...r, emision_id: e.id }, r.estado === 'invalida' ? 400 : r.estado === 'en_curso' ? 409 : 200)
+    // 'invalida': se informa QUÉ la frena (antes la pantalla sólo mostraba "Error 400"). No se envió nada a ARCA.
+    const extra = r.estado === 'invalida' ? { error: `${r.errores.join(' ')} No se envió nada a ARCA.` } : {}
+    return responder({ ...r, ...extra, emision_id: e.id }, r.estado === 'invalida' ? 400 : r.estado === 'en_curso' ? 409 : 200)
   } catch (err: any) {
     // Falla al registrar el resultado: la solicitud quedó 'enviando' y la próxima vez se consulta.
     return responder({ estado: 'incierta', emision_id: e.id, error: err?.message ?? String(err) }, 502)
