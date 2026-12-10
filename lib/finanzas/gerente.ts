@@ -427,13 +427,16 @@ export interface HorasClienteMes { mes: string; cliente: string; horas: number; 
 /**
  * Horas cobradas con remito: los clientes que se cobran por horas × precio del remito (la factura es
  * una parte y el resto va en remito) no tienen aprobación de horas. Sus horas facturadas son lo cobrado
- * en el mes (factura + remito, neto) ÷ el precio de la hora del remito vigente.
+ * en el mes (factura + remito, neto) ÷ el precio de la hora del remito vigente (si el mes no tiene
+ * precio cargado, el del período más cercano).
  */
 export function horasDeRemitos(mes: string, e: Pick<EntradaGerente, 'ingresos' | 'preciosRemito'>): HoraFacturada[] {
   const medio = mes.slice(0, 8) + '15'
   const out: HoraFacturada[] = []
-  for (const pr of e.preciosRemito ?? []) {
-    if (pr.desde > medio || (pr.hasta && pr.hasta < medio) || !pr.precio_c) continue
+  const dist = (p: PrecioRemito) => (p.desde > medio ? Date.parse(p.desde) - Date.parse(medio) : p.hasta && p.hasta < medio ? Date.parse(medio) - Date.parse(p.hasta) : 0)
+  const clientes = Array.from(new Set((e.preciosRemito ?? []).filter((p) => p.precio_c > 0).map((p) => p.cliente)))
+  for (const cliente of clientes) {
+    const pr = (e.preciosRemito ?? []).filter((p) => p.cliente === cliente && p.precio_c > 0).sort((a, b) => dist(a) - dist(b))[0]
     const cobrado = suma(e.ingresos.filter((i) => i.mes === mes && i.cliente === pr.cliente), (i) => i.ingresos)
     if (cobrado > 0 && !out.some((x) => x.cliente === pr.cliente)) out.push({ mes, cliente: pr.cliente, horas: Math.round((cobrado / pr.precio_c) * 100) / 100 })
   }
@@ -447,7 +450,8 @@ export function horasPorCliente(e: Pick<EntradaGerente, 'meses' | 'mesEnCurso' |
     for (const t of e.turnos) if (t.mes === mes) porCli.set(t.cliente, (porCli.get(t.cliente) ?? 0) + t.horas)
     const aprobadas = e.horasFacturadas.filter((h) => h.mes === mes)
     // Las horas de remito se suman sólo para los clientes sin aprobación de horas en el mes (no se duplican).
-    const remitos = horasDeRemitos(mes, { ingresos: e.ingresos ?? [], preciosRemito: e.preciosRemito }).filter((r) => !aprobadas.some((a) => a.cliente === r.cliente))
+    // Y sólo en meses con horas aprobadas: un mes sin aprobaciones no tiene horas facturadas que completar.
+    const remitos = aprobadas.length ? horasDeRemitos(mes, { ingresos: e.ingresos ?? [], preciosRemito: e.preciosRemito }).filter((r) => !aprobadas.some((a) => a.cliente === r.cliente)) : []
     const fact = [...aprobadas, ...remitos]
     for (const f of fact) if (!porCli.has(f.cliente)) porCli.set(f.cliente, 0)
     for (const [cliente, horas] of Array.from(porCli)) {
