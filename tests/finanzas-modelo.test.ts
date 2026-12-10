@@ -5,6 +5,8 @@ import { calcularMes, totalesGrupo, type EntradaGerente } from '@/lib/finanzas/g
 import { equilibrioEmpresa, estructuraFija } from '@/lib/finanzas/contribucion'
 import { GRUPOS_COSTO, modeloDelMes, unificarResultado } from '@/lib/finanzas/modelo'
 import type { ClienteMes, MesResultado, Valor } from '@/lib/finanzas/tablero'
+import { sujetoDe, EMPRESA } from '@/lib/finanzas/composicion-hora'
+import { RUBROS } from '@/lib/finanzas/gerente'
 
 const OCT = '2026-10-01', NOV = '2026-11-01'
 const V = (v: number | null, nat: Valor['nat'] = 'real'): Valor => ({ v, nat, fuente: 'prueba' })
@@ -62,6 +64,12 @@ describe('modelo económico único', () => {
     const conPl = calcularMes(OCT, { ...e, reembolsos: [{ mes: OCT, importe_c: 9_000 }], gastosSupervisores: [{ mes: OCT, total_c: 4_000 }] } as any)!
     expect(conPl.costo.rubros.gastos_supervisores).toBe(4_000)
     expect(GRUPOS_COSTO.reduce((a, x) => a + totalesGrupo(sinPl.costo.grupos)[x.k], 0)).toBeCloseTo(sinPl.costo.costo)
+  })
+  it('composición de la hora: los rubros de la empresa y de cada cliente suman su costo total (la barra no duplica subtotales)', () => {
+    const emp = sujetoDe(c, EMPRESA)!
+    expect(RUBROS.reduce((a, r) => a + emp.rubros[r.k], 0)).toBeCloseTo(c.costo.costo)
+    expect(emp.ingresos).toBeCloseTo(c.costo.ingresos)
+    for (const x of c.clientes) { const s = sujetoDe(c, x.cliente)!; expect(RUBROS.reduce((a, r) => a + s.rubros[r.k], 0)).toBeCloseTo(x.costo) }
   })
   it('el rango del resultado provisional encierra al resultado', () => {
     expect(m.rango.min).toBeLessThanOrEqual(m.resultado)

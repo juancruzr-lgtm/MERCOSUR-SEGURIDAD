@@ -24,8 +24,8 @@ import Familia from './Familia'
 import { AltaCuenta, Importar, Lista, Parametros, Reglas } from './Operacion'
 import { mesesEntre } from '@/lib/finanzas/tablero'
 
-export type Seccion = 'resumen' | 'gerente' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
-const ANALISIS: Seccion[] = ['resumen', 'gerente', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador']
+export type Seccion = 'resumen' | 'horas' | 'rentabilidad' | 'gerente' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
+const ANALISIS: Seccion[] = ['resumen', 'horas', 'rentabilidad', 'gerente', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador']
 
 export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionInicial?: Seccion } = {}) {
   const [seccion, setSeccion] = useState<Seccion>(seccionInicial)
@@ -54,8 +54,12 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
   if (error) return <div className="card" style={{ padding: 16 }}>{error}</div>
   if (!estado) return <div className="card" style={{ padding: 16 }}>Cargando…</div>
   const alias = new Map(estado.cuentas.map((c) => [c.id, c.alias]))
+  // Análisis (mismo modelo económico) y, aparte, la carga y clasificación de datos.
   const menu: [Seccion, string][] = [
-    ['resumen', 'Resumen'], ['gerente', 'Tablero del gerente'], ['familia', 'Economía familiar'], ['gastos', 'Gastos'], ['flujo', 'Flujo de caja'], ['resultado', 'Resultado y costos'], ['clientes', 'Clientes'], ['simulador', 'Simulador de paritaria'],
+    ['resumen', 'Resumen económico'], ['resultado', 'Resultado y costos'], ['horas', 'Horas, precios y costos'], ['rentabilidad', 'Rentabilidad por cliente'], ['gastos', 'Gastos y estructura'],
+    ['familia', 'Economía familiar'], ['flujo', 'Caja y respaldo'], ['simulador', 'Simulaciones'], ['gerente', 'Tablero del gerente'],
+  ]
+  const menuDatos: [Seccion, string][] = [
     ['bandeja', `Pendientes (${estado.bandeja})`], ['movimientos', 'Movimientos'], ['importar', 'Importar'], ['reglas', 'Reglas'], ['parametros', 'Parámetros'],
   ]
   const analisis = ANALISIS.includes(seccion)
@@ -82,6 +86,10 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
       </div>
       <nav aria-label="Secciones de Mis finanzas" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2, flexWrap: 'wrap' }}>
         {menu.map(([k, t]) => <button key={k} className={seccion === k ? 'btn btn-primary' : 'btn'} aria-current={seccion === k ? 'page' : undefined} style={{ whiteSpace: 'nowrap' }} onClick={() => elegir(k)}>{t}</button>)}
+      </nav>
+      <nav aria-label="Importación, clasificación y pendientes" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2, flexWrap: 'wrap', alignItems: 'center' }}>
+        <span style={{ fontSize: 12, opacity: 0.7 }}>Importación, clasificación y pendientes:</span>
+        {menuDatos.map(([k, t]) => <button key={k} className={seccion === k ? 'btn btn-primary' : 'btn'} aria-current={seccion === k ? 'page' : undefined} style={{ whiteSpace: 'nowrap' }} onClick={() => elegir(k)}>{t}</button>)}
       </nav>
       {(analisis || seccion === 'parametros') && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -116,7 +124,9 @@ function Analisis({ t, seccion, bandeja, ir }: { t: Tablero; seccion: Seccion; b
   if (!ger.g) return <div className="card" style={{ padding: 12 }}>Calculando el modelo económico…</div>
   return (
     <GerenteCtx.Provider value={ger}>
-      {seccion === 'resumen' && <Resumen t={tu} bandeja={bandeja} />}
+      {seccion === 'resumen' && <Resumen t={tu} bandeja={bandeja} ir={ir} />}
+      {seccion === 'horas' && <Gerente t={t} ir={ir} solo={['horas', 'composicion']} />}
+      {seccion === 'rentabilidad' && <><Gerente t={t} ir={ir} solo={['margen', 'contribucion']} /><Clientes t={tu} /></>}
       {seccion === 'gerente' && <Gerente t={t} ir={ir} />}
       {seccion === 'familia' && <Familia t={t} />}
       {seccion === 'gastos' && <Gastos t={t} />}

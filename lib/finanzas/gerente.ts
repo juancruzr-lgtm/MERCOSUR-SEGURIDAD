@@ -532,6 +532,8 @@ export interface MargenCliente {
   modalidad: 'abono' | 'hora' | 'remito' | null
   /** Abono mensual vigente (neto de IVA), si corresponde. */
   abonoVigente: number | null
+  /** Precio contractual normal por hora sin IVA (tarifa vigente; en abonos, abono ÷ horas del mes). */
+  tarifaHora: number | null
   estimadoCon: IngresoMes['estimadoCon'] | null
 }
 
@@ -748,7 +750,7 @@ function corregirTarjeta(mes: string, e: EntradaGerente, estructura: number, apl
   }
 }
 
-type IngresoMes = { facturado: number; ajuste: number; aFacturar: number; ingresos: number; estimadoCon?: 'remito' | 'abono' | 'tarifa' | 'precio_anterior'; desvioTarifa?: number; modalidad?: 'abono' | 'hora' | 'remito'; abono?: number }
+type IngresoMes = { facturado: number; ajuste: number; aFacturar: number; ingresos: number; estimadoCon?: 'remito' | 'abono' | 'tarifa' | 'precio_anterior'; desvioTarifa?: number; modalidad?: 'abono' | 'hora' | 'remito'; abono?: number; tarifaHora?: number }
 
 /**
  * Abonos vigentes de un cliente en el mes, sin superponer: si hay abonos por sede (objetivo), reemplazan
@@ -789,7 +791,7 @@ function ingresosPorCliente(mes: string, e: Pick<EntradaGerente, 'ingresos' | 'a
     const pr = (e.preciosRemito ?? []).find((p) => p.cliente === cli && p.desde <= medio && (!p.hasta || p.hasta >= medio))
     if (pr) {
       const falta = Math.round(h * pr.precio_c) - (x?.ingresos ?? 0)
-      const y0 = get(cli); y0.modalidad = 'remito'
+      const y0 = get(cli); y0.modalidad = 'remito'; y0.tarifaHora = pr.precio_c
       if (falta > 0) { const y = get(cli); y.aFacturar += falta; y.ingresos += falta; y.estimadoCon = 'remito' }
       continue
     }
@@ -799,7 +801,7 @@ function ingresosPorCliente(mes: string, e: Pick<EntradaGerente, 'ingresos' | 'a
     // Facturado del mes contra la tarifa normal vigente: un desvío grande indica una factura de otro
     // período imputada a este mes, una tarifa de feriado o un adicional (no corrige: avisa).
     const valorAbono = suma(abono, (p) => p.precio_c)
-    if (abono.length) { const y = get(cli); y.modalidad = 'abono'; y.abono = valorAbono } else if (porHora.length) get(cli).modalidad = 'hora'
+    if (abono.length) { const y = get(cli); y.modalidad = 'abono'; y.abono = valorAbono; y.tarifaHora = valorAbono / h } else if (porHora.length) { const y = get(cli); y.modalidad = 'hora'; y.tarifaHora = suma(porHora, (p) => p.precio_c) / porHora.length }
     // Abono: lo facturado del mes debe coincidir con el abono vigente (si no, factura de otro período, ajuste o adicional).
     if (x?.facturado && abono.length && valorAbono) { const d = x.facturado / valorAbono - 1; if (Math.abs(d) > 0.05) x.desvioTarifa = d }
     if (x?.facturado && !abono.length && porHora.length) {
@@ -835,7 +837,7 @@ function armarMargen(mes: string, cliente: string, nat: Naturaleza, horas: numbe
     // Sin ingresos identificados no hay precio (no es cero): queda en la bandeja hasta conciliarlo.
     precioHora: horas && ingresos ? ingresos / horas : null, costoHora: horas ? costo / horas : null, margenHora: horas ? margen / horas : null,
     margen, margenPct: ingresos ? margen / ingresos : null,
-    modalidad: ing?.modalidad ?? null, abonoVigente: ing?.abono ?? null, estimadoCon: ing?.estimadoCon ?? null,
+    modalidad: ing?.modalidad ?? null, abonoVigente: ing?.abono ?? null, tarifaHora: ing?.tarifaHora ?? null, estimadoCon: ing?.estimadoCon ?? null,
   }
 }
 
