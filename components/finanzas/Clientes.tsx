@@ -9,7 +9,9 @@ const ROT_EST = 'estimado con el costo medio por hora'
 
 export default function Clientes({ t }: { t: Tablero }) {
   const mesesCon = Array.from(new Set(t.clientes.map((c) => c.mes))).sort()
-  const [mes, setMes] = useState(mesesCon[mesesCon.length - 1] ?? '')
+  // Por defecto, el último mes terminado que calcula el modelo económico (no el mes en curso).
+  const ultimoModelo = [...t.resultado].reverse().find((r) => r.modelo && mesesCon.includes(r.mes))?.mes
+  const [mes, setMes] = useState(ultimoModelo ?? mesesCon[mesesCon.length - 1] ?? '')
   if (!mesesCon.length) return <Tarjeta><Nota>No hay comprobantes ni remitos de clientes en el período.</Nota></Tarjeta>
   const m = mesesCon.includes(mes) ? mes : mesesCon[mesesCon.length - 1]
   const cs = t.clientes.filter((c) => c.mes === m)
