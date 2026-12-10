@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
       fetchPaginado<any>((a, b) => db.from('fact_contrato_objetivos').select('objetivo_id, desde, contrato_id').is('anulado_at', null).order('id').range(a, b)),
       fetchPaginado<any>((a, b) => db.from('fact_clientes').select('id, razon_social').order('id').range(a, b)),
       fetchPaginado<any>((a, b) => db.from('fact_contratos').select('id, cliente_id, dias_vencimiento, estado').order('id').range(a, b)),
-      opcional('los receptores de facturas sin cliente', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes').select('receptor_nombre').is('cliente_id', null).eq('ambiente', 'produccion').is('archivado_at', null).not('receptor_nombre', 'is', null).order('id').range(a, b))),
+      opcional('los receptores de facturas sin cliente', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes').select('receptor_nombre').is('cliente_id', null).eq('ambiente', 'produccion').not('receptor_nombre', 'is', null).order('id').range(a, b))),
       opcional('los alias de clientes', () => fetchPaginado<any>((a, b) => db.from('fact_cliente_alias').select('cliente_id, alias').is('anulado_at', null).order('id').range(a, b))),
     ])
     const nombreCli = new Map(clientes.map((x: any) => [x.id, x.razon_social as string]))
@@ -88,7 +88,7 @@ export async function GET(req: NextRequest) {
       opcional('las retenciones', () => fetchPaginado<any>((a, b) => db.from('fact_retenciones').select('cliente_id, fecha, importe_c')
         .is('anulado_at', null).gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
       opcional('la facturación', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes').select('cliente_id, receptor_nombre, tipo, fecha_emision, total_c')
-        .eq('ambiente', 'produccion').is('archivado_at', null).gte('fecha_emision', desde).lt('fecha_emision', finHasta).order('id').range(a, b))),
+        .eq('ambiente', 'produccion').gte('fecha_emision', desde).lt('fecha_emision', finHasta).order('id').range(a, b))),
       opcional('las tarifas por hora de remito', () => fetchPaginado<any>((a, b) => db.from('fact_tarifas').select('contrato_id, objetivo_id, concepto, precio, tratamiento_iva, alicuota_iva, vigencia_desde, vigencia_hasta')
         .in('concepto', ['hora_remito', 'hora', 'hora_diurna', 'hora_nocturna', 'abono']).order('id').range(a, b))),
       opcional('los ajustes de ingreso', () => fetchPaginado<any>((a, b) => db.from('fin_ingreso_ajuste').select('id, mes, cliente_id, importe_c, motivo')

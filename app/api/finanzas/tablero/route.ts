@@ -40,9 +40,10 @@ export async function GET(req: NextRequest) {
     const emisionDesde = new Date(Date.parse(desde) - 62 * 864e5).toISOString().slice(0, 10)
     const emisionHasta = new Date(Date.parse(finHasta) + 62 * 864e5).toISOString().slice(0, 10)
     const [comps, cargos, aprob, horasHist, periodos] = await Promise.all([
+      // Los comprobantes archivados (fuera del seguimiento de cobranzas) siguen siendo ingresos del período.
       opcional('la facturación', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes')
         .select('tipo, neto_c, total_c, servicio_desde, servicio_hasta, fecha_emision, prefactura_id, fact_clientes(razon_social), receptor_nombre')
-        .eq('ambiente', 'produccion').is('archivado_at', null).gte('fecha_emision', emisionDesde).lt('fecha_emision', emisionHasta).order('id').range(a, b))),
+        .eq('ambiente', 'produccion').gte('fecha_emision', emisionDesde).lt('fecha_emision', emisionHasta).order('id').range(a, b))),
       opcional('los remitos', () => fetchPaginado<any>((a, b) => db.from('fact_cargos').select('fecha, periodo, importe_c, fact_clientes(razon_social)')
         .is('anulado_at', null).gte('fecha', emisionDesde).lt('fecha', emisionHasta).order('id').range(a, b))),
       opcional('las horas aprobadas', () => fetchPaginado<any>((a, b) => db.from('fact_horas_aprobaciones')
