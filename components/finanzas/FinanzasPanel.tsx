@@ -27,9 +27,10 @@ import { mesesEntre } from '@/lib/finanzas/tablero'
 import { COMPARACIONES } from '@/lib/finanzas/indicadores'
 import { ProveedorPanel } from './PanelLateral'
 import CostoHoraCliente from './CostoHoraCliente'
+import Impuestos from './Impuestos'
 
-export type Seccion = 'cierre' | 'resumen' | 'horas' | 'rentabilidad' | 'gerente' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
-const ANALISIS: Seccion[] = ['cierre', 'resumen', 'horas', 'rentabilidad', 'gerente', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador']
+export type Seccion = 'cierre' | 'resumen' | 'horas' | 'rentabilidad' | 'gerente' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'impuestos' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
+const ANALISIS: Seccion[] = ['cierre', 'resumen', 'horas', 'rentabilidad', 'gerente', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador', 'impuestos']
 const TODAS: Seccion[] = [...ANALISIS, 'bandeja', 'movimientos', 'importar', 'reglas', 'parametros']
 /** Vista y mes en la dirección de la página (`&vista=…&mes=…`): «Atrás» vuelve a la vista anterior y el enlace se puede guardar. */
 const deUrl = () => {
@@ -94,7 +95,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
   // Análisis (mismo modelo económico) y, aparte, la carga y clasificación de datos.
   const menu: [Seccion, string][] = [
     ['resumen', 'Resumen económico'], ['resultado', 'Resultado y costos'], ['horas', 'Horas, precios y costos'], ['rentabilidad', 'Rentabilidad por cliente'], ['gastos', 'Gastos y estructura'],
-    ['familia', 'Economía familiar'], ['flujo', 'Caja y respaldo'], ['simulador', 'Simulaciones'], ['gerente', 'Tablero del gerente'],
+    ['familia', 'Economía familiar'], ['flujo', 'Caja y respaldo'], ['impuestos', 'Impuestos'], ['simulador', 'Simulaciones'], ['gerente', 'Tablero del gerente'],
   ]
   const accesos: [Seccion, string, boolean][] = [
     ['cierre', `✅ Cierre del mes${estado.bandeja ? ` (${estado.bandeja} sin clasificar)` : ''}`, seccion === 'cierre' || seccion === 'bandeja'],
@@ -231,6 +232,7 @@ function Analisis({ t: tNuevo, seccion, bandeja, ir, irPendientes, pestana, titu
       {seccion === 'resultado' && <Resultado t={tu} ir={ir} />}
       {seccion === 'clientes' && <Clientes t={tu} />}
       {seccion === 'simulador' && <Simulador t={t} />}
+      {seccion === 'impuestos' && <Impuestos />}
       </div>
       </ProveedorPanel>
     </GerenteCtx.Provider>
