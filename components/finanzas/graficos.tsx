@@ -161,6 +161,15 @@ export function Grafico({ pregunta, subtitulo, tabla, leyenda, alto = 240, minAn
   )
 }
 
+/**
+ * Margen izquierdo del eje vertical según el importe más largo de sus marcas (antes era fijo: 62 px cortaba
+ * importes como «$ 12.345.678»). Con tope en el 30 % del ancho para que el gráfico no pierda lugar.
+ */
+export function margenEje(ticks: number[], fmt: (v: number) => string, ancho: number): number {
+  const largo = Math.max(...ticks.map((t) => fmt(t).length), 1)
+  return Math.round(Math.min(Math.max(44, largo * F * 0.6 + 12), Math.max(44, ancho * 0.3)))
+}
+
 function EjeY({ ticks, y, x0, x1, fmt }: { ticks: number[]; y: (v: number) => number; x0: number; x1: number; fmt: (v: number) => string }) {
   return (
     <g aria-hidden>
@@ -191,7 +200,7 @@ export function ColumnasConLinea({ pregunta, subtitulo, puntos, nombreColumna, n
   return (
     <Grafico pregunta={pregunta} subtitulo={subtitulo} tabla={tabla} leyenda={leyenda} alto={250} minAncho={puntos.length * 34 + 70}>
       {(w, h, mostrar, id) => {
-        const m = { l: 62, r: 10, t: 12, b: 38 }
+        const m = { l: margenEje(ticks, fmt, w), r: 10, t: 12, b: 38 }
         const y = escala(ticks[0], ticks[ticks.length - 1], h - m.b, m.t)
         const banda = (w - m.l - m.r) / Math.max(1, puntos.length)
         const bw = Math.min(24, banda * 0.6)
@@ -240,7 +249,7 @@ export function ColumnasAgrupadas({ pregunta, subtitulo, series, nombrePunto, gr
     <Grafico pregunta={pregunta} subtitulo={subtitulo} tabla={tabla} alto={250} minAncho={grupos.length * (series.length * 16 + 14) + 70}
       leyenda={[...series, ...(nombrePunto ? [{ nombre: nombrePunto, color: C.aqua, tipo: 'punto' as const }] : [])]}>
       {(w, h, mostrar, id) => {
-        const m = { l: 62, r: 10, t: 12, b: 24 }
+        const m = { l: margenEje(ticks, fmt, w), r: 10, t: 12, b: 24 }
         const y = escala(ticks[0], ticks[ticks.length - 1], h - m.b, m.t)
         const banda = (w - m.l - m.r) / Math.max(1, grupos.length)
         const bw = Math.min(24, (banda * 0.75) / series.length - 2)
@@ -303,7 +312,9 @@ export function BarrasH({ pregunta, subtitulo, filas, tabla, fmt = mpesos, refer
     <Grafico pregunta={pregunta} subtitulo={subtitulo} tabla={tabla} alto={Math.max(60, alto)}>
       {(w, h, mostrar, id) => {
         const et = Math.min(anchoEtiqueta, w * 0.38)
-        const m = { l: et + 8, r: 64, t: referencias?.length ? 16 : 4, b: 22 }
+        // Lugar a la derecha para el importe escrito al final de cada barra (antes fijo: cortaba importes largos).
+        const largo = Math.max(...filas.map((f) => (f.valor.v == null ? 5 : fmt(f.valor.v).length + (f.marcaTexto ? f.marcaTexto.length + 1 : 0))), 4)
+        const m = { l: et + 8, r: Math.round(Math.min(Math.max(64, largo * F * 0.6 + 10), w * 0.3)), t: referencias?.length ? 16 : 4, b: 22 }
         const x = escala(ticks[0], ticks[ticks.length - 1], m.l, w - m.r)
         const bh = Math.min(18, alturaFila - 6)
         return <>
@@ -358,7 +369,7 @@ export function Cascada({ pregunta, subtitulo, pasos, tabla, fmt = mpesos }: { p
     <Grafico pregunta={pregunta} subtitulo={subtitulo} tabla={tabla} alto={270} minAncho={pasos.length * 52 + 70}
       leyenda={[{ nombre: 'Ingresos', color: C.azul }, { nombre: 'Costo', color: C.naranja }, { nombre: 'Resultado', color: C.aqua }]}>
       {(w, h, mostrar, id) => {
-        const m = { l: 62, r: 10, t: 16, b: 40 }
+        const m = { l: margenEje(ticks, fmt, w), r: 10, t: 16, b: 40 }
         const y = escala(ticks[0], ticks[ticks.length - 1], h - m.b, m.t)
         const banda = (w - m.l - m.r) / Math.max(1, pasos.length)
         const bw = Math.min(24, banda * 0.6)
@@ -400,7 +411,7 @@ export function Lineas({ pregunta, subtitulo, x, series, tabla, fmt }: { pregunt
   return (
     <Grafico pregunta={pregunta} subtitulo={subtitulo} tabla={tabla} alto={240} minAncho={x.length * 30 + 70} leyenda={series.map((s) => ({ nombre: s.nombre, color: s.color, tipo: 'linea' as const }))}>
       {(w, h, mostrar) => {
-        const m = { l: 62, r: 14, t: 12, b: 24 }
+        const m = { l: margenEje(ticks, fmt, w), r: 14, t: 12, b: 24 }
         const y = escala(ticks[0], ticks[ticks.length - 1], h - m.b, m.t)
         const banda = (w - m.l - m.r) / Math.max(1, x.length)
         const cx = (i: number) => m.l + banda * i + banda / 2
