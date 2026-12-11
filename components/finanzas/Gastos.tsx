@@ -12,6 +12,7 @@ import { Clasificador } from './Operacion'
 import { useGerente } from './Gerente'
 import { RUBROS, auditoriaCosto, precioEquilibrio } from '@/lib/finanzas/gerente'
 import AuditoriaCosto, { type FocoAuditoria } from './AuditoriaCosto'
+import { usePanel } from './PanelLateral'
 import {
   RUBROS_GASTO, arbol, nombreRubro, personalesPorSocio, posiblesDuplicados, resumenPorMes, variaciones,
   type Clase, type LineaGasto, type Nodo, type RubroGasto,
@@ -106,7 +107,7 @@ export default function Gastos({ t }: { t: Tablero }) {
           tabla={{ columnas: ['Mes', 'Empresa', 'Habituales', 'Extraordinarios', 'Pendientes', '% de ingresos'], filas: meses.map((m) => [mesLargo(m), mpesos(rm(m).empresa), mpesos(rm(m).habitual), mpesos(rm(m).extraordinario), mpesos(rm(m).pendiente), pct(ingresos(m) ? rm(m).empresa / ingresos(m)! : null)]) }} />
       </Tarjeta>
 
-      <Rubros meses={meses} mes={mes} anterior={anterior} previos={previos} rm={rm} ingresos={ingresos} horas={horas} lineas={datos.lineas} />
+      <Rubros meses={meses} mes={mes} anterior={anterior} previos={previos} rm={rm} ingresos={ingresos} horas={horas} lineas={datos.lineas} onCambio={recargar} />
       <Desglose lineas={datos.lineas} meses={meses} mes={mes} onCambio={recargar} />
       <Variaciones lineas={datos.lineas} mes={mes} anterior={anterior} previos={previos} />
       <PagadoVsPeriodo meses={meses} rm={rm} />
@@ -119,7 +120,7 @@ export default function Gastos({ t }: { t: Tablero }) {
 }
 
 type RM = ReturnType<typeof resumenPorMes>[number]
-function Rubros({ meses, mes, anterior, previos, rm, ingresos, horas, lineas }: { meses: string[]; mes: string; anterior?: string; previos: string[]; rm: (m: string) => RM; ingresos: (m: string) => number | null; horas: (m: string) => number | null; lineas: LineaGasto[] }) {
+function Rubros({ meses, mes, anterior, previos, rm, ingresos, horas, lineas, onCambio }: { meses: string[]; mes: string; anterior?: string; previos: string[]; rm: (m: string) => RM; ingresos: (m: string) => number | null; horas: (m: string) => number | null; onCambio: () => void; lineas: LineaGasto[] }) {
   const prom = (k: RubroGasto) => (previos.length ? previos.reduce((a, m) => a + rm(m).porRubro[k], 0) / previos.length : 0)
   const activos = RUBROS_GASTO.filter((r) => meses.some((m) => rm(m).porRubro[r.k]) || prom(r.k))
   const sub = (k: RubroGasto) => {
@@ -129,11 +130,13 @@ function Rubros({ meses, mes, anterior, previos, rm, ingresos, horas, lineas }: 
     return Array.from(g).sort((a, b) => b[1] - a[1]).slice(0, 5)
   }
   const ing = ingresos(mes), h = horas(mes)
+  const panel = usePanel()
+  const abrirRubro = (r: { k: RubroGasto; t: string }) => panel?.abrir(`${r.t} · ${mesLargo(mes)}`, <Desglose lineas={lineas} meses={meses} mes={mes} onCambio={onCambio} inicial={{ camino: [r.k] }} />)
   return (
     <>
       <Tarjeta>
         <Torta pregunta={`¿En qué se fueron los ${mpesos(rm(mes).empresa)} de ${mesLargo(mes)}?`} subtitulo="Gastos de la empresa confirmados, por rubro. Supervisión y administración se pagan con los haberes: su costo del período está más abajo."
-          porciones={activos.map((r) => ({ etiqueta: r.t, valor: rm(mes).porRubro[r.k], tip: { titulo: r.t, filas: [{ etiqueta: 'mes', valor: mpesos(rm(mes).porRubro[r.k]) }, ...sub(r.k).map(([c, v]) => ({ etiqueta: c.toLowerCase(), valor: mpesos(v) }))] } }))}
+          porciones={activos.map((r) => ({ etiqueta: r.t, valor: rm(mes).porRubro[r.k], tip: { titulo: r.t, alTocar: panel ? () => abrirRubro(r) : undefined, filas: [{ etiqueta: 'mes', valor: mpesos(rm(mes).porRubro[r.k]) }, ...sub(r.k).map(([c, v]) => ({ etiqueta: c.toLowerCase(), valor: mpesos(v) }))] } }))}
           tabla={{ columnas: ['Rubro', mesCorto(mes), anterior ? mesCorto(anterior) : 'Anterior', 'Promedio', 'Diferencia con el promedio', '% de ingresos', 'Por hora vendida'],
             filas: activos.map((r) => { const v = rm(mes).porRubro[r.k], p = prom(r.k); return [r.t, mpesos(v), anterior ? mpesos(rm(anterior).porRubro[r.k]) : '—', mpesos(p), `${mpesos(v - p)} (${pct(varPct(v, p))})`, pct(ing ? v / ing : null), h ? pesos0(v / h) : '—'] }) }} />
       </Tarjeta>
@@ -149,13 +152,15 @@ function Rubros({ meses, mes, anterior, previos, rm, ingresos, horas, lineas }: 
 }
 
 /** Total → rubro → categoría → subcategoría → proveedor → movimientos o consumos, con reclasificación. */
-function Desglose({ lineas, meses, mes, onCambio }: { lineas: LineaGasto[]; meses: string[]; mes: string; onCambio: () => void }) {
+export function Desglose({ lineas, meses, mes, onCambio, inicial }: { lineas: LineaGasto[]; meses: string[]; mes: string; onCambio: () => void
+  /** Nivel inicial (p. ej. al abrirlo desde un gráfico): camino rubro › categoría…, clase y una categoría fija. */
+  inicial?: { camino?: string[]; clase?: Clase | 'todo'; categoria?: string } }) {
   const [alcance, setAlcance] = useState<'mes' | 'periodo'>('mes')
-  const [clase, setClase] = useState<Clase | 'todo'>('empresa')
-  const [camino, setCamino] = useState<string[]>([])
+  const [clase, setClase] = useState<Clase | 'todo'>(inicial?.clase ?? 'empresa')
+  const [camino, setCamino] = useState<string[]>(inicial?.camino ?? [])
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [msg, setMsg] = useState<string | null>(null)
-  const xs = useMemo(() => lineas.filter((l) => (alcance === 'mes' ? l.mes === mes : meses.includes(l.mes)) && (clase === 'todo' || l.clase === clase)), [lineas, alcance, mes, meses, clase])
+  const xs = useMemo(() => lineas.filter((l) => (alcance === 'mes' ? l.mes === mes : meses.includes(l.mes)) && (clase === 'todo' || l.clase === clase) && (!inicial?.categoria || l.categoria === inicial.categoria)), [lineas, alcance, mes, meses, clase, inicial?.categoria])
   const raiz = useMemo(() => arbol(xs), [xs])
   const ruta: Nodo[] = [raiz]
   for (const k of camino) { const h = ruta[ruta.length - 1].hijos.find((x) => x.clave === k); if (!h) break; ruta.push(h) }
@@ -186,7 +191,7 @@ function Desglose({ lineas, meses, mes, onCambio }: { lineas: LineaGasto[]; mese
 
   return (
     <Tarjeta>
-      <b>Desglose hasta el movimiento original</b>
+      <b>Desglose hasta el movimiento original{inicial?.categoria ? ` · ${inicial.categoria}` : ''}</b>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 13 }}>
         <select value={alcance} onChange={(e) => reiniciar(() => setAlcance(e.target.value as any))}><option value="mes">{mesLargo(mes)}</option><option value="periodo">Todo el período</option></select>
         <select value={clase} onChange={(e) => reiniciar(() => setClase(e.target.value as any))}>{CLASES.map(([k, txt]) => <option key={k} value={k}>{txt}</option>)}</select>
@@ -225,6 +230,24 @@ function Desglose({ lineas, meses, mes, onCambio }: { lineas: LineaGasto[]; mese
       </details>
     </Tarjeta>
   )
+}
+
+/** Desglose de los gastos pagados de un mes, cargado por su cuenta: para abrirlo en el panel lateral desde cualquier pantalla. */
+export function DesgloseGastos({ mes, inicial }: { mes: string; inicial?: { camino?: string[]; clase?: Clase | 'todo'; categoria?: string } }) {
+  const [lineas, setLineas] = useState<LineaGasto[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [version, setVersion] = useState(0)
+  useEffect(() => {
+    let vivo = true
+    api<Datos>(`gastos?desde=${mes.slice(0, 7)}&hasta=${mes.slice(0, 7)}`).then((d) => { if (vivo) setLineas(d.lineas) }).catch((e) => { if (vivo) setError(e.message) })
+    return () => { vivo = false }
+  }, [mes, version])
+  if (error) return <Nota>{error}</Nota>
+  if (!lineas) return <Nota>Cargando los movimientos de {mesLargo(mes)}…</Nota>
+  return <>
+    <Desglose lineas={lineas} meses={[mes]} mes={mes} onCambio={() => setVersion((v) => v + 1)} inicial={inicial} />
+    <Nota>Gastos pagados (caja, por mes de pago). Si reclasificás algo acá, las cifras del modelo se actualizan al recargar la pantalla.</Nota>
+  </>
 }
 
 function Variaciones({ lineas, mes, anterior, previos }: { lineas: LineaGasto[]; mes: string; anterior?: string; previos: string[] }) {

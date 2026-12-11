@@ -98,7 +98,10 @@ describe('Mis finanzas — interfaz', () => {
     expect(s).toContain('excluye 1 mes(es) parciales')
     expect(s).toMatch(/M\$/)
     expect(s.match(/Ver tabla/g)?.length).toBe(3)
-    expect(s).toContain('¿Cuánta caja generó la operación cada mes?')
+    // Los gráficos principales van en pestañas (uno a la vez): por defecto, la evolución.
+    expect(s).toContain('Gráficos principales')
+    expect(s).toContain('¿Los ingresos cubrieron el costo total?')
+    for (const p of ['Costo por hora', 'Gastos y estructura', 'Caja y respaldo', 'Economía familiar']) expect(s).toContain(p)
   })
 
   it('Flujo: fuente de cada mes (extractos, histórico, parcial) y lo no operativo aparte', () => {
