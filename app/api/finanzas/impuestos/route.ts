@@ -4,6 +4,8 @@
 //   POST → importa un Libro IVA Digital (.zip de ARCA). El original queda cifrado en el bucket
 //          privado; los CUIT se guardan como HMAC y las denominaciones cifradas. Idempotente por
 //          archivo (sha256) y bloqueante si los comprobantes no suman lo que dice el XML.
+//          Con tipo=ddjj importa la declaración jurada de IVA (PDF de ARCA; el texto lo extrae el
+//          navegador): sólo se guarda si la determinación y la posición mensual cierran al centavo.
 // No modifica facturación, cobranzas ni movimientos: sólo los lee para vincular e informar.
 import type { NextRequest } from 'next/server'
 import { createHash } from 'node:crypto'
@@ -12,6 +14,7 @@ import { cifrador } from '@/lib/finanzas/servidor'
 import { cifrarBytes, SinClave } from '@/lib/finanzas/cifrado'
 import { leerLibroIva } from '@/lib/finanzas/libro-iva'
 import { leerZip } from '@/lib/finanzas/zip'
+import { leerDdjjIva } from '@/lib/finanzas/ddjj'
 import { fetchPaginado } from '@/lib/fetch-paginado'
 
 export const runtime = 'nodejs'
@@ -36,7 +39,7 @@ export async function GET(req: NextRequest) {
     ])
     for (const r of [libros, conceptos, declaraciones, cancelaciones]) if (r.error) return errorBase(r.error)
     // Totales de ventas por libro (neto e IVA, con el signo de ARCA) para el % de la facturación.
-    const todos = await fetchPaginado<any>((a, b) => db.from('fin_iva_comprobantes').select('libro_id, libro, neto_c, iva_c, credito_computable_c, perc_iva_c, no_gravado_c, exento_c, fact_comprobante_id').order('id').range(a, b))
+    const todos = await fetchPaginado<any>((a, b) => db.from('fin_iva_comprobantes').select('id, libro_id, libro, fecha, cuit_hmac, total_c, neto_c, iva_c, credito_computable_c, perc_iva_c, no_gravado_c, exento_c, fact_comprobante_id').order('id').range(a, b))
     const ventas = todos.filter((v: any) => v.libro === 'ventas')
     const porLibro: Record<string, { neto_c: number; iva_c: number; otros_c: number; n: number; vinculadas: number }> = {}
     for (const v of ventas) {
@@ -51,6 +54,16 @@ export async function GET(req: NextRequest) {
       const iva = Number(x.iva_c), comp = Number(x.credito_computable_c ?? 0)
       if (x.libro === 'ventas') { if (iva > 0) t.iva_facturas_c += iva; else t.nc_emitidas_c -= iva }
       else { if (comp > 0) t.iva_compras_c += comp; if (iva < 0) t.nc_recibidas_c -= iva; t.percepciones_c += Number(x.perc_iva_c) }
+    }
+    // ¿La compra tiene un pago registrado en Mis finanzas? (banco o cheque al mismo CUIT, o el mismo
+    // importe en el banco o la tarjeta en fechas cercanas). Sólo informa: no crea gastos ni pareos.
+    const pagoDe = await registroDeCompras(db, todos.filter((x: any) => x.libro === 'compras'))
+    const registro: Record<string, { registradas_c: number; registradas_n: number; sin_registro_c: number; sin_registro_n: number }> = {}
+    for (const x of todos) {
+      if (x.libro !== 'compras') continue
+      const t = (registro[x.libro_id] ??= { registradas_c: 0, registradas_n: 0, sin_registro_c: 0, sin_registro_n: 0 })
+      const comp = Number(x.credito_computable_c ?? 0)
+      if (pagoDe.get(x.id)) { t.registradas_c += comp; t.registradas_n++ } else { t.sin_registro_c += comp; t.sin_registro_n++ }
     }
     // Retenciones de IVA sufridas (cargadas en Facturación), por la fecha de la retención. Sólo lectura.
     let retenciones: { id: string; fecha: string; importe_c: number }[] = []
@@ -79,26 +92,54 @@ export async function GET(req: NextRequest) {
         let k: ReturnType<typeof cifrador> | null = null
         try { k = cifrador() } catch { k = null }
         const filas = await fetchPaginado<any>((a, b) => db.from('fin_iva_comprobantes').select('id, libro, n, fecha, tipo, punto_venta, numero, contraparte_cifrada, neto_c, iva_c, credito_computable_c, perc_iva_c, total_c, fact_comprobante_id').eq('libro_id', vig.id).order('libro').order('n').range(a, b))
-        comprobantes = filas.map(({ contraparte_cifrada, ...f }: any) => ({ ...f, contraparte: contraparte_cifrada && k ? k.descifrar(contraparte_cifrada) : null }))
+        comprobantes = filas.map(({ contraparte_cifrada, ...f }: any) => ({ ...f, pago: f.libro === 'compras' ? pagoDe.get(f.id) ?? null : null, contraparte: contraparte_cifrada && k ? k.descifrar(contraparte_cifrada) : null }))
       }
     }
     return responder({ libros: libros.data, conceptos: conceptos.data, declaraciones: declaraciones.data, cancelaciones: cancelaciones.data,
-      ventas_por_libro: porLibro, desglose, retenciones, retenciones_disponibles: !ret.error, diferencias_facturacion: diferencias, pagos_arca: veps ?? [], comprobantes })
+      ventas_por_libro: porLibro, desglose, registro, retenciones, retenciones_disponibles: !ret.error, diferencias_facturacion: diferencias, pagos_arca: veps ?? [], comprobantes })
   } catch (e: any) { return errorBase(e) }
 }
 
+/** Para cada compra del libro: 'banco' | 'cheque' | 'tarjeta' si hay un pago registrado que la explique. */
+async function registroDeCompras(db: any, compras: any[]): Promise<Map<string, 'banco' | 'cheque' | 'tarjeta'>> {
+  const out = new Map<string, 'banco' | 'cheque' | 'tarjeta'>()
+  if (!compras.length) return out
+  const desde = compras.reduce((a, x) => (x.fecha < a ? x.fecha : a), compras[0].fecha)
+  const menos = (f: string, d: number) => new Date(Date.parse(f) - d * 864e5).toISOString().slice(0, 10)
+  const [movs, cheques, tarjeta] = await Promise.all([
+    fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('fecha, importe_c, cuit_hmac').lt('importe_c', 0).order('id').range(a, b)),
+    fetchPaginado<any>((a, b) => db.from('fin_cheques').select('cuit_hmac').eq('sentido', 'emitido').not('cuit_hmac', 'is', null).order('id').range(a, b)),
+    fetchPaginado<any>((a, b) => db.from('fin_tarjeta_consumos').select('fecha, ars_c').gte('fecha', menos(desde, 10)).order('id').range(a, b)),
+  ])
+  const cuitBanco = new Set(movs.filter((m) => m.cuit_hmac).map((m) => m.cuit_hmac))
+  const cuitCheque = new Set(cheques.map((c) => c.cuit_hmac))
+  const porImporte = (filas: any[], campo: string) => { const m = new Map<number, string[]>(); for (const x of filas) { const v = Math.abs(Number(x[campo])); (m.get(v) ?? m.set(v, []).get(v)!).push(x.fecha) } return m }
+  const banco = porImporte(movs, 'importe_c'), tarj = porImporte(tarjeta, 'ars_c')
+  const cerca = (fechas: string[] | undefined, f: string, antes: number, despues: number) => (fechas ?? []).some((x) => x >= menos(f, antes) && x <= menos(f, -despues))
+  for (const c of compras) {
+    const total = Math.abs(Number(c.total_c))
+    if (c.cuit_hmac && cuitBanco.has(c.cuit_hmac)) out.set(c.id, 'banco')
+    else if (c.cuit_hmac && cuitCheque.has(c.cuit_hmac)) out.set(c.id, 'cheque')
+    else if (cerca(banco.get(total), c.fecha, 15, 75)) out.set(c.id, 'banco')
+    else if (cerca(tarj.get(total), c.fecha, 5, 5)) out.set(c.id, 'tarjeta')
+  }
+  return out
+}
+
 export async function POST(req: NextRequest) {
-  const c = await clienteTitular(req, 'importar_libro_iva')
+  const form = await req.formData().catch(() => null)
+  const esDdjj = form?.get('tipo') === 'ddjj'
+  const c = await clienteTitular(req, esDdjj ? 'importar_ddjj' : 'importar_libro_iva')
   if ('respuesta' in c) return c.respuesta
   const { db } = c
   let k
   try { k = cifrador() } catch (e) { return responder({ error: e instanceof SinClave ? e.message : 'Clave de cifrado inválida' }, 503) }
-  const form = await req.formData().catch(() => null)
   const archivo = form?.get('archivo')
   if (!(archivo instanceof File)) return responder({ error: 'Falta el archivo' }, 400)
   if (archivo.size > 20 * 1024 * 1024) return responder({ error: 'El archivo supera 20 MB' }, 400)
   const bytes = new Uint8Array(await archivo.arrayBuffer())
   const sha = createHash('sha256').update(bytes).digest('hex')
+  if (esDdjj) return importarDdjj(db, k, archivo.name, bytes, sha, String(form?.get('texto') ?? ''))
 
   let lectura
   try {
@@ -131,4 +172,34 @@ export async function POST(req: NextRequest) {
   return responder({ importacion_id: impId, periodo: lectura.cabecera.periodo, secuencia: lectura.cabecera.secuencia, comprobantes: data.comprobantes,
     ventas_vinculadas: data.ventas_vinculadas, diferencias_facturacion: (data.diferencias_facturacion ?? []).length,
     debito_c: lectura.control.debito_c, credito_c: lectura.control.credito_c, repetidos: lectura.control.repetidos })
+}
+
+/** Declaración jurada de IVA: idempotente por archivo; una rectificativa se suma como secuencia nueva. */
+async function importarDdjj(db: any, k: ReturnType<typeof cifrador>, nombre: string, bytes: Uint8Array, sha: string, texto: string) {
+  if (!texto) return responder({ error: 'No llegó el texto del PDF (lo extrae el navegador)' }, 400)
+  const l = leerDdjjIva(texto)
+  if (!l.cabecera) return responder({ error: 'La declaración no pasó los controles de lectura: no se importó nada', errores: l.errores }, 400)
+  const cab = l.cabecera
+  let impId: string
+  const ins = await db.from('fin_importaciones').insert({ tipo: 'ddjj', formato: 'pdf', sha256: sha, nombre_cifrado: k.cifrar(nombre), leidos: l.conceptos.length,
+    controles: { impuesto: cab.impuesto, periodo: cab.periodo, secuencia: cab.secuencia, cuadra: true } }).select('id').single()
+  if (ins.error?.code === '23505') {
+    const ya = await db.from('fin_importaciones').select('id').eq('tipo', 'ddjj').eq('sha256', sha).single()
+    if (ya.error) return errorBase(ya.error)
+    impId = ya.data.id
+  } else if (ins.error) return errorBase(ins.error)
+  else {
+    impId = ins.data.id
+    const ruta = `importaciones/${impId}.bin`
+    const subida = await db.storage.from('finanzas-privado').upload(ruta, cifrarBytes(bytes), { contentType: 'application/octet-stream', upsert: false })
+    if (!subida.error) await db.from('fin_importaciones').update({ archivo_path: ruta }).eq('id', impId)
+  }
+  const { data, error } = await db.rpc('fin_impuesto_declaracion_guardar', { p_importacion_id: impId, p_ddjj: cab, p_conceptos: l.conceptos })
+  if (error) { const m = mensaje(error); return m ? responder({ error: m }, 400) : errorBase(error) }
+  // Cotejo informativo con el Libro IVA vigente del mismo período (no bloquea: la DDJJ es la real).
+  const v = Object.fromEntries(l.conceptos.map((x) => [x.concepto, x.importe_c]))
+  const { data: lib } = await db.from('fin_iva_libros').select('debito_fiscal_c, credito_fiscal_c, secuencia').eq('periodo', cab.periodo).order('secuencia', { ascending: false }).limit(1)
+  const libro = lib?.[0]
+  const coincideLibro = libro ? Number(libro.debito_fiscal_c) === v.debito_fiscal && Number(libro.credito_fiscal_c) === v.credito_fiscal : null
+  return responder({ ddjj: true, declaracion_id: data.declaracion_id, ya_cargada: data.ya_cargada, periodo: cab.periodo, secuencia: cab.secuencia, coincide_libro: coincideLibro })
 }
