@@ -80,7 +80,10 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
         + '.fin-panel .btn-primary:hover:not(:disabled){background:#1d4ed8;border-color:#60a5fa}'
         + '.fin-panel .btn[aria-pressed=true]{background:#1e3a8a;border-color:#3b82f6}'
         + '.fin-panel .btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}'
-        + '.fin-panel input[type=file]::file-selector-button{margin-right:8px}'}</style>
+        + '.fin-panel input[type=file]::file-selector-button{margin-right:8px}'
+        // Legibilidad: tablas y notas con letra de 14 px como mínimo (los tamaños chicos en línea se agrandan).
+        + '.fin-panel{font-size:15px}.fin-panel table{font-size:14px!important}.fin-panel th,.fin-panel td{padding:5px 8px}'
+        + '.fin-panel [style*="font-size: 10px"],.fin-panel [style*="font-size: 11px"],.fin-panel [style*="font-size: 12px"]{font-size:13.5px!important}'}</style>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0 }}>🔒 Mis finanzas</h2>
         <span style={{ fontSize: 12, opacity: 0.7 }}>Sólo vos lo ves. Cada apertura queda registrada.</span>

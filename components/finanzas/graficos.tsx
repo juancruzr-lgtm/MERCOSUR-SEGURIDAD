@@ -14,7 +14,7 @@ export type Tip = { titulo: string; filas: { etiqueta: string; valor: string; na
 type Mostrar = (t: Tip) => Partial<SVGProps<SVGElement>>
 export type Tabla = { columnas: string[]; filas: ReactNode[][] }
 
-const F = 11 // tamaño de letra de ejes y rótulos
+const F = 13 // tamaño de letra de ejes y rótulos
 
 // ---------- escala ----------
 export function ticksLindos(min: number, max: number, n = 4): number[] {
@@ -106,8 +106,9 @@ export function Grafico({ pregunta, subtitulo, tabla, leyenda, alto = 240, minAn
       style: { cursor: 'default', outline: 'none' },
     }
   }
+  // Ancho máximo: en pantallas anchas el gráfico no se estira (la letra de las tablas no crece con él).
   return (
-    <div style={{ display: 'grid', gap: 6, minWidth: 0 }}>
+    <div style={{ display: 'grid', gap: 6, minWidth: 0, maxWidth: 1000 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <div><div style={{ fontWeight: 600 }}>{pregunta}</div>{subtitulo && <div style={{ fontSize: 12, opacity: 0.7 }}>{subtitulo}</div>}</div>
         <button className="btn" style={{ fontSize: 12 }} aria-pressed={verTabla} onClick={() => setVerTabla(!verTabla)}>{verTabla ? 'Ver gráfico' : 'Ver tabla'}</button>
