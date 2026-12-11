@@ -149,9 +149,17 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
           pie={ultF ? <>Fuente: {FUENTE_FLUJO[ultF.fuente]}{ultimoConDatos && ultimoConDatos.fuente === 'extractos_parcial' && <> · {mesLargo(ultimoConDatos.mes)} está incompleto y no se muestra como mes</>}</> : 'Sin meses con extractos completos ni histórico'} />
         <Indicador titulo="Flujo operativo acumulado" valor={mpesos(completos.length ? acumFlujo : null)} nat={completos.length ? 'real' : 'falta'}
           pie={`${completos.length} mes(es) completos${parciales.length ? ` · excluye ${parciales.length} mes(es) parciales` : ''}`} />
-        <Indicador titulo={`Resultado devengado · ${ultR ? mesLargo(ultR.r.mes) : '—'}`} valor={mpesos(ultR?.v.v)} nat={ultR?.v.nat ?? 'falta'}
-          onClick={ultR?.r.modelo && fam ? () => (panelR ? panelR.abrir(`Después de la familia · ${mesLargo(ultR.r.mes)}`, <ResultadoFinal m={ultR.r.modelo!} d={fam} />) : setVerFam(!verFam)) : undefined} activo={verFam}
-          pie={ultR ? <>{ultR.v.informado ? 'Resultado informado por el análisis' : `Margen ${pct(ultR.r.margen)}`}{ultR.r.modelo && fam && <><br />Después de la familia: <b>{mpesos(familiaDelMes(fam, ultR.r.modelo).final)}</b> · ver detalle</>}</> : 'Faltan componentes obligatorios'} />
+        {/* El resultado del mes ya está en los indicadores y en «lo esencial»: esta tarjeta muestra lo que
+            agrega, el resultado después de lo destinado a la familia. Sin modelo del mes (análisis histórico)
+            queda el resultado devengado, porque no figura en otro lado. */}
+        {ultR?.r.modelo && fam ? (
+          <Indicador titulo={`Después de la familia · ${mesLargo(ultR.r.mes)}`} valor={mpesos(familiaDelMes(fam, ultR.r.modelo).final)} nat={ultR.v.nat}
+            onClick={() => (panelR ? panelR.abrir(`Después de la familia · ${mesLargo(ultR.r.mes)}`, <ResultadoFinal m={ultR.r.modelo!} d={fam} />) : setVerFam(!verFam))} activo={verFam}
+            pie={<>Resultado de la empresa {mpesos(ultR.v.v)} menos lo destinado a fines familiares · ver detalle</>} />
+        ) : (
+          <Indicador titulo={`Resultado devengado · ${ultR ? mesLargo(ultR.r.mes) : '—'}`} valor={mpesos(ultR?.v.v)} nat={ultR?.v.nat ?? 'falta'}
+            pie={ultR ? (ultR.v.informado ? 'Resultado informado por el análisis' : `Margen ${pct(ultR.r.margen)}`) : 'Faltan componentes obligatorios'} />
+        )}
         <Indicador titulo="Resultado acumulado" valor={mpesos(conRes.length ? acumRes : null)} nat={natAcum} pie={`${conRes.length} mes(es) con resultado`} />
         <Indicador titulo="Margen del período" valor={pct(margenAcum)} nat={calculados.length ? natCompuesta(calculados.map((r) => resultadoValor(r)!)) : 'falta'}
           pie={`Resultado ÷ ingresos de ${calculados.length} mes(es) calculados`} />
