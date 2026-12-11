@@ -12,6 +12,7 @@ import { comportamientoCostos, coberturaEstructura } from '@/lib/finanzas/contri
 import { equilibrioDelMes, type CalculoMes } from '@/lib/finanzas/gerente'
 import type { Destino } from './comun'
 import { MesCtx, api } from './comun'
+import Indicadores from './Indicadores'
 import { SIN_GRUPO, partidasFamilia, totales, type BancoFam, type EfectivoFam, type GrupoFam, type SueldoFam, type TarjetaFam } from '@/lib/finanzas/familia'
 
 function Indicador({ titulo, valor, nat, pie, parcial, onClick, activo }: { titulo: string; valor: string; nat?: Naturaleza; pie?: ReactNode; parcial?: boolean; onClick?: () => void; activo?: boolean }) {
@@ -110,6 +111,7 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
 
   return (
     <div style={{ display: 'grid', gap: 12 }}>
+      <Indicadores t={t} ir={ir} />
       {ultR?.r.modelo && <Respuestas m={ultR.r.modelo} bandeja={bandeja} t={t} ir={ir} />}
       <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>
         <Indicador titulo={`Flujo operativo · ${ultF ? mesLargo(ultF.mes) : 'sin mes completo'}`} valor={mpesos(ultF?.flujoOperativo)} nat={ultF ? 'real' : 'falta'}

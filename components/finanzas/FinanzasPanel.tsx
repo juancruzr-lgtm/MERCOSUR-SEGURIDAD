@@ -24,6 +24,7 @@ import Gastos from './Gastos'
 import Familia from './Familia'
 import { AltaCuenta, Importar, Lista, Parametros, Reglas } from './Operacion'
 import { mesesEntre } from '@/lib/finanzas/tablero'
+import { COMPARACIONES } from '@/lib/finanzas/indicadores'
 
 export type Seccion = 'cierre' | 'resumen' | 'horas' | 'rentabilidad' | 'gerente' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
 const ANALISIS: Seccion[] = ['cierre', 'resumen', 'horas', 'rentabilidad', 'gerente', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador']
@@ -50,6 +51,7 @@ const aUrl = (vista: Seccion, mes: string, empujar: boolean) => {
 export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionInicial?: Seccion } = {}) {
   const [seccion, setSeccion] = useState<Seccion>(() => deUrl().vista ?? seccionInicial)
   const [mes, setMes] = useState(() => deUrl().mes)
+  const [comp, setComp] = useState('anterior')
   const empujar = useRef(false)
   const [estado, setEstado] = useState<{ bandeja: number; cuentas: Cuenta[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -88,6 +90,11 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
     ['resumen', 'Resumen económico'], ['resultado', 'Resultado y costos'], ['horas', 'Horas, precios y costos'], ['rentabilidad', 'Rentabilidad por cliente'], ['gastos', 'Gastos y estructura'],
     ['familia', 'Economía familiar'], ['flujo', 'Caja y respaldo'], ['simulador', 'Simulaciones'], ['gerente', 'Tablero del gerente'],
   ]
+  const accesos: [Seccion, string, boolean][] = [
+    ['cierre', `✅ Cierre del mes${estado.bandeja ? ` (${estado.bandeja} sin clasificar)` : ''}`, seccion === 'cierre' || seccion === 'bandeja'],
+    ['importar', '⬆ Importar', seccion === 'importar'], ['movimientos', '☰ Movimientos', seccion === 'movimientos'],
+    ['parametros', '⚙ Configuración', seccion === 'parametros' || seccion === 'reglas'],
+  ]
   const menuDatos: [Seccion, string][] = [
     ['cierre', `✅ Cierre del mes${estado.bandeja ? ` (${estado.bandeja} sin clasificar)` : ''}`], ['movimientos', 'Movimientos'], ['importar', 'Importar'], ['reglas', 'Reglas'], ['parametros', 'Parámetros'],
   ]
@@ -118,13 +125,19 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
         <h2 style={{ margin: 0 }}>🔒 Mis finanzas</h2>
         <span style={{ fontSize: 12, opacity: 0.7 }}>Sólo vos lo ves. Cada apertura queda registrada.</span>
       </div>
+      {/* Accesos fijos: cierre, carga y configuración. Debajo, las secciones de análisis. */}
+      <nav aria-label="Accesos de Mis finanzas" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        {accesos.map(([k, t, activo]) => <button key={k} className={activo ? 'btn btn-primary' : 'btn'} aria-current={activo ? 'page' : undefined} style={{ whiteSpace: 'nowrap' }} onClick={() => elegir(k)}>{t}</button>)}
+      </nav>
       <nav aria-label="Secciones de Mis finanzas" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2, flexWrap: 'wrap' }}>
         {menu.map(([k, t]) => <button key={k} className={seccion === k ? 'btn btn-primary' : 'btn'} aria-current={seccion === k ? 'page' : undefined} style={{ whiteSpace: 'nowrap' }} onClick={() => elegir(k)}>{t}</button>)}
       </nav>
-      <nav aria-label="Importación, clasificación y pendientes" style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2, flexWrap: 'wrap', alignItems: 'center' }}>
-        <span style={{ fontSize: 12, opacity: 0.7 }}>Importación, clasificación y pendientes:</span>
-        {menuDatos.map(([k, t]) => <button key={k} className={seccion === k ? 'btn btn-primary' : 'btn'} aria-current={seccion === k ? 'page' : undefined} style={{ whiteSpace: 'nowrap' }} onClick={() => elegir(k)}>{t}</button>)}
-      </nav>
+      {(seccion === 'reglas' || seccion === 'parametros') && (
+        <nav aria-label="Configuración" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <span style={{ fontSize: 13, opacity: 0.8 }}>Configuración:</span>
+          {([['parametros', 'Parámetros'], ['reglas', 'Reglas de clasificación']] as [Seccion, string][]).map(([k, t]) => <button key={k} className={seccion === k ? 'btn btn-primary' : 'btn'} onClick={() => elegir(k)}>{t}</button>)}
+        </nav>
+      )}
       {(analisis || seccion === 'parametros') && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <label style={{ fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }}>Desde <input type="month" value={periodo.desde} max={periodo.hasta} onChange={(e) => e.target.value && setPeriodo({ ...periodo, desde: e.target.value })} /></label>
@@ -137,12 +150,16 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
                 {[...tablero.meses].reverse().map((m) => <option key={m} value={m}>{mesLargo(m)}</option>)}
               </select></label>
           )}
+          {analisis && (
+            <label style={{ fontSize: 13, display: 'flex', gap: 4, alignItems: 'center' }}>Comparar con
+              <select value={comp} onChange={(e) => setComp(e.target.value)}>{COMPARACIONES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
+          )}
           {cargando && <span style={{ fontSize: 13, fontWeight: 600, color: '#fbbf24' }}>⏳ Actualizando: las cifras que ves son del período anterior</span>}
           {analisis && <Leyenda />}
         </div>
       )}
       {estado.cuentas.length === 0 && <AltaCuenta onListo={recargar} />}
-      <MesCtx.Provider value={{ mes, setMes }}>
+      <MesCtx.Provider value={{ mes, setMes, comp, setComp }}>
       {/* El análisis queda montado aunque se pase a Movimientos o Importar: al volver no se recalcula todo. */}
       {analisis && errTablero && <div className="card" style={{ padding: 12 }}>{errTablero}</div>}
       {analisis && !errTablero && !tablero && <div className="card" style={{ padding: 12 }}>Cargando…</div>}
