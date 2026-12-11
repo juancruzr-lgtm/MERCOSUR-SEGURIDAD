@@ -36,13 +36,26 @@ export async function GET(req: NextRequest) {
     ])
     for (const r of [libros, conceptos, declaraciones, cancelaciones]) if (r.error) return errorBase(r.error)
     // Totales de ventas por libro (neto e IVA, con el signo de ARCA) para el % de la facturación.
-    const ventas = await fetchPaginado<any>((a, b) => db.from('fin_iva_comprobantes').select('libro_id, libro, neto_c, iva_c, no_gravado_c, exento_c, fact_comprobante_id').eq('libro', 'ventas').order('id').range(a, b))
+    const todos = await fetchPaginado<any>((a, b) => db.from('fin_iva_comprobantes').select('libro_id, libro, neto_c, iva_c, credito_computable_c, perc_iva_c, no_gravado_c, exento_c, fact_comprobante_id').order('id').range(a, b))
+    const ventas = todos.filter((v: any) => v.libro === 'ventas')
     const porLibro: Record<string, { neto_c: number; iva_c: number; otros_c: number; n: number; vinculadas: number }> = {}
     for (const v of ventas) {
       const t = (porLibro[v.libro_id] ??= { neto_c: 0, iva_c: 0, otros_c: 0, n: 0, vinculadas: 0 })
       t.neto_c += Number(v.neto_c); t.iva_c += Number(v.iva_c); t.otros_c += Number(v.no_gravado_c) + Number(v.exento_c); t.n++
       if (v.fact_comprobante_id) t.vinculadas++
     }
+    // Cómo se forma el débito y el crédito de cada libro (mismo criterio que el control de la base).
+    const desglose: Record<string, { iva_facturas_c: number; nc_recibidas_c: number; iva_compras_c: number; nc_emitidas_c: number; percepciones_c: number }> = {}
+    for (const x of todos) {
+      const t = (desglose[x.libro_id] ??= { iva_facturas_c: 0, nc_recibidas_c: 0, iva_compras_c: 0, nc_emitidas_c: 0, percepciones_c: 0 })
+      const iva = Number(x.iva_c), comp = Number(x.credito_computable_c ?? 0)
+      if (x.libro === 'ventas') { if (iva > 0) t.iva_facturas_c += iva; else t.nc_emitidas_c -= iva }
+      else { if (comp > 0) t.iva_compras_c += comp; if (iva < 0) t.nc_recibidas_c -= iva; t.percepciones_c += Number(x.perc_iva_c) }
+    }
+    // Retenciones de IVA sufridas (cargadas en Facturación), por la fecha de la retención. Sólo lectura.
+    let retenciones: { id: string; fecha: string; importe_c: number }[] = []
+    const ret = await db.from('fact_retenciones').select('id, fecha, importe_c').eq('impuesto', 'iva').is('anulado_at', null).gte('fecha', '2026-01-01').order('fecha').limit(2000)
+    if (!ret.error) retenciones = (ret.data ?? []).map((r: any) => ({ id: r.id, fecha: r.fecha, importe_c: Number(r.importe_c) }))
     // Diferencias con Facturación (sólo se informan; no se corrige nada).
     const vinc = ventas.filter((v: any) => v.fact_comprobante_id)
     const fact = new Map<string, any>()
@@ -70,7 +83,7 @@ export async function GET(req: NextRequest) {
       }
     }
     return responder({ libros: libros.data, conceptos: conceptos.data, declaraciones: declaraciones.data, cancelaciones: cancelaciones.data,
-      ventas_por_libro: porLibro, diferencias_facturacion: diferencias, pagos_arca: veps ?? [], comprobantes })
+      ventas_por_libro: porLibro, desglose, retenciones, retenciones_disponibles: !ret.error, diferencias_facturacion: diferencias, pagos_arca: veps ?? [], comprobantes })
   } catch (e: any) { return errorBase(e) }
 }
 

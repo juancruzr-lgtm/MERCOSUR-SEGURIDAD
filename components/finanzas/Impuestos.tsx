@@ -9,7 +9,7 @@
 // Los pagos a ARCA del banco sin imputar se muestran aparte: no se supone a qué impuesto corresponden.
 // El IVA no es costo ni resultado: es dinero de terceros que pasa por la empresa y afecta la caja.
 import { useEffect, useMemo, useState } from 'react'
-import { C, Nota, Sello, TablaScroll, Tarjeta, api, mesCorto, mesLargo, mpesos, pct, pesos } from './comun'
+import { C, Nota, SELLO_ESTILO, Sello, TablaScroll, Tarjeta, api, mesCorto, mesLargo, mpesos, pct, pesos } from './comun'
 import { ColumnasAgrupadas } from './graficos'
 import { usePanel } from './PanelLateral'
 
@@ -20,6 +20,8 @@ type Cancelacion = { id: string; impuesto: string; periodo: string; concepto: st
 type Datos = {
   libros: Libro[]; conceptos: Concepto[]; declaraciones: Declaracion[]; cancelaciones: Cancelacion[]
   ventas_por_libro: Record<string, { neto_c: number; iva_c: number; otros_c: number; n: number; vinculadas: number }>
+  desglose: Record<string, { iva_facturas_c: number; nc_recibidas_c: number; iva_compras_c: number; nc_emitidas_c: number; percepciones_c: number }>
+  retenciones: { id: string; fecha: string; importe_c: number }[]; retenciones_disponibles: boolean
   diferencias_facturacion: { libro_id: string; comprobante: string; libro_neto_c: number; libro_iva_c: number; fact_neto_c: number; fact_iva_c: number }[]
   pagos_arca: { id: string; fecha: string; importe_c: number; categoria: string; detalle: string | null }[]
   comprobantes?: { id: string; libro: string; n: number; fecha: string; tipo: number; punto_venta: number; numero: number; contraparte: string | null; neto_c: number; iva_c: number; credito_computable_c: number | null; perc_iva_c: number; total_c: number; fact_comprobante_id: string | null }[]
@@ -63,6 +65,8 @@ export default function Impuestos() {
         conciliadas: conc,
         pagosBanco: d.pagos_arca.filter((p) => p.fecha.slice(0, 7) === periodo.slice(0, 7)),
         difs: libro ? d.diferencias_facturacion.filter((x) => x.libro_id === libro.id) : [],
+        desg: libro ? d.desglose?.[libro.id] ?? null : null,
+        rets: (d.retenciones ?? []).filter((r) => r.fecha.slice(0, 7) === periodo.slice(0, 7)),
       }
     })
   }, [d])
@@ -71,11 +75,11 @@ export default function Impuestos() {
   if (!d) return <Tarjeta>Cargando…</Tarjeta>
   const conLibro = filas.filter((f) => f.libro)
   const sel = filas.find((f) => f.periodo === mes) ?? conLibro[conLibro.length - 1] ?? filas[0]
-  const verComprobantes = async (periodo: string) => {
+  const verComprobantes = async (periodo: string, libro: 'ventas' | 'compras' = 'ventas', soloPerc = false) => {
     panel?.abrir(`Libro IVA ${mesLargo(periodo.slice(0, 7))}`, <Nota>Cargando comprobantes…</Nota>)
     try {
       const x = await api<Datos>(`impuestos?periodo=${periodo}`)
-      panel?.abrir(`Libro IVA ${mesLargo(periodo.slice(0, 7))}`, <Comprobantes filas={x.comprobantes ?? []} />)
+      panel?.abrir(`Libro IVA ${mesLargo(periodo.slice(0, 7))}`, <Comprobantes filas={x.comprobantes ?? []} inicial={libro} soloPerc={soloPerc} />)
     } catch (e: any) { panel?.abrir('Libro IVA', <Nota>{e.message}</Nota>) }
   }
   const porc = (f: typeof sel) => (f.generado != null && f.ventas && f.ventas.neto_c ? f.generado / (f.ventas.neto_c + f.ventas.otros_c) : null)
@@ -90,10 +94,10 @@ export default function Impuestos() {
           </select>
           <span style={{ fontSize: 12, opacity: 0.7 }}>Ganancias y los demás impuestos se suman a esta solapa más adelante.</span>
         </div>
+        <Desglose f={sel} retDisp={d.retenciones_disponibles !== false} porc={porc(sel)}
+          abrir={(libro, soloPerc) => verComprobantes(sel.periodo, libro, soloPerc)}
+          verRet={() => panel?.abrir(`Retenciones de IVA · ${mesLargo(sel.periodo.slice(0, 7))}`, <Retenciones filas={sel.rets} />)} />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
-          <Kpi titulo="Generado (Libro IVA)" valor={sel.generado} sello={sel.libro ? <Sello nat="estimado" titulo="Preliminar: sale del Libro IVA Digital, no de la declaración jurada" /> : <Sello nat="falta" />}
-            pie={sel.libro ? `Débito ${mpesos(sel.debito)} − crédito ${mpesos(sel.credito)} · ${pct(porc(sel))} de la facturación · preliminar` : 'Falta el Libro IVA del mes'}
-            onClick={sel.libro ? () => verComprobantes(sel.periodo) : undefined} />
           <Kpi titulo="Declarado (DDJJ F.2002)" valor={sel.declarado} sello={sel.ddjj ? <Sello nat="real" /> : <Sello nat="falta" titulo="No hay declaración jurada cargada" />}
             pie={sel.ddjj ? `Secuencia ${sel.ddjj.secuencia}${sel.aPagar != null ? ` · saldo a pagar ${mpesos(sel.aPagar)}` : ''}` : 'Falta cargar la declaración jurada del mes'} />
           <Kpi titulo="Compensado (sin dinero)" valor={sel.conciliadas.some((x) => x.medio !== 'dinero') ? sel.compensado : null}
@@ -123,12 +127,12 @@ export default function Impuestos() {
         <strong>Mes por mes</strong>
         <TablaScroll>
           <table style={{ fontSize: 13, width: '100%' }}>
-            <thead><tr><th style={{ textAlign: 'left' }}>Mes</th><th style={R}>Facturación neta</th><th style={R}>Generado</th><th style={R}>% fact.</th><th style={R}>Percepciones (libro)</th><th style={R}>Declarado</th><th style={R}>Compensado</th><th style={R}>Pagado</th><th style={R}>Pagos a ARCA del banco (sin imputar)</th></tr></thead>
+            <thead><tr><th style={{ textAlign: 'left' }}>Mes</th><th style={R}>Facturación neta</th><th style={R}>Saldo técnico</th><th style={R}>% fact.</th><th style={R}>Percepciones (libro)</th><th style={R}>Declarado</th><th style={R}>Compensado</th><th style={R}>Pagado</th><th style={R}>Pagos a ARCA del banco (sin imputar)</th></tr></thead>
             <tbody>{filas.map((f) => (
               <tr key={f.periodo} style={f.periodo === sel.periodo ? { background: C.fondo2 } : undefined}>
                 <td><button className="btn" style={{ padding: '0 6px' }} onClick={() => setMes(f.periodo)}>{mesLargo(f.periodo.slice(0, 7))}</button></td>
                 <td style={R}>{f.ventas ? mpesos(f.ventas.neto_c + f.ventas.otros_c) : '—'}</td>
-                <td style={R}>{f.generado != null ? <>{mpesos(f.generado)} <Sello nat="estimado" titulo="preliminar" /></> : <Sello nat="falta" />}</td>
+                <td style={R}>{f.generado != null ? <>{mpesos(f.generado)} <Preliminar /></> : <Sello nat="falta" />}</td>
                 <td style={R}>{pct(porc(f))}</td>
                 <td style={R}>{mpesos(f.percepcionesLibro)}</td>
                 <td style={R}>{f.declarado != null ? mpesos(f.declarado) : <Sello nat="falta" />}</td>
@@ -157,13 +161,15 @@ function Kpi({ titulo, valor, sello, pie, onClick }: { titulo: string; valor: nu
   )
 }
 
-function Comprobantes({ filas }: { filas: NonNullable<Datos['comprobantes']> }) {
-  const [libro, setLibro] = useState<'ventas' | 'compras'>('ventas')
-  const vis = filas.filter((x) => x.libro === libro)
+function Comprobantes({ filas, inicial = 'ventas', soloPerc = false }: { filas: NonNullable<Datos['comprobantes']>; inicial?: 'ventas' | 'compras'; soloPerc?: boolean }) {
+  const [libro, setLibro] = useState<'ventas' | 'compras'>(inicial)
+  const [perc, setPerc] = useState(soloPerc)
+  const vis = filas.filter((x) => x.libro === libro && (!perc || libro !== 'compras' || x.perc_iva_c))
   return (
     <div style={{ display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', gap: 6 }}>
         {(['ventas', 'compras'] as const).map((l) => <button key={l} className={libro === l ? 'btn btn-primary' : 'btn'} onClick={() => setLibro(l)}>{l === 'ventas' ? 'Ventas' : 'Compras'} ({filas.filter((x) => x.libro === l).length})</button>)}
+        {libro === 'compras' && <label style={{ fontSize: 12, display: 'flex', gap: 4, alignItems: 'center' }}><input type="checkbox" checked={perc} onChange={(e) => setPerc(e.target.checked)} /> sólo con percepción de IVA</label>}
       </div>
       <Nota>Comprobantes tal como figuran en el Libro IVA Digital presentado (las notas de crédito, en negativo).{libro === 'ventas' ? ' «Fact.» indica si está vinculado al comprobante de Facturación.' : ''}</Nota>
       <TablaScroll>
@@ -192,6 +198,60 @@ function PagosBanco({ pagos }: { pagos: Datos['pagos_arca'] }) {
           <tbody>{pagos.map((p) => <tr key={p.id}><td>{p.fecha}</td><td>{p.detalle ?? p.categoria}</td><td style={R}>{pesos(-Number(p.importe_c))}</td></tr>)}</tbody>
         </table>
       </TablaScroll>
+    </div>
+  )
+}
+
+/** Sello de cifra preliminar: misma trama que «estimado», con el rótulo que corresponde al Libro IVA. */
+function Preliminar() {
+  return <span title="Preliminar: sale del Libro IVA Digital, no de la declaración jurada" style={{ fontSize: 11, padding: '0 6px', borderRadius: 4, lineHeight: '17px', whiteSpace: 'nowrap', display: 'inline-block', verticalAlign: 'middle', ...SELLO_ESTILO.estimado }}>preliminar</span>
+}
+
+/** Cómo se llega del IVA facturado al saldo a pagar estimado del mes (todo preliminar, sin la DDJJ). */
+function Desglose({ f, retDisp, porc, abrir, verRet }: {
+  f: { periodo: string; libro: unknown; desg: Datos['desglose'][string] | null; debito: number | null; credito: number | null; generado: number | null; rets: Datos['retenciones'] }
+  retDisp: boolean; porc: number | null; abrir: (libro: 'ventas' | 'compras', soloPerc?: boolean) => void; verRet: () => void
+}) {
+  if (!f.libro || !f.desg) return <div className="card" style={{ padding: 10 }}><strong>IVA del mes</strong> <Sello nat="falta" /> <Nota>Falta el Libro IVA de {mesLargo(f.periodo.slice(0, 7))}.</Nota></div>
+  const g = f.desg
+  const ret = f.rets.reduce((a, r) => a + r.importe_c, 0)
+  const aPagar = (f.generado ?? 0) - ret - g.percepciones_c
+  type Fila = { t: string; v: number; signo?: '+' | '−' | '='; abrir?: () => void; nota?: string; fuerte?: boolean }
+  const filas: Fila[] = [
+    { t: 'IVA de tus facturas de venta', v: g.iva_facturas_c, abrir: () => abrir('ventas') },
+    ...(g.nc_recibidas_c ? [{ t: 'IVA de notas de crédito que te hicieron proveedores', v: g.nc_recibidas_c, signo: '+' as const, abrir: () => abrir('compras') }] : []),
+    { t: 'Débito fiscal (IVA que cobraste)', v: f.debito ?? 0, signo: '=' as const, fuerte: true },
+    { t: 'IVA de tus compras (crédito fiscal computable)', v: g.iva_compras_c, signo: '−' as const, abrir: () => abrir('compras') },
+    ...(g.nc_emitidas_c ? [{ t: 'IVA de notas de crédito que emitiste', v: g.nc_emitidas_c, signo: '−' as const, abrir: () => abrir('ventas') }] : []),
+    { t: 'Saldo técnico del mes', v: f.generado ?? 0, signo: '=' as const, fuerte: true, nota: porc != null ? `${pct(porc)} de la facturación` : undefined },
+    { t: 'Retenciones de IVA que te hicieron los clientes', v: ret, signo: '−' as const, abrir: f.rets.length ? verRet : undefined, nota: retDisp ? `${f.rets.length} cargadas en Facturación` : 'no disponibles' },
+    { t: 'Percepciones de IVA en tus compras', v: g.percepciones_c, signo: '−' as const, abrir: () => abrir('compras', true) },
+    { t: 'Saldo a pagar estimado', v: aPagar, signo: '=' as const, fuerte: true },
+  ]
+  return (
+    <div className="card" style={{ padding: 10, display: 'grid', gap: 6 }}>
+      <div><strong>IVA del mes</strong> <Preliminar /></div>
+      <table style={{ fontSize: 13, width: '100%', maxWidth: 640 }}>
+        <tbody>{filas.map((x, i) => (
+          <tr key={i} style={x.fuerte ? { borderTop: `1px solid ${C.grilla}`, fontWeight: 600 } : undefined}>
+            <td style={{ width: 18, opacity: 0.7 }}>{x.signo ?? ''}</td>
+            <td>{x.abrir ? <button className="btn" style={{ padding: '0 6px', textAlign: 'left' }} onClick={x.abrir}>{x.t}</button> : x.t}{x.nota ? <span style={{ fontSize: 11, opacity: 0.65 }}> · {x.nota}</span> : null}</td>
+            <td style={R}>{pesos(x.v)}</td>
+          </tr>))}</tbody>
+      </table>
+      <Nota>Estimado sin la declaración jurada: la DDJJ puede sumar un saldo a favor del mes anterior o pagos a cuenta. Las retenciones se cuentan por la fecha en que te las hicieron. Tocá un renglón para ver sus comprobantes.</Nota>
+    </div>
+  )
+}
+
+function Retenciones({ filas }: { filas: Datos['retenciones'] }) {
+  return (
+    <div style={{ display: 'grid', gap: 8 }}>
+      <Nota>Retenciones de IVA cargadas en Facturación con fecha en el mes. Se aplican contra el IVA recién cuando la DDJJ las computa.</Nota>
+      <TablaScroll><table style={{ fontSize: 12, width: '100%' }}>
+        <thead><tr><th style={{ textAlign: 'left' }}>Fecha</th><th style={R}>Importe</th></tr></thead>
+        <tbody>{filas.map((r) => <tr key={r.id}><td>{r.fecha}</td><td style={R}>{pesos(r.importe_c)}</td></tr>)}</tbody>
+      </table></TablaScroll>
     </div>
   )
 }
