@@ -18,15 +18,15 @@ import Flujo from './Flujo'
 import Resultado from './Resultado'
 import Clientes from './Clientes'
 import Simulador from './Simulador'
-import Gerente, { GerenteCtx, useGerenteDatos } from './Gerente'
+import Gerente, { Cierre, GerenteCtx, useGerenteDatos, type Pestana } from './Gerente'
 import { unificarResultado } from '@/lib/finanzas/modelo'
 import Gastos from './Gastos'
 import Familia from './Familia'
 import { AltaCuenta, Importar, Lista, Parametros, Reglas } from './Operacion'
 import { mesesEntre } from '@/lib/finanzas/tablero'
 
-export type Seccion = 'resumen' | 'horas' | 'rentabilidad' | 'gerente' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
-const ANALISIS: Seccion[] = ['resumen', 'horas', 'rentabilidad', 'gerente', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador']
+export type Seccion = 'cierre' | 'resumen' | 'horas' | 'rentabilidad' | 'gerente' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
+const ANALISIS: Seccion[] = ['cierre', 'resumen', 'horas', 'rentabilidad', 'gerente', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador']
 const TODAS: Seccion[] = [...ANALISIS, 'bandeja', 'movimientos', 'importar', 'reglas', 'parametros']
 /** Vista y mes en la dirección de la página (`&vista=…&mes=…`): «Atrás» vuelve a la vista anterior y el enlace se puede guardar. */
 const deUrl = () => {
@@ -73,7 +73,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
   // La vista nueva agrega un paso al historial; el cambio de mes sólo actualiza la dirección.
   useEffect(() => { aUrl(seccion, mes, empujar.current); empujar.current = false }, [seccion, mes])
   useEffect(() => {
-    const atras = () => { const u = deUrl(); if (!new URLSearchParams(window.location.search).get('page')?.startsWith('finanzas')) return; setDestino(null); setSeccion(u.vista ?? 'resumen'); setMes(u.mes) }
+    const atras = () => { const u = deUrl(); if (!new URLSearchParams(window.location.search).get('page')?.startsWith('finanzas')) return; setDestino(null); setSeccion(u.vista ?? 'resumen'); if (u.mes) setMes(u.mes) }
     window.addEventListener('popstate', atras)
     return () => window.removeEventListener('popstate', atras)
   }, [])
@@ -89,7 +89,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
     ['familia', 'Economía familiar'], ['flujo', 'Caja y respaldo'], ['simulador', 'Simulaciones'], ['gerente', 'Tablero del gerente'],
   ]
   const menuDatos: [Seccion, string][] = [
-    ['bandeja', `Pendientes (${estado.bandeja})`], ['movimientos', 'Movimientos'], ['importar', 'Importar'], ['reglas', 'Reglas'], ['parametros', 'Parámetros'],
+    ['cierre', `✅ Cierre del mes${estado.bandeja ? ` (${estado.bandeja} sin clasificar)` : ''}`], ['movimientos', 'Movimientos'], ['importar', 'Importar'], ['reglas', 'Reglas'], ['parametros', 'Parámetros'],
   ]
   const analisis = ANALISIS.includes(seccion)
   const drill = destino?.seccion === 'movimientos' ? destino : null
@@ -146,7 +146,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
       {analisis && !errTablero && !tablero && <div className="card" style={{ padding: 12 }}>Cargando…</div>}
       {!errTablero && tablero && (<div style={{ display: analisis ? 'grid' : 'none', gap: 12, opacity: cargando ? 0.6 : 1, transition: 'opacity .2s' }}>
             {tablero.avisos.length > 0 && <div style={{ fontSize: 12, opacity: 0.75 }}>{tablero.avisos.join(' · ')}</div>}
-            <Analisis t={tablero} seccion={seccion} bandeja={estado.bandeja} ir={ir} titulo={menu.find(([k]) => k === seccion)?.[1] ?? seccion} />
+            <Analisis t={tablero} seccion={seccion} bandeja={estado.bandeja} ir={ir} irPendientes={() => elegir('bandeja')} pestana={destino?.seccion === 'gerente' ? destino.pestana as Pestana : undefined} titulo={[...menu, ...menuDatos].find(([k]) => k === seccion)?.[1] ?? seccion} />
           </div>)}
       {seccion === 'bandeja' && <Lista estadoFiltro="bandeja" alias={alias} onCambio={recargar} />}
       {seccion === 'movimientos' && <Lista key={drill ? JSON.stringify(drill) : 'libre'} alias={alias} onCambio={recargar} inicial={drill ?? undefined} />}
@@ -159,7 +159,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
 }
 
 /** Un solo cálculo económico para todas las pantallas: el tablero del gerente manda sobre el resultado heredado. */
-function Analisis({ t: tNuevo, seccion, bandeja, ir, titulo }: { t: Tablero; seccion: Seccion; bandeja: number; ir: (d: Destino) => void; titulo: string }) {
+function Analisis({ t: tNuevo, seccion, bandeja, ir, irPendientes, pestana, titulo }: { t: Tablero; seccion: Seccion; bandeja: number; ir: (d: Destino) => void; irPendientes: () => void; pestana?: Pestana; titulo: string }) {
   const gerNuevo = useGerenteDatos(tNuevo)
   const tuNuevo = useMemo(() => (gerNuevo.g ? unificarResultado(tNuevo, gerNuevo.g.calculos) : tNuevo), [tNuevo, gerNuevo.g])
   // Mientras se recalcula (otro período o datos recargados) se sigue mostrando el último cálculo COMPLETO,
@@ -197,7 +197,8 @@ function Analisis({ t: tNuevo, seccion, bandeja, ir, titulo }: { t: Tablero; sec
       {seccion === 'resumen' && <Resumen t={tu} bandeja={bandeja} ir={ir} />}
       {seccion === 'horas' && <Gerente t={t} ir={ir} solo={['horas', 'composicion']} />}
       {seccion === 'rentabilidad' && <><Gerente t={t} ir={ir} solo={['margen', 'contribucion']} /><Clientes t={tu} /></>}
-      {seccion === 'gerente' && <Gerente t={t} ir={ir} />}
+      {seccion === 'cierre' && <Cierre t={t} ir={ir} movSinClasificar={bandeja} irPendientes={irPendientes} />}
+      {seccion === 'gerente' && <Gerente key={pestana ?? 'g'} t={t} ir={ir} inicial={pestana} />}
       {seccion === 'familia' && <Familia t={t} />}
       {seccion === 'gastos' && <Gastos t={t} />}
       {seccion === 'flujo' && <Flujo t={t} ir={ir} />}

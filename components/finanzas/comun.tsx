@@ -22,6 +22,8 @@ export type ParametroFila = { mes: string; clave: string; valor: number; natural
 export type Destino =
   | { seccion: 'movimientos'; desde: string; hasta: string; tratamiento?: string; categoria?: string }
   | { seccion: 'parametros'; mes: string; clave: string }
+  | { seccion: 'cierre' }
+  | { seccion: 'gerente'; pestana: string }
 
 export async function api<T = any>(ruta: string, init: RequestInit = {}): Promise<T> {
   const { data } = await supabase.auth.getSession()

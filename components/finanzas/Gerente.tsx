@@ -861,3 +861,33 @@ function DetalleGastos({ meses }: { meses: string[] }) {
     </div>
   )
 }
+
+// ---------------------------------------------------------------- Cierre del mes
+/**
+ * Una sola entrada para lo que falta cerrar en el mes analizado: los movimientos del banco sin clasificar
+ * y la bandeja de decisiones (costos sin grupo, F.931, aguinaldo, tarjetas, servicio sin facturar,
+ * eventuales…). Cada fila lleva a donde se resuelve. Sólo lee: no cambia cálculos.
+ */
+export function Cierre({ t, ir, movSinClasificar, irPendientes }: { t: Tablero; ir: (d: Destino) => void; movSinClasificar: number; irPendientes: () => void }) {
+  const { meses, g } = useGerente(t)
+  const [mes, setMes] = usarMes(meses)
+  if (!g) return <Tarjeta>Cargando…</Tarjeta>
+  const todas = bandeja(g)
+  const delMes = todas.filter((d) => d.mes === mes)
+  const otros = Array.from(todas.reduce((m, d) => (d.mes === mes ? m : m.set(d.mes, (m.get(d.mes) ?? 0) + 1)), new Map<string, number>())).sort((a, b) => b[0].localeCompare(a[0]))
+  const impacto = delMes.filter((x) => x.nat === 'pendiente').reduce((a, x) => a + Math.abs(x.impacto), 0)
+  return (
+    <div style={{ display: 'grid', gap: 12 }}>
+      <Tarjeta>
+        <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}><b style={{ fontSize: 17 }}>Cierre de {mesLargo(mes)}</b><SelMes meses={meses} mes={mes} setMes={setMes} /></div>
+        <Nota>Todo lo que falta para cerrar el mes, en un solo lugar. Lo pendiente ya cuenta en los números con su naturaleza (estimado, provisionado o pendiente): resolverlo confirma la cifra, no la esconde.</Nota>
+        <table className="table" style={{ maxWidth: 760 }}><tbody>
+          <tr><td>Movimientos del banco sin clasificar (todos los meses)</td><td style={R}><b>{movSinClasificar}</b></td><td>{movSinClasificar ? <button className="btn" onClick={irPendientes}>Clasificar</button> : '✓ al día'}</td></tr>
+          <tr><td>Decisiones y datos que faltan en {mesLargo(mes)}</td><td style={R}><b>{delMes.length}</b></td><td>{delMes.length ? `impacto pendiente ${mpesos(impacto)}` : '✓ nada pendiente'}</td></tr>
+        </tbody></table>
+        {otros.length > 0 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}><span style={{ fontSize: 13, opacity: 0.8 }}>Otros meses con pendientes:</span>{otros.map(([m, n]) => <button key={m} className="btn" onClick={() => setMes(m)}>{mesLargo(m)} ({n})</button>)}</div>}
+      </Tarjeta>
+      <Bandeja items={delMes} irA={(p) => ir({ seccion: 'gerente', pestana: p })} ir={ir} />
+    </div>
+  )
+}
