@@ -23,7 +23,7 @@ const AYUDA: Record<ClaveKpi, string> = {
 function fmt(k: ClaveKpi, v: number | null) {
   if (v == null) return '—'
   if (k === 'horas') return horasTxt(v)
-  if (k === 'precio') return `$ ${pesos0(v)}`
+  if (k === 'precio') return pesos0(v)
   if (k === 'margen') return pct(v)
   return mpesos(v)
 }

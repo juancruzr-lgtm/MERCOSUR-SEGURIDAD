@@ -42,7 +42,7 @@ function BarraApilada({ s, sel, onSel }: { s: Sujeto; sel: Clave | null; onSel: 
 export interface DatosDetalle { costos: CostoPersona[]; nombres: Record<string, string> }
 
 /** Composición de un concepto: personas, pagos o categorías con acceso a los movimientos originales. */
-function Detalle({ k, c, s, datos, ir }: { k: Clave; c: CalculoMes; s: Sujeto; datos: DatosDetalle; ir?: (d: Destino) => void }) {
+export function Detalle({ k, c, s, datos, ir }: { k: Clave; c: CalculoMes; s: Sujeto; datos: DatosDetalle; ir?: (d: Destino) => void }) {
   const cc = c.costo, emp = sujetoDe(c, EMPRESA)!
   const vEmp = valor(emp, k), vS = valor(s, k)
   const share = vEmp ? vS / vEmp : 0

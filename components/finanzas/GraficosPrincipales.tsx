@@ -4,7 +4,7 @@
 // tocar para abrir su composición en el panel lateral, hasta el movimiento original.
 // Sólo presenta cifras del modelo económico del mes: no calcula nada nuevo.
 import { useContext, useState, type ReactNode } from 'react'
-import { C, MesCtx, Nota, Tarjeta, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos, type Destino, type Tablero } from './comun'
+import { C, MesCtx, Nota, Tarjeta, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos, pesos0, type Destino, type Tablero } from './comun'
 import { BarrasH, ColumnasConLinea, Torta, type FilaH, type PuntoColumna } from './graficos'
 import type { ModeloMes } from '@/lib/finanzas/modelo'
 import { GRUPOS, type GrupoEconomico } from '@/lib/finanzas/estructura-economica'
@@ -15,7 +15,7 @@ type Vista = 'evolucion' | 'costo_hora' | 'clientes' | 'gastos' | 'caja' | 'fami
 const VISTAS: [Vista, string][] = [['evolucion', 'Evolución'], ['costo_hora', 'Costo por hora'], ['clientes', 'Clientes'], ['gastos', 'Gastos y estructura'], ['caja', 'Caja y respaldo'], ['familia', 'Economía familiar']]
 const COSTO = GRUPOS.filter((g) => g.costo)
 const ph = (v: number, h: number) => (h ? v / h : null)
-const porHora = (v: number) => `$ ${pesos(Math.round(v))}/h`
+const porHora = (v: number) => `${pesos0(v)}/h`
 
 export default function GraficosPrincipales({ t, ir, graficoCaja, graficoIngresos, graficoRespaldo, fam, abrir, abrirFamilia }: {
   t: Tablero; ir?: (d: Destino) => void; graficoCaja: ReactNode; graficoIngresos: ReactNode; graficoRespaldo?: ReactNode; fam: DatosFamilia | null
