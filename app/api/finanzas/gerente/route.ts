@@ -73,6 +73,35 @@ export async function GET(req: NextRequest) {
       const n = nombreCli.get(k.cliente_id); if (n) plazos[n] = Math.max(plazos[n] ?? 0, Number(k.dias_vencimiento))
     }
 
+    // Demora de carga: estas lecturas no dependen de las de arriba ni entre sí. Antes se hacían una por
+    // vez después del bloque paralelo; ahora se lanzan juntas y se esperan donde se usan. Mismas consultas.
+    // Gastos anuales (decisión del titular): pagos de 12 meses antes a 12 meses después, para normalizar.
+    const anualDesde = new Date(Date.parse(desde) - 366 * 864e5).toISOString().slice(0, 10)
+    const anualHasta = new Date(Date.parse(finHasta) + 366 * 864e5).toISOString().slice(0, 10)
+    const pAnuales = opcional('los gastos anuales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('fecha, categoria, detalle, importe_c')
+      .eq('tratamiento', 'operativo').neq('estado', 'bandeja').in('detalle', GASTOS_ANUALES.map((g) => g.detalle)).gte('fecha', anualDesde).lt('fecha', anualHasta).order('id').range(a, b)))
+    // Pagos confirmados a eventuales (categoría EVENTUALES).
+    const pPagosEv = opcional('los pagos a eventuales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, detalle, importe_c')
+      .eq('categoria', CAT_EVENTUALES).eq('tratamiento', 'operativo').neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finPagos).order('id').range(a, b)))
+    // Recibos del estudio (liquidación vigente de cada período), para detectar costo laboral fuera de la planilla.
+    const pRecibos = (async () => {
+      const periodos = await opcional('los períodos de liquidación', () => fetchPaginado<any>((a, b) => db.from('liquidacion_periodo').select('id, mes').gte('mes', desde.slice(0, 7)).lt('mes', finHasta.slice(0, 7)).is('anulado_at', null).order('id').range(a, b)))
+      const resultados = periodos.length ? await opcional('los recibos del estudio', () => fetchPaginado<any>((a, b) => db.from('liquidacion_resultado_visual').select('id, periodo_id, version, importado_at').eq('vigente', true).in('periodo_id', periodos.map((p: any) => p.id)).order('id').range(a, b))) : []
+      const filasRecibo = resultados.length ? await opcional('las filas de los recibos', () => fetchPaginado<any>((a, b) => db.from('liquidacion_resultado_fila').select('resultado_id, cuil, imponible, neto').in('resultado_id', resultados.map((r: any) => r.id)).order('id').range(a, b))) : []
+      return { periodos, resultados, filasRecibo }
+    })()
+    // Todos los egresos de ambos bancos que pueden ser pagos a personas (para la conciliación laboral).
+    const pEgresos = opcional('los pagos a personas', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, importe_c, categoria, detalle, estado, tratamiento, cuit_hmac, contraparte_cifrada')
+      .lt('importe_c', 0).gte('fecha', historia).lt('fecha', finPagos).order('id').range(a, b)))
+    const pTarjetas = cargarTarjetas(db, null)
+    pTarjetas.catch(() => {}) // el error se informa donde se usa
+    const pCheques = opcional('los eCheqs emitidos', () => fetchPaginado<any>((a, b) => db.from('fin_cheques').select('id, fecha_pago, importe_c, contraparte_cifrada')
+      .eq('sentido', 'emitido').order('id').range(a, b)))
+    const pEfectivo = Promise.all([
+      opcional('el efectivo bajo custodia', () => fetchPaginado<any>((a, b) => db.from('fin_efectivo').select('fecha, tipo, destino, importe_c, movimiento_id, categoria').is('anulado_at', null).order('id').range(a, b))),
+      opcional('la antigüedad del personal', () => fetchPaginado<any>((a, b) => db.from('legajo_datos_personales').select('empleado_id, fecha_ingreso').not('fecha_ingreso', 'is', null).order('empleado_id').range(a, b))),
+    ])
+
     const [turnos, aprob, costos, gastosSup, saldos, cobros, retenciones, facturas, tarifasRemito, ajustes, personales, proveedores, personal, socios, asignados] = await Promise.all([
       fetchPaginado<any>((a, b) => db.from('turnos').select('objetivo_id, fecha, hora_inicio, hora_fin, estado, guardia_id, guardia_real_id')
         .gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b)),
@@ -102,32 +131,14 @@ export async function GET(req: NextRequest) {
       opcional('los socios', () => fetchPaginado<any>((a, b) => db.from('fin_socios').select('id, nombre, orden, activo').order('orden').range(a, b))),
       opcional('la asignación de socios', () => fetchPaginado<any>((a, b) => db.from('fin_movimiento_socio').select('movimiento_id, socio_id').order('movimiento_id').range(a, b))),
     ])
-
-    // Gastos anuales (decisión del titular): pagos de 12 meses antes a 12 meses después, para normalizar.
-    const anualDesde = new Date(Date.parse(desde) - 366 * 864e5).toISOString().slice(0, 10)
-    const anualHasta = new Date(Date.parse(finHasta) + 366 * 864e5).toISOString().slice(0, 10)
-    const anuales = await opcional('los gastos anuales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('fecha, categoria, detalle, importe_c')
-      .eq('tratamiento', 'operativo').neq('estado', 'bandeja').in('detalle', GASTOS_ANUALES.map((g) => g.detalle)).gte('fecha', anualDesde).lt('fecha', anualHasta).order('id').range(a, b)))
-
-    // Pagos confirmados a eventuales (categoría EVENTUALES).
-    const pagosEv = await opcional('los pagos a eventuales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, detalle, importe_c')
-      .eq('categoria', CAT_EVENTUALES).eq('tratamiento', 'operativo').neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finPagos).order('id').range(a, b)))
-
-    // Recibos del estudio (liquidación vigente de cada período), para detectar costo laboral fuera de la planilla.
-    const periodos = await opcional('los períodos de liquidación', () => fetchPaginado<any>((a, b) => db.from('liquidacion_periodo').select('id, mes').gte('mes', desde.slice(0, 7)).lt('mes', finHasta.slice(0, 7)).is('anulado_at', null).order('id').range(a, b)))
-    const resultados = periodos.length ? await opcional('los recibos del estudio', () => fetchPaginado<any>((a, b) => db.from('liquidacion_resultado_visual').select('id, periodo_id, version, importado_at').eq('vigente', true).in('periodo_id', periodos.map((p: any) => p.id)).order('id').range(a, b))) : []
-    const filasRecibo = resultados.length ? await opcional('las filas de los recibos', () => fetchPaginado<any>((a, b) => db.from('liquidacion_resultado_fila').select('resultado_id, cuil, imponible, neto').in('resultado_id', resultados.map((r: any) => r.id)).order('id').range(a, b))) : []
-
-    // Todos los egresos de ambos bancos que pueden ser pagos a personas (para la conciliación laboral).
-    const egresos = await opcional('los pagos a personas', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('id, fecha, importe_c, categoria, detalle, estado, tratamiento, cuit_hmac, contraparte_cifrada')
-      .lt('importe_c', 0).gte('fecha', historia).lt('fecha', finPagos).order('id').range(a, b)))
+    const [anuales, pagosEv, { periodos, resultados, filasRecibo }, egresos] = await Promise.all([pAnuales, pPagosEv, pRecibos, pEgresos])
 
     // Tarjetas: pagos vinculados (mes del débito) y consumos del ciclo, sin descifrar comercios.
     let tarjeta: { pagos: { mes: string; importe_c: number }[]; consumos: ReturnType<typeof tarjetaPorMes> } | undefined
     const personalesTarjeta: any[] = []
     const consumosGrupo: LineaGrupo[] = []
     try {
-      const tj = await cargarTarjetas(db, null)
+      const tj = await pTarjetas
       tarjeta = { pagos: tj.pv.filter((x) => x.fecha).map((x) => ({ id: x.movimiento_id, mes: mesDe(x.fecha), importe_c: x.importe_c })), consumos: tarjetaPorMes(tj.valuados) }
       // Consumos de la empresa por grupo económico (sin comercios en la respuesta).
       const cg = new Map<string, LineaGrupo>()
@@ -185,8 +196,7 @@ export async function GET(req: NextRequest) {
     try { k = cifrador() } catch (e) { if (!(e instanceof SinClave)) throw e; avisos.push('Sin clave de cifrado: la conciliación de pagos a personal usa sólo el detalle') }
     // Beneficiarios de cheques: los eCheqs importados se cruzan con el débito bancario por importe y fecha
     // (±10 días, uno a uno). Los cheques en papel no tienen listado: quedan sin beneficiario.
-    const chequesEmitidos = await opcional('los eCheqs emitidos', () => fetchPaginado<any>((a, b) => db.from('fin_cheques').select('id, fecha_pago, importe_c, contraparte_cifrada')
-      .eq('sentido', 'emitido').order('id').range(a, b)))
+    const chequesEmitidos = await pCheques
     const debitosCheque = (egresos as any[]).filter((m) => /^Cheques y eCheqs/.test(m.detalle ?? '') && m.fecha >= desde)
     const usados = new Set<string>()
     const beneficiariosCheque: { mes: string; beneficiario: string; importe_c: number }[] = []
@@ -236,10 +246,7 @@ export async function GET(req: NextRequest) {
     const planilla = new Map<string, { monto: number; bloque: string }>()
     for (const c of costos as any[]) { const kk = `${mesDe(c.mes)}|${c.usuario_id}`; const x = planilla.get(kk) ?? { monto: 0, bloque: c.bloque }; x.monto += Number(c.sueldo_c ?? 0) + Number(c.extras_c ?? 0); planilla.set(kk, x) }
     // Efectivo bajo custodia y antigüedad (sólo fechas e importes; sin nombres).
-    const [libroEf, legajos] = await Promise.all([
-      opcional('el efectivo bajo custodia', () => fetchPaginado<any>((a, b) => db.from('fin_efectivo').select('fecha, tipo, destino, importe_c, movimiento_id, categoria').is('anulado_at', null).order('id').range(a, b))),
-      opcional('la antigüedad del personal', () => fetchPaginado<any>((a, b) => db.from('legajo_datos_personales').select('empleado_id, fecha_ingreso').not('fecha_ingreso', 'is', null).order('empleado_id').range(a, b))),
-    ])
+    const [libroEf, legajos] = await pEfectivo
     const movPorId = new Map((egresos as any[]).map((m) => [m.id, m]))
     const efectivo = {
       origenes: (libroEf as any[]).filter((x) => x.tipo === 'ingreso' && x.movimiento_id).map((x) => {
