@@ -227,7 +227,7 @@ function Analisis({ t: tNuevo, seccion, bandeja, ir, irPendientes, pestana, titu
       {seccion === 'gerente' && <Gerente key={pestana ?? 'g'} t={t} ir={ir} inicial={pestana} />}
       {seccion === 'familia' && <Familia t={t} />}
       {seccion === 'gastos' && <Gastos t={t} />}
-      {seccion === 'flujo' && <Flujo t={t} ir={ir} />}
+      {seccion === 'flujo' && <><Flujo t={t} ir={ir} /><Gerente t={t} ir={ir} solo={['cobrado']} /></>}
       {seccion === 'resultado' && <Resultado t={tu} ir={ir} />}
       {seccion === 'clientes' && <Clientes t={tu} />}
       {seccion === 'simulador' && <Simulador t={t} />}
