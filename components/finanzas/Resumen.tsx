@@ -1,6 +1,6 @@
 'use client'
 // Mis finanzas — Resumen: indicadores del último mes y del acumulado, y tres gráficos.
-import { useContext, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { C, FUENTE_FLUJO, Nota, Sello, SelloParcial, Tarjeta, costoValor, flujoCompleto, mesCorto, mesLargo, mpesos, natCompuesta, pct, pesos, resultadoValor, valorFlujo,
   type MesResultado, type Naturaleza, type Tablero, type Valor } from './comun'
 import { BarrasH, ColumnasAgrupadas, ColumnasConLinea, type FilaH } from './graficos'
@@ -11,6 +11,8 @@ import { GRUPOS, type GrupoEconomico } from '@/lib/finanzas/estructura-economica
 import { comportamientoCostos, coberturaEstructura } from '@/lib/finanzas/contribucion'
 import { equilibrioDelMes, type CalculoMes } from '@/lib/finanzas/gerente'
 import type { Destino } from './comun'
+import { api } from './comun'
+import { partidasFamilia, totales, type BancoFam, type EfectivoFam, type GrupoFam, type SueldoFam, type TarjetaFam } from '@/lib/finanzas/familia'
 
 function Indicador({ titulo, valor, nat, pie, parcial, onClick, activo }: { titulo: string; valor: string; nat?: Naturaleza; pie?: ReactNode; parcial?: boolean; onClick?: () => void; activo?: boolean }) {
   return (
@@ -176,6 +178,7 @@ function Respuestas({ m, bandeja, t, ir }: { m: ModeloMes; bandeja: number; t: T
         <Indicador {...ab('vender')} titulo="¿Cuánto necesito vender?" valor={mpesos(m.equilibrioFacturacion)} nat={nat} pie={<>{m.equilibrioHoras != null ? `${m.equilibrioHoras.toLocaleString('es-AR', { maximumFractionDigits: 0 })} h` : '—'} de equilibrio · margen de seguridad {pct(m.margenSeguridad)}</>} />
         <Indicador {...ab('falta')} titulo="¿Qué información falta?" valor={mpesos(m.ingresosEstimados + m.costoEstimado + m.costoPendiente + m.faltantes.total)} nat={prov ? 'estimado' : 'real'} pie={<>ingresos sin factura {mpesos(m.ingresosEstimados)} · costos estimados o provisionados {mpesos(m.costoEstimado)} · costo sin clasificar {mpesos(m.costoPendiente)} (podría no ser de la empresa: {mpesos(m.dudoso)}){m.faltantes.total ? <> · faltan incorporar {mpesos(m.faltantes.total)}</> : null} · conciliado {pct(m.conciliado.ingresos)} de ingresos y {pct(m.conciliado.costos)} de costos · {bandeja} movimiento(s) en la bandeja</>} />
       </div>
+      <ResultadoFinal m={m} />
       {abierto && c && <PanelComposicion p={abierto} m={m} c={c} historia={historia} t={t} ir={ir} onCerrar={() => setAbierto(null)} />}
     </Tarjeta>
   )
@@ -287,6 +290,43 @@ function PanelComposicion({ p, m, c, historia, t, ir, onCerrar }: { p: Panel; m:
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}><b>{titulo}</b><button className="btn" onClick={onCerrar}>Cerrar</button></div>
       <div style={{ overflowX: 'auto', display: 'grid', gap: 8 }}>{cuerpo}</div>
       {nota && <Nota>{nota}</Nota>}
+    </div>
+  )
+}
+
+type DatosFamilia = { mesEnCurso: string; grupos: GrupoFam[]; sueldos: SueldoFam[]; banco: BancoFam[]; efectivo: EfectivoFam[]; tarjeta: TarjetaFam[] }
+
+/**
+ * Resultado de la empresa y lo que queda después de los gastos de la familia del mismo mes (gastos
+ * personales pagados por la empresa, retiros y transferencias a socios, efectivo y consumos personales de
+ * tarjeta). Los sueldos de los socios no se restan: ya son costo de la empresa. Mismas partidas que
+ * Economía familiar.
+ */
+function ResultadoFinal({ m }: { m: ModeloMes }) {
+  const [d, setD] = useState<DatosFamilia | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { api<DatosFamilia>('familia').then(setD).catch((e) => setError(e.message)) }, [])
+  if (error) return <Nota>No se pudo calcular el resultado después de los gastos de la familia: {error}</Nota>
+  if (!d) return null
+  const { partidas, pendientes } = partidasFamilia({ meses: [m.mes], mesEnCurso: d.mesEnCurso, grupos: d.grupos, sueldos: d.sueldos, banco: d.banco, efectivo: d.efectivo, tarjeta: d.tarjeta })
+  const t = totales(partidas)
+  const sinClasificar = pendientes.reduce((a, p) => a + p.importe_c, 0)
+  const final = m.resultado - t.familiar
+  const filas: [string, number, boolean?][] = [
+    ['Resultado de la empresa', m.resultado, true],
+    ['− Gastos personales pagados por la empresa', -t.gastos],
+    ['− Retiros y transferencias a socios', -t.retiros],
+    ['− Retiros en efectivo', -t.efectivo],
+    ['− Consumos personales de tarjeta', -t.tarjeta],
+  ]
+  return (
+    <div className="card" style={{ padding: 10, display: 'grid', gap: 6 }}>
+      <b>¿Cuánto queda después de los gastos de la familia? · {mesLargo(m.mes)}</b>
+      <table className="table" style={{ fontSize: 13, maxWidth: 620 }}><tbody>
+        {filas.filter(([, v, fuerte]) => fuerte || v).map(([a, v, fuerte]) => <tr key={a} style={{ fontWeight: fuerte ? 600 : 400 }}><td>{a}</td><td style={RR}>{mpesos(v)}</td></tr>)}
+        <tr style={{ fontWeight: 700, fontSize: 15 }}><td>= Resultado final (después de los gastos de la familia)</td><td style={{ ...RR, color: final < 0 ? C.rojo : C.aqua }}>{mpesos(final)}</td></tr>
+      </tbody></table>
+      <Nota>Los sueldos de los socios no se restan porque ya son costo de la empresa. El resultado de la empresa es {m.nat === 'real' && !m.ingresosEstimados && !m.costoPendiente ? 'definitivo' : 'provisional'} (rango {mpesos(m.rango.min)} a {mpesos(m.rango.max)}).{sinClasificar ? ` Hay ${mpesos(sinClasificar)} de tarjeta sin clasificar: hoy cuentan como costo de la empresa; si son personales, el resultado de la empresa sube y lo de la familia baja en lo mismo, y el resultado final no cambia.` : ''} El detalle está en Economía familiar.</Nota>
     </div>
   )
 }
