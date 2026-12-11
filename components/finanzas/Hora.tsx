@@ -76,14 +76,16 @@ function Detalle({ k, c, s, datos, ir }: { k: Clave; c: CalculoMes; s: Sujeto; d
     nota = 'Proporcionales a lo facturado a cada cliente.'
   }
   const tot = suma(filas, (x) => x[1])
+  // Costo total de la empresa en el mes: cada fila también se muestra como parte de ese total.
+  const costoTotal = emp.costo
   return (
     <div style={{ border: `1px solid ${C.azul}`, borderRadius: 8, padding: 10, display: 'grid', gap: 6 }}>
-      <b>{CONCEPTOS.find((x) => x.k === k)!.t}: {mpesos(vS)} en {s.nombre}{s.nombre !== emp.nombre ? ` (${pct(share)} del total de la empresa, ${mpesos(vEmp)})` : ''}</b>
+      <b>{CONCEPTOS.find((x) => x.k === k)!.t}: {mpesos(vS)} en {s.nombre}{s.nombre !== emp.nombre ? ` (${pct(share)} del total de la empresa, ${mpesos(vEmp)})` : ''} · {pct(costoTotal ? vEmp / costoTotal : null)} del costo total de la empresa ({mpesos(costoTotal)})</b>
       <Nota>{nota}</Nota>
       <TablaScroll>
         <table className="table" style={{ fontSize: 12 }}>
-          <thead><tr><th>Composición</th><th style={R}>Importe (empresa)</th><th style={R}>%</th><th /></tr></thead>
-          <tbody>{filas.slice(0, 60).map((f, i) => <tr key={i}><td>{f[0]}</td><td style={R}>{mpesos(f[1])}</td><td style={R}>{pct(tot ? f[1] / tot : null)}</td><td>{f[2]}</td></tr>)}</tbody>
+          <thead><tr><th>Composición</th><th style={R}>Importe (empresa)</th><th style={R}>% del concepto</th><th style={R}>% del costo total</th><th /></tr></thead>
+          <tbody>{filas.slice(0, 60).map((f, i) => <tr key={i}><td>{f[0]}</td><td style={R}>{mpesos(f[1])}</td><td style={R}>{pct(tot ? f[1] / tot : null)}</td><td style={R}>{pct(costoTotal ? f[1] / costoTotal : null)}</td><td>{f[2]}</td></tr>)}</tbody>
         </table>
       </TablaScroll>
     </div>
