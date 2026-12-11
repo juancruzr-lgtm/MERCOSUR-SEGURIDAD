@@ -21,7 +21,7 @@ function Indicador({ titulo, valor, nat, pie, parcial, onClick, activo }: { titu
       style={{ padding: 10, display: 'grid', gap: 2, minWidth: 0, cursor: onClick ? 'pointer' : undefined, outline: activo ? `2px solid ${C.azul}` : undefined }}>
       <div style={{ fontSize: 12, opacity: 0.75 }}>{titulo}</div>
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 20, fontWeight: 600 }}>{valor}</span>{nat && <Sello nat={nat} />}{parcial && <SelloParcial />}
+        <span style={{ fontSize: 26, fontWeight: 700, lineHeight: 1.15 }}>{valor}</span>{nat && <Sello nat={nat} />}{parcial && <SelloParcial />}
       </div>
       {pie && <div style={{ fontSize: 11, opacity: 0.7 }}>{pie}</div>}
     </div>

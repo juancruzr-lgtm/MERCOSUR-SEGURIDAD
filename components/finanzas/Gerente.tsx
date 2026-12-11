@@ -396,7 +396,7 @@ function ComposicionHora({ g, c }: { g: G; c: CalculoMes }) {
             <tr><td>Costo habitual por hora (sin extraordinarios)</td><td style={R}>{h0(eq.habitualHora)}</td></tr>
             <tr style={{ fontWeight: 600 }}><td>Precio de equilibrio con las horas del mes</td><td style={R}>{h0(eq.equilibrio)}</td></tr>
             <tr style={{ fontWeight: 600 }}><td>Horas de equilibrio al precio actual ({pesos0(eq.precio)})</td><td style={R}>{eq.horasEquilibrio == null ? 'el precio no cubre el costo variable' : horasTxt(eq.horasEquilibrio)}</td></tr>
-            <tr><td>Precio para un margen de <input type="number" value={margenObj} min={0} max={60} step={1} onChange={(ev) => setMargenObj(Number(ev.target.value) || 0)} style={{ width: 52 }} /> %</td><td style={R}>{h0(eq.precioObjetivo(margenObj / 100))}</td></tr>
+            <tr><td>Precio para un margen de <b>{margenObj} %</b> <label style={{ fontSize: 13, opacity: 0.85 }}>(cambiar: <input type="number" value={margenObj} min={0} max={60} step={1} onChange={(ev) => setMargenObj(Number(ev.target.value) || 0)} style={{ width: 64 }} aria-label="Margen objetivo en %" /> %)</label></td><td style={R}>{h0(eq.precioObjetivo(margenObj / 100))}</td></tr>
           </tbody>
         </table>
       </TablaScroll>
