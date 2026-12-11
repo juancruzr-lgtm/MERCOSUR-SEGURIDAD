@@ -13,6 +13,10 @@ import { equilibrioDelMes, type CalculoMes } from '@/lib/finanzas/gerente'
 import type { Destino } from './comun'
 import { MesCtx, api } from './comun'
 import Indicadores from './Indicadores'
+import { usePanel } from './PanelLateral'
+import { DesgloseGastos } from './Gastos'
+import GraficosPrincipales from './GraficosPrincipales'
+import type { ClaveKpi } from '@/lib/finanzas/indicadores'
 import { SIN_GRUPO, partidasFamilia, totales, type BancoFam, type EfectivoFam, type GrupoFam, type SueldoFam, type TarjetaFam } from '@/lib/finanzas/familia'
 
 function Indicador({ titulo, valor, nat, pie, parcial, onClick, activo }: { titulo: string; valor: string; nat?: Naturaleza; pie?: ReactNode; parcial?: boolean; onClick?: () => void; activo?: boolean }) {
@@ -50,6 +54,14 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
   const mesResp = t.respaldo.length ? t.respaldo.map((r) => r.mes).sort().pop()! : null
   const resp = t.respaldo.filter((r) => r.mes === mesResp)
   const [verResp, setVerResp] = useState(false)
+  const panelR = usePanel()
+  const gerR = useContext(GerenteCtx)
+  const historiaR = (gerR?.g?.calculos ?? []).map((x) => x.costo)
+  const KPI_PANEL: Record<ClaveKpi, Panel> = { horas: 'vendi', facturacion: 'vendi', precio: 'vendi', costos: 'costos', resultado: 'gano', margen: 'gano' }
+  const detalleKpi = (k: ClaveKpi, mes: string) => {
+    const mm = t.resultado.find((r) => r.mes === mes)?.modelo, cc = gerR?.g?.calculos.find((x) => x.costo.mes === mes)
+    return mm && cc ? <PanelComposicion p={KPI_PANEL[k]} m={mm} c={cc} historia={historiaR} t={t} ir={ir} /> : null
+  }
   const [verFam, setVerFam] = useState(false)
   const fam = useFamiliaMes()
   const natResp: Naturaleza = resp.length ? (resp.every((r) => r.naturaleza === 'real') ? 'real' : 'estimado') : 'falta'
@@ -63,7 +75,7 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
     return {
       etiqueta: mesCorto(f.mes), sub: f.fuente === 'historico' ? 'hist.' : f.fuente === 'extractos_parcial' ? 'parcial' : f.fuente === 'sin_datos' ? 's/d' : '',
       valor: v, linea: completo ? acum : null, parcial: f.fuente === 'extractos_parcial',
-      tip: { titulo: `${mesLargo(f.mes)} · ${FUENTE_FLUJO[f.fuente]}`, filas: v ? [
+      tip: { titulo: `${mesLargo(f.mes)} · ${FUENTE_FLUJO[f.fuente]}`, alTocar: ir ? () => ir({ seccion: 'flujo' }) : undefined, filas: v ? [
         { etiqueta: 'flujo operativo', valor: pesos(f.flujoOperativo), nat: v.nat, fuente: v.fuente },
         ...(completo ? [{ etiqueta: 'acumulado', valor: pesos(acum), color: C.aqua, fuente: 'suma de los meses completos' }] : [{ etiqueta: 'acumulado', valor: 'no suma (mes incompleto)' }]),
       ] : [{ etiqueta: 'flujo operativo', valor: 'sin datos', nat: 'falta' as const, fuente: 'no hay extractos ni histórico del mes' }] },
@@ -75,7 +87,7 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
     const cv = costoValor(r), rv = resultadoValor(r)
     return {
       etiqueta: mesCorto(r.mes), barras: [r.ingresos, cv], punto: rv,
-      tip: { titulo: mesLargo(r.mes), filas: [
+      tip: { titulo: mesLargo(r.mes), alTocar: panelR && detalleKpi('resultado', r.mes) ? () => panelR.abrir(`Resultado · ${mesLargo(r.mes)}`, detalleKpi('resultado', r.mes)) : undefined, filas: [
         { etiqueta: 'ingresos', valor: r.ingresos.v != null ? pesos(r.ingresos.v) : 'falta', nat: r.ingresos.nat, fuente: r.ingresos.fuente, color: C.azul },
         { etiqueta: 'costo total', valor: cv ? pesos(cv.v) : 'falta', nat: cv?.nat ?? 'falta', fuente: cv?.fuente ?? 'faltan componentes obligatorios', color: C.naranja },
         { etiqueta: rv?.informado ? 'resultado informado por el análisis' : 'resultado', valor: rv ? pesos(rv.v) : 'falta', nat: rv?.nat ?? 'falta', fuente: rv?.fuente, color: C.aqua },
@@ -109,9 +121,28 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
     }
   }
 
+  const graficoRespaldo = resp.length > 0 ? (
+    <div style={{ display: 'grid', gap: 6 }}>
+      <b>Respaldo financiero de {mesLargo(mesResp!)}: {mpesos(resp.reduce((a, r) => a + Number(r.valor_c), 0))}</b>
+      <TortaPartes pregunta="¿Dónde está el respaldo?" partes={resp.map((r) => ({ t: `${r.concepto}${r.banco ? ` (${r.banco})` : ''}`, v: Number(r.valor_c) }))} />
+      <Nota>Respaldo = FIMA + dólares en Galicia (Balanz aparte). Fuente de cada línea: {Array.from(new Set(resp.map((r) => r.fuente))).join(' · ')}.</Nota>
+    </div>
+  ) : null
+  const graficoCaja = (
+        <ColumnasConLinea pregunta="¿Cuánta caja generó la operación cada mes?" nombreColumna="Flujo operativo" nombreLinea="Acumulado (meses completos)" puntos={puntos}
+          subtitulo="Sin traspasos entre cuentas propias, inversiones, socios ni gastos personales de la familia. «hist.» = histórico (análisis manual); «parcial» = un solo banco (incompleto, no suma al acumulado)."
+          tabla={{ columnas: ['Mes', 'Fuente', 'Flujo operativo', 'Acumulado'], filas: puntos.map((p, i) => [mesLargo(t.flujo[i].mes), <>{FUENTE_FLUJO[t.flujo[i].fuente]} {p.parcial && <SelloParcial />}</>, p.valor ? pesos(p.valor.v) : '—', p.linea != null ? pesos(p.linea) : '—']) }} />
+  )
+  const graficoIngresos = (
+        <ColumnasAgrupadas pregunta="¿Los ingresos cubrieron el costo total?" series={[{ nombre: 'Ingresos', color: C.azul }, { nombre: 'Costo total', color: C.naranja }]} nombrePunto="Resultado" grupos={grupos}
+          subtitulo="Devengado por mes de servicio. Punto hueco = resultado no real o informado por el análisis."
+          tabla={{ columnas: ['Mes', 'Ingresos', 'Costo total', 'Resultado'], filas: t.resultado.map((r) => { const cv = costoValor(r), rv = resultadoValor(r)
+            return [mesLargo(r.mes), r.ingresos.v != null ? <>{pesos(r.ingresos.v)} <Sello nat={r.ingresos.nat} /></> : <Sello nat="falta" />, cv ? <>{pesos(cv.v)} <Sello nat={cv.nat} /></> : <Sello nat="falta" />,
+              rv ? <>{pesos(rv.v)} <Sello nat={rv.nat} />{rv.informado && ' (informado por el análisis)'}</> : <Sello nat="falta" />] }) }} />
+  )
   return (
     <div style={{ display: 'grid', gap: 12 }}>
-      <Indicadores t={t} ir={ir} />
+      <Indicadores t={t} ir={ir} detalle={detalleKpi} />
       {ultR?.r.modelo && <Respuestas m={ultR.r.modelo} bandeja={bandeja} t={t} ir={ir} />}
       <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>
         <Indicador titulo={`Flujo operativo · ${ultF ? mesLargo(ultF.mes) : 'sin mes completo'}`} valor={mpesos(ultF?.flujoOperativo)} nat={ultF ? 'real' : 'falta'}
@@ -119,13 +150,13 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
         <Indicador titulo="Flujo operativo acumulado" valor={mpesos(completos.length ? acumFlujo : null)} nat={completos.length ? 'real' : 'falta'}
           pie={`${completos.length} mes(es) completos${parciales.length ? ` · excluye ${parciales.length} mes(es) parciales` : ''}`} />
         <Indicador titulo={`Resultado devengado · ${ultR ? mesLargo(ultR.r.mes) : '—'}`} valor={mpesos(ultR?.v.v)} nat={ultR?.v.nat ?? 'falta'}
-          onClick={ultR?.r.modelo && fam ? () => setVerFam(!verFam) : undefined} activo={verFam}
+          onClick={ultR?.r.modelo && fam ? () => (panelR ? panelR.abrir(`Después de la familia · ${mesLargo(ultR.r.mes)}`, <ResultadoFinal m={ultR.r.modelo!} d={fam} />) : setVerFam(!verFam)) : undefined} activo={verFam}
           pie={ultR ? <>{ultR.v.informado ? 'Resultado informado por el análisis' : `Margen ${pct(ultR.r.margen)}`}{ultR.r.modelo && fam && <><br />Después de la familia: <b>{mpesos(familiaDelMes(fam, ultR.r.modelo).final)}</b> · ver detalle</>}</> : 'Faltan componentes obligatorios'} />
         <Indicador titulo="Resultado acumulado" valor={mpesos(conRes.length ? acumRes : null)} nat={natAcum} pie={`${conRes.length} mes(es) con resultado`} />
         <Indicador titulo="Margen del período" valor={pct(margenAcum)} nat={calculados.length ? natCompuesta(calculados.map((r) => resultadoValor(r)!)) : 'falta'}
           pie={`Resultado ÷ ingresos de ${calculados.length} mes(es) calculados`} />
         <Indicador onClick={ir ? () => ir({ seccion: 'cierre' }) : undefined} titulo="Pendientes de la bandeja" valor={`${bandeja}`} pie={<>Importe neto en el período: {pesos(pendImporte)} · ver el cierre del mes</>} />
-        <Indicador onClick={resp.length ? () => setVerResp(!verResp) : undefined} activo={verResp} titulo={`Respaldo financiero${mesResp ? ` · ${mesLargo(mesResp)}` : ''}`} valor={mpesos(resp.length ? resp.reduce((a, r) => a + Number(r.valor_c), 0) : null)} nat={natResp}
+        <Indicador onClick={resp.length ? () => (panelR ? panelR.abrir('Respaldo financiero', graficoRespaldo) : setVerResp(!verResp)) : undefined} activo={verResp} titulo={`Respaldo financiero${mesResp ? ` · ${mesLargo(mesResp)}` : ''}`} valor={mpesos(resp.length ? resp.reduce((a, r) => a + Number(r.valor_c), 0) : null)} nat={natResp}
           pie={resp.length ? resp.map((r) => `${r.concepto}: ${mpesos(Number(r.valor_c))}`).join(' · ') : 'Sin datos de respaldo en el período'} />
       </div>
 
@@ -136,18 +167,9 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
           <TortaPartes pregunta="¿Dónde está el respaldo?" partes={resp.map((r) => ({ t: `${r.concepto}${r.banco ? ` (${r.banco})` : ''}`, v: Number(r.valor_c) }))} />
           <Nota>Respaldo = FIMA + dólares en Galicia (Balanz aparte). Fuente de cada línea: {Array.from(new Set(resp.map((r) => r.fuente))).join(' · ')}. La evolución mensual de la caja está en «Caja y respaldo».</Nota>
         </Tarjeta>)}
-      <Tarjeta>
-        <ColumnasConLinea pregunta="¿Cuánta caja generó la operación cada mes?" nombreColumna="Flujo operativo" nombreLinea="Acumulado (meses completos)" puntos={puntos}
-          subtitulo="Sin traspasos entre cuentas propias, inversiones, socios ni gastos personales de la familia. «hist.» = histórico (análisis manual); «parcial» = un solo banco (incompleto, no suma al acumulado)."
-          tabla={{ columnas: ['Mes', 'Fuente', 'Flujo operativo', 'Acumulado'], filas: puntos.map((p, i) => [mesLargo(t.flujo[i].mes), <>{FUENTE_FLUJO[t.flujo[i].fuente]} {p.parcial && <SelloParcial />}</>, p.valor ? pesos(p.valor.v) : '—', p.linea != null ? pesos(p.linea) : '—']) }} />
-      </Tarjeta>
-      <Tarjeta>
-        <ColumnasAgrupadas pregunta="¿Los ingresos cubrieron el costo total?" series={[{ nombre: 'Ingresos', color: C.azul }, { nombre: 'Costo total', color: C.naranja }]} nombrePunto="Resultado" grupos={grupos}
-          subtitulo="Devengado por mes de servicio. Punto hueco = resultado no real o informado por el análisis."
-          tabla={{ columnas: ['Mes', 'Ingresos', 'Costo total', 'Resultado'], filas: t.resultado.map((r) => { const cv = costoValor(r), rv = resultadoValor(r)
-            return [mesLargo(r.mes), r.ingresos.v != null ? <>{pesos(r.ingresos.v)} <Sello nat={r.ingresos.nat} /></> : <Sello nat="falta" />, cv ? <>{pesos(cv.v)} <Sello nat={cv.nat} /></> : <Sello nat="falta" />,
-              rv ? <>{pesos(rv.v)} <Sello nat={rv.nat} />{rv.informado && ' (informado por el análisis)'}</> : <Sello nat="falta" />] }) }} />
-      </Tarjeta>
+      <GraficosPrincipales t={t} ir={ir} graficoCaja={graficoCaja} graficoIngresos={graficoIngresos} graficoRespaldo={graficoRespaldo} fam={fam}
+        abrir={panelR ? (p, mes, soloGrupos) => { const mm = t.resultado.find((r) => r.mes === mes)?.modelo, cc = gerR?.g?.calculos.find((x) => x.costo.mes === mes); if (mm && cc) panelR.abrir(`Composición · ${mesLargo(mes)}`, <PanelComposicion p={p} m={mm} c={cc} historia={historiaR} t={t} ir={ir} soloGrupos={soloGrupos} />) } : undefined}
+        abrirFamilia={panelR && fam ? (mes) => { const mm = t.resultado.find((r) => r.mes === mes)?.modelo; if (mm) panelR.abrir(`Después de la familia · ${mesLargo(mes)}`, <ResultadoFinal m={mm} d={fam} />) } : undefined} />
       <Tarjeta>
         {filasComp.length ? (
           <BarrasH pregunta={`¿Cómo viene ${ref ? mesLargo(ref) : 'el último mes'} frente al mes anterior y al promedio?`} filas={filasComp} anchoEtiqueta={190} alturaFila={22}
@@ -164,7 +186,9 @@ function Respuestas({ m, bandeja, t, ir }: { m: ModeloMes; bandeja: number; t: T
   const c = ger?.g?.calculos.find((x) => x.costo.mes === m.mes) ?? null
   const historia = (ger?.g?.calculos ?? []).map((x) => x.costo)
   const [abierto, setAbierto] = useState<Panel | null>(null)
-  const ab = (p: Panel) => (c ? { onClick: () => setAbierto(abierto === p ? null : p), activo: abierto === p } : {})
+  const panel = usePanel()
+  // Con panel lateral, la composición se abre al costado (la pantalla queda como estaba); si no, debajo.
+  const ab = (p: Panel) => (c ? { onClick: () => (panel ? panel.abrir(`Composición · ${mesLargo(m.mes)}`, <PanelComposicion p={p} m={m} c={c} historia={historia} t={t} ir={ir} />) : setAbierto(abierto === p ? null : p)), activo: !panel && abierto === p } : {})
   const op = m.grupos.directo + m.grupos.indirecto
   const prov = m.nat !== 'real' || m.ingresosEstimados !== 0 || m.costoEstimado !== 0 || m.costoPendiente !== 0
   const h = (v: number | null) => (v == null ? '—' : `${pesos(Math.round(v))}/h`)
@@ -190,15 +214,24 @@ function Respuestas({ m, bandeja, t, ir }: { m: ModeloMes; bandeja: number; t: T
   )
 }
 
-type Panel = 'vendi' | 'servicio' | 'administrar' | 'estructura' | 'gano' | 'clientes' | 'vender' | 'falta'
+export type Panel = 'vendi' | 'servicio' | 'administrar' | 'estructura' | 'gano' | 'clientes' | 'vender' | 'falta' | 'costos'
 const finMes = (m: string) => { const [a, mm] = m.slice(0, 7).split('-').map(Number); return `${m.slice(0, 7)}-${String(new Date(a, mm, 0).getDate()).padStart(2, '0')}` }
 const RR = { textAlign: 'right' as const }
 
 /** Panel de composición de un indicador del Resumen: gráfico, partes, % y acceso a los movimientos originales. */
-function PanelComposicion({ p, m, c, historia, t, ir, onCerrar }: { p: Panel; m: ModeloMes; c: CalculoMes; historia: CalculoMes['costo'][]; t: Tablero; ir?: (d: Destino) => void; onCerrar: () => void }) {
+export function PanelComposicion({ p, m, c, historia, t, ir, onCerrar, soloGrupos }: { p: Panel; m: ModeloMes; c: CalculoMes; historia: CalculoMes['costo'][]; t: Tablero; ir?: (d: Destino) => void; onCerrar?: () => void
+  /** Para p = 'costos': sólo estos grupos (p. ej. al tocar una porción de la torta). */
+  soloGrupos?: GrupoEconomico[] }) {
   const k = c.costo
+  const panel = usePanel()
   const subs = (gs: GrupoEconomico[]) => k.grupos.filter((x) => gs.includes(x.grupo)).sort((a, b) => b.importe - a.importe)
-  const mov = (sub: string) => { const d = movDeSub(sub); return d && ir ? <button className="btn" style={{ fontSize: 11, padding: '0 6px' }} onClick={() => ir({ seccion: 'movimientos', desde: m.mes.slice(0, 10), hasta: finMes(m.mes), ...d })}>Movimientos</button> : null }
+  const verMov = (sub: string) => {
+    const d = movDeSub(sub)
+    if (!d || !panel) return null
+    const inicial = d.tratamiento === 'bandeja' ? { clase: 'pendiente' as const } : { clase: 'todo' as const, categoria: d.categoria }
+    return <button className="btn" style={{ fontSize: 11, padding: '0 6px' }} onClick={() => panel.bajar(sub, <DesgloseGastos mes={m.mes} inicial={inicial} />)}>Ver movimientos</button>
+  }
+  const mov = (sub: string) => { const d = movDeSub(sub); if (d && panel) return verMov(sub); return d && ir ? <button className="btn" style={{ fontSize: 11, padding: '0 6px' }} onClick={() => ir({ seccion: 'movimientos', desde: m.mes.slice(0, 10), hasta: finMes(m.mes), ...d })}>Movimientos</button> : null }
   const tablaSubs = (gs: GrupoEconomico[]) => {
     const tot = subs(gs).reduce((a, x) => a + x.importe, 0)
     const hh = (v: number) => (m.horas ? pesos(Math.round(v / m.horas)) : '—')
@@ -221,7 +254,13 @@ function PanelComposicion({ p, m, c, historia, t, ir, onCerrar }: { p: Panel; m:
   }
   const porGrupo = (gs: GrupoEconomico[]) => gs.map((g) => ({ t: GRUPOS.find((x) => x.k === g)!.t, v: m.grupos[g] }))
   let titulo = '', cuerpo: ReactNode = null, nota = ''
-  if (p === 'vendi') {
+  if (p === 'costos') {
+    const gs = soloGrupos ?? GRUPOS.filter((g) => g.costo).map((g) => g.k)
+    const tot = gs.reduce((a, g) => a + m.grupos[g], 0)
+    titulo = soloGrupos ? `${gs.map((g) => GRUPOS.find((x) => x.k === g)!.t).join(' + ')} · ${mesLargo(m.mes)}: ${mpesos(tot)}` : `Costo total de ${mesLargo(m.mes)}: ${mpesos(m.costo)}`
+    cuerpo = <>{gs.length > 1 && <TortaPartes pregunta="¿En qué grupos se compone?" partes={porGrupo(gs)} />}{tablaSubs(gs)}</>
+    nota = 'Costo devengado por mes de servicio, agrupado sin repetir importes: cada concepto está en un solo grupo y los grupos suman el costo total. «Ver movimientos» abre los pagos del banco y la tarjeta detrás del concepto (criterio de caja, por mes de pago).'
+  } else if (p === 'vendi') {
     titulo = `Ventas de ${mesLargo(m.mes)}: ${mpesos(m.ingresos)}`
     const cs = [...c.clientes].filter((x) => x.ingresos).sort((a, b) => b.ingresos - a.ingresos)
     cuerpo = <>
@@ -292,15 +331,15 @@ function PanelComposicion({ p, m, c, historia, t, ir, onCerrar }: { p: Panel; m:
     nota = 'Al cargar el dato real (F.931, factura, clasificación) la estimación se reemplaza sola, sin duplicarse, y se recalculan todas las pantallas. Las decisiones están en Tablero del gerente → Para decidir.'
   }
   return (
-    <div style={{ border: `1px solid ${C.azul}`, borderRadius: 8, padding: 10, display: 'grid', gap: 8, marginTop: 8 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}><b>{titulo}</b><button className="btn" onClick={onCerrar}>Cerrar</button></div>
+    <div style={onCerrar ? { border: `1px solid ${C.azul}`, borderRadius: 8, padding: 10, display: 'grid', gap: 8, marginTop: 8 } : { display: 'grid', gap: 8 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}><b>{titulo}</b>{onCerrar && <button className="btn" onClick={onCerrar}>Cerrar</button>}</div>
       <div style={{ overflowX: 'auto', display: 'grid', gap: 8 }}>{cuerpo}</div>
       {nota && <Nota>{nota}</Nota>}
     </div>
   )
 }
 
-type DatosFamilia = { mesEnCurso: string; grupos: GrupoFam[]; sueldos: SueldoFam[]; banco: BancoFam[]; efectivo: EfectivoFam[]; tarjeta: TarjetaFam[] }
+export type DatosFamilia = { mesEnCurso: string; grupos: GrupoFam[]; sueldos: SueldoFam[]; banco: BancoFam[]; efectivo: EfectivoFam[]; tarjeta: TarjetaFam[] }
 
 /**
  * Resultado de la empresa y lo que queda después de los gastos de la familia del mismo mes (gastos
@@ -308,7 +347,7 @@ type DatosFamilia = { mesEnCurso: string; grupos: GrupoFam[]; sueldos: SueldoFam
  * tarjeta). Los sueldos de los socios no se restan: ya son costo de la empresa. Mismas partidas que
  * Economía familiar.
  */
-function useFamiliaMes(): DatosFamilia | null {
+export function useFamiliaMes(): DatosFamilia | null {
   const [d, setD] = useState<DatosFamilia | null>(null)
   useEffect(() => { api<DatosFamilia>('familia').then(setD).catch(() => setD(null)) }, [])
   return d
@@ -317,7 +356,7 @@ function familiaDelMes(d: DatosFamilia, m: ModeloMes) {
   const { partidas } = partidasFamilia({ meses: [m.mes], mesEnCurso: d.mesEnCurso, grupos: d.grupos, sueldos: d.sueldos, banco: d.banco, efectivo: d.efectivo, tarjeta: d.tarjeta })
   return { final: m.resultado - totales(partidas).familiar }
 }
-function ResultadoFinal({ m, d, onCerrar }: { m: ModeloMes; d: DatosFamilia; onCerrar: () => void }) {
+export function ResultadoFinal({ m, d, onCerrar }: { m: ModeloMes; d: DatosFamilia; onCerrar?: () => void }) {
   const { partidas, pendientes } = partidasFamilia({ meses: [m.mes], mesEnCurso: d.mesEnCurso, grupos: d.grupos, sueldos: d.sueldos, banco: d.banco, efectivo: d.efectivo, tarjeta: d.tarjeta })
   const t = totales(partidas)
   const sinClasificar = pendientes.reduce((a, p) => a + p.importe_c, 0)
@@ -326,7 +365,7 @@ function ResultadoFinal({ m, d, onCerrar }: { m: ModeloMes; d: DatosFamilia; onC
   const porGrupo = grupos.map((g) => ({ g, t: totales(partidas.filter((p) => p.grupo === g.id)) })).filter((x) => x.t.familiar)
   return (
     <div className="card" style={{ padding: 10, display: 'grid', gap: 6 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b>¿Cuánto queda después de los gastos de la familia? · {mesLargo(m.mes)}</b><button className="btn" onClick={onCerrar}>Cerrar</button></div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b>¿Cuánto queda después de los gastos de la familia? · {mesLargo(m.mes)}</b>{onCerrar && <button className="btn" onClick={onCerrar}>Cerrar</button>}</div>
       <table className="table" style={{ fontSize: 13, maxWidth: 620 }}><tbody>
         <tr style={{ fontWeight: 600 }}><td>Resultado de la empresa</td><td style={RR}>{mpesos(m.resultado)}</td></tr>
         {porGrupo.map(({ g, t: x }) => (

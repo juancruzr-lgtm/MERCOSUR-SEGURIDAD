@@ -10,7 +10,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type SVGProps } from 'react'
 import { C, NAT_TXT, Sello, TablaScroll, mpesos, type Naturaleza, type Valor } from './comun'
 
-export type Tip = { titulo: string; filas: { etiqueta: string; valor: string; nat?: Naturaleza; fuente?: string; color?: string }[] }
+export type Tip = { titulo: string; filas: { etiqueta: string; valor: string; nat?: Naturaleza; fuente?: string; color?: string }[]
+  /** Si está, la parte del gráfico se puede tocar (o Enter) para abrir su detalle. */
+  alTocar?: () => void }
 type Mostrar = (t: Tip) => Partial<SVGProps<SVGElement>>
 export type Tabla = { columnas: string[]; filas: ReactNode[][] }
 
@@ -103,7 +105,8 @@ export function Grafico({ pregunta, subtitulo, tabla, leyenda, alto = 240, minAn
       tabIndex: 0, role: 'img', 'aria-label': `${t.titulo}: ${t.filas.map((f) => `${f.etiqueta} ${f.valor}${f.nat ? ` (${NAT_TXT[f.nat]})` : ''}`).join('; ')}`,
       onMouseMove: (e) => pos(e.clientX, e.clientY), onMouseLeave: () => setTip(null), onBlur: () => setTip(null),
       onFocus: (e) => { const b = (e.target as Element).getBoundingClientRect(); pos(b.left + b.width / 2, b.top) },
-      style: { cursor: 'default', outline: 'none' },
+      style: { cursor: t.alTocar ? 'pointer' : 'default', outline: 'none' },
+      ...(t.alTocar ? { role: 'button', onClick: () => { setTip(null); t.alTocar!() }, onKeyDown: (e: any) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTip(null); t.alTocar!() } } } : {}),
     }
   }
   // Ancho máximo: en pantallas anchas el gráfico no se estira (la letra de las tablas no crece con él).
@@ -149,6 +152,7 @@ export function Grafico({ pregunta, subtitulo, tabla, leyenda, alto = 240, minAn
                   {f.fuente && <div style={{ opacity: 0.65, fontSize: 11 }}>Fuente: {f.fuente}</div>}
                 </div>
               ))}
+              {tip.alTocar && <div style={{ marginTop: 4, color: '#93c5fd' }}>Tocá para ver el detalle</div>}
             </div>
           )}
         </div>

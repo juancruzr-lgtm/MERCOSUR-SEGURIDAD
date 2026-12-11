@@ -25,6 +25,7 @@ import Familia from './Familia'
 import { AltaCuenta, Importar, Lista, Parametros, Reglas } from './Operacion'
 import { mesesEntre } from '@/lib/finanzas/tablero'
 import { COMPARACIONES } from '@/lib/finanzas/indicadores'
+import { ProveedorPanel } from './PanelLateral'
 
 export type Seccion = 'cierre' | 'resumen' | 'horas' | 'rentabilidad' | 'gerente' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
 const ANALISIS: Seccion[] = ['cierre', 'resumen', 'horas', 'rentabilidad', 'gerente', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador']
@@ -207,6 +208,7 @@ function Analisis({ t: tNuevo, seccion, bandeja, ir, irPendientes, pestana, titu
   if (!ger.g) return <div className="card" style={{ padding: 12 }}>Calculando el modelo económico…</div>
   return (
     <GerenteCtx.Provider value={ger}>
+      <ProveedorPanel clave={seccion}>
       {recalculando && <div className="card" style={{ padding: 10, fontWeight: 600, color: '#fbbf24' }}>⏳ Recalculando el modelo económico: hasta que termine ves el cálculo anterior completo.</div>}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end' }}>
         <button className="btn" disabled={bajando} onClick={() => bajar(false)} title="Cada tabla de esta página en una hoja, con los números como números">⬇ Excel de esta página</button>
@@ -225,6 +227,7 @@ function Analisis({ t: tNuevo, seccion, bandeja, ir, irPendientes, pestana, titu
       {seccion === 'clientes' && <Clientes t={tu} />}
       {seccion === 'simulador' && <Simulador t={t} />}
       </div>
+      </ProveedorPanel>
     </GerenteCtx.Provider>
   )
 }

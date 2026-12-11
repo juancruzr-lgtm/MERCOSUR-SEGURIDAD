@@ -1,7 +1,8 @@
 'use client'
 // Mis finanzas — los seis indicadores de arriba (horas vendidas, facturación, precio por hora, costos,
 // resultado y margen) con su variación contra el período elegido. Cada uno lleva a su análisis.
-import { useContext } from 'react'
+import { useContext, type ReactNode } from 'react'
+import { usePanel } from './PanelLateral'
 import { C, MesCtx, Sello, horasTxt, mesLargo, mpesos, pct, pesos0, type Destino, type Tablero } from './comun'
 import type { ModeloMes } from '@/lib/finanzas/modelo'
 import { COMPARACIONES, mesesBase, seisIndicadores, type ClaveKpi, type Comparacion, type Kpi } from '@/lib/finanzas/indicadores'
@@ -34,8 +35,11 @@ function variacionTxt(k: Kpi) {
   return { txt: `${v > 0 ? '▲' : v < 0 ? '▼' : '='} ${txt}`, color: bueno == null ? C.tenue : bueno ? '#4ade80' : '#f87171' }
 }
 
-export default function Indicadores({ t, ir }: { t: Tablero; ir?: (d: Destino) => void }) {
+export default function Indicadores({ t, ir, detalle }: { t: Tablero; ir?: (d: Destino) => void
+  /** Composición de cada indicador para el panel lateral (si no hay, el indicador lleva directo a su análisis). */
+  detalle?: (k: ClaveKpi, mes: string) => ReactNode }) {
   const ctx = useContext(MesCtx)
+  const panel = usePanel()
   const comp: Comparacion = (ctx?.comp as Comparacion) ?? 'anterior'
   const modelos = t.resultado.map((r) => r.modelo).filter((m): m is ModeloMes => !!m)
   if (!modelos.length) return null
@@ -45,6 +49,13 @@ export default function Indicadores({ t, ir }: { t: Tablero; ir?: (d: Destino) =
   if (!kpis) return null
   const base = mesesBase(modelos, mes, comp)
   const contra = comp === 'promedio' ? `el promedio de ${base.length} mes(es)` : base[0] ? mesLargo(base[0].mes) : null
+  const tocar = (k: ClaveKpi) => {
+    const cuerpo = detalle?.(k, mes)
+    if (panel && cuerpo) {
+      panel.abrir(`${TITULO[k]} · ${mesLargo(mes)}`, <>{cuerpo}{ir && <div><button className="btn" onClick={() => ir({ seccion: DESTINO[k] } as Destino)}>Ver el análisis completo ›</button></div>}</>)
+    } else ir?.({ seccion: DESTINO[k] } as Destino)
+  }
+  const puede = !!ir || !!(panel && detalle)
   return (
     <div className="card" style={{ padding: 12, display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
@@ -55,10 +66,10 @@ export default function Indicadores({ t, ir }: { t: Tablero; ir?: (d: Destino) =
         {kpis.map((k) => {
           const vr = variacionTxt(k)
           return (
-            <div key={k.clave} className="card" role={ir ? 'button' : undefined} tabIndex={ir ? 0 : undefined} title={`${AYUDA[k.clave]} Tocá para ver el análisis.`}
-              onClick={ir ? () => ir({ seccion: DESTINO[k.clave] } as Destino) : undefined}
-              onKeyDown={ir ? (e) => { if (e.key === 'Enter') ir({ seccion: DESTINO[k.clave] } as Destino) } : undefined}
-              style={{ padding: 10, display: 'grid', gap: 2, cursor: ir ? 'pointer' : undefined, minWidth: 0 }}>
+            <div key={k.clave} className="card" role={puede ? 'button' : undefined} tabIndex={puede ? 0 : undefined} title={`${AYUDA[k.clave]} Tocá para ver de qué se compone.`}
+              onClick={puede ? () => tocar(k.clave) : undefined}
+              onKeyDown={puede ? (e) => { if (e.key === 'Enter') tocar(k.clave) } : undefined}
+              style={{ padding: 10, display: 'grid', gap: 2, cursor: puede ? 'pointer' : undefined, minWidth: 0 }}>
               <div style={{ fontSize: 13, opacity: 0.8 }}>{TITULO[k.clave]}</div>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 28, fontWeight: 700, lineHeight: 1.15 }}>{fmt(k.clave, k.valor)}</span>
