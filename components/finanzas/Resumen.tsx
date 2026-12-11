@@ -48,6 +48,8 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
   const mesResp = t.respaldo.length ? t.respaldo.map((r) => r.mes).sort().pop()! : null
   const resp = t.respaldo.filter((r) => r.mes === mesResp)
   const [verResp, setVerResp] = useState(false)
+  const [verFam, setVerFam] = useState(false)
+  const fam = useFamiliaMes()
   const natResp: Naturaleza = resp.length ? (resp.every((r) => r.naturaleza === 'real') ? 'real' : 'estimado') : 'falta'
 
   // --- gráfico 1: flujo operativo mensual + acumulado (sólo meses completos) ---
@@ -114,7 +116,8 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
         <Indicador titulo="Flujo operativo acumulado" valor={mpesos(completos.length ? acumFlujo : null)} nat={completos.length ? 'real' : 'falta'}
           pie={`${completos.length} mes(es) completos${parciales.length ? ` · excluye ${parciales.length} mes(es) parciales` : ''}`} />
         <Indicador titulo={`Resultado devengado · ${ultR ? mesLargo(ultR.r.mes) : '—'}`} valor={mpesos(ultR?.v.v)} nat={ultR?.v.nat ?? 'falta'}
-          pie={ultR ? (ultR.v.informado ? 'Resultado informado por el análisis' : `Margen ${pct(ultR.r.margen)}`) : 'Faltan componentes obligatorios'} />
+          onClick={ultR?.r.modelo && fam ? () => setVerFam(!verFam) : undefined} activo={verFam}
+          pie={ultR ? <>{ultR.v.informado ? 'Resultado informado por el análisis' : `Margen ${pct(ultR.r.margen)}`}{ultR.r.modelo && fam && <><br />Después de la familia: <b>{mpesos(familiaDelMes(fam, ultR.r.modelo).final)}</b> · ver detalle</>}</> : 'Faltan componentes obligatorios'} />
         <Indicador titulo="Resultado acumulado" valor={mpesos(conRes.length ? acumRes : null)} nat={natAcum} pie={`${conRes.length} mes(es) con resultado`} />
         <Indicador titulo="Margen del período" valor={pct(margenAcum)} nat={calculados.length ? natCompuesta(calculados.map((r) => resultadoValor(r)!)) : 'falta'}
           pie={`Resultado ÷ ingresos de ${calculados.length} mes(es) calculados`} />
@@ -123,6 +126,7 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
           pie={resp.length ? resp.map((r) => `${r.concepto}: ${mpesos(Number(r.valor_c))}`).join(' · ') : 'Sin datos de respaldo en el período'} />
       </div>
 
+      {verFam && ultR?.r.modelo && fam && <ResultadoFinal m={ultR.r.modelo} d={fam} onCerrar={() => setVerFam(false)} />}
       {verResp && resp.length > 0 && (
         <Tarjeta>
           <b>Respaldo financiero de {mesLargo(mesResp!)}: {mpesos(resp.reduce((a, r) => a + Number(r.valor_c), 0))}</b>
@@ -178,7 +182,6 @@ function Respuestas({ m, bandeja, t, ir }: { m: ModeloMes; bandeja: number; t: T
         <Indicador {...ab('vender')} titulo="¿Cuánto necesito vender?" valor={mpesos(m.equilibrioFacturacion)} nat={nat} pie={<>{m.equilibrioHoras != null ? `${m.equilibrioHoras.toLocaleString('es-AR', { maximumFractionDigits: 0 })} h` : '—'} de equilibrio · margen de seguridad {pct(m.margenSeguridad)}</>} />
         <Indicador {...ab('falta')} titulo="¿Qué información falta?" valor={mpesos(m.ingresosEstimados + m.costoEstimado + m.costoPendiente + m.faltantes.total)} nat={prov ? 'estimado' : 'real'} pie={<>ingresos sin factura {mpesos(m.ingresosEstimados)} · costos estimados o provisionados {mpesos(m.costoEstimado)} · costo sin clasificar {mpesos(m.costoPendiente)} (podría no ser de la empresa: {mpesos(m.dudoso)}){m.faltantes.total ? <> · faltan incorporar {mpesos(m.faltantes.total)}</> : null} · conciliado {pct(m.conciliado.ingresos)} de ingresos y {pct(m.conciliado.costos)} de costos · {bandeja} movimiento(s) en la bandeja</>} />
       </div>
-      <ResultadoFinal m={m} />
       {abierto && c && <PanelComposicion p={abierto} m={m} c={c} historia={historia} t={t} ir={ir} onCerrar={() => setAbierto(null)} />}
     </Tarjeta>
   )
@@ -302,12 +305,16 @@ type DatosFamilia = { mesEnCurso: string; grupos: GrupoFam[]; sueldos: SueldoFam
  * tarjeta). Los sueldos de los socios no se restan: ya son costo de la empresa. Mismas partidas que
  * Economía familiar.
  */
-function ResultadoFinal({ m }: { m: ModeloMes }) {
+function useFamiliaMes(): DatosFamilia | null {
   const [d, setD] = useState<DatosFamilia | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => { api<DatosFamilia>('familia').then(setD).catch((e) => setError(e.message)) }, [])
-  if (error) return <Nota>No se pudo calcular el resultado después de los gastos de la familia: {error}</Nota>
-  if (!d) return null
+  useEffect(() => { api<DatosFamilia>('familia').then(setD).catch(() => setD(null)) }, [])
+  return d
+}
+function familiaDelMes(d: DatosFamilia, m: ModeloMes) {
+  const { partidas } = partidasFamilia({ meses: [m.mes], mesEnCurso: d.mesEnCurso, grupos: d.grupos, sueldos: d.sueldos, banco: d.banco, efectivo: d.efectivo, tarjeta: d.tarjeta })
+  return { final: m.resultado - totales(partidas).familiar }
+}
+function ResultadoFinal({ m, d, onCerrar }: { m: ModeloMes; d: DatosFamilia; onCerrar: () => void }) {
   const { partidas, pendientes } = partidasFamilia({ meses: [m.mes], mesEnCurso: d.mesEnCurso, grupos: d.grupos, sueldos: d.sueldos, banco: d.banco, efectivo: d.efectivo, tarjeta: d.tarjeta })
   const t = totales(partidas)
   const sinClasificar = pendientes.reduce((a, p) => a + p.importe_c, 0)
@@ -316,7 +323,7 @@ function ResultadoFinal({ m }: { m: ModeloMes }) {
   const porGrupo = grupos.map((g) => ({ g, t: totales(partidas.filter((p) => p.grupo === g.id)) })).filter((x) => x.t.familiar)
   return (
     <div className="card" style={{ padding: 10, display: 'grid', gap: 6 }}>
-      <b>¿Cuánto queda después de los gastos de la familia? · {mesLargo(m.mes)}</b>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><b>¿Cuánto queda después de los gastos de la familia? · {mesLargo(m.mes)}</b><button className="btn" onClick={onCerrar}>Cerrar</button></div>
       <table className="table" style={{ fontSize: 13, maxWidth: 620 }}><tbody>
         <tr style={{ fontWeight: 600 }}><td>Resultado de la empresa</td><td style={RR}>{mpesos(m.resultado)}</td></tr>
         {porGrupo.map(({ g, t: x }) => (
