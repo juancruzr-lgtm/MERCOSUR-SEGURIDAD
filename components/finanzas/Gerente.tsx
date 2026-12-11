@@ -123,9 +123,10 @@ export default function Gerente({ t, ir, solo, inicial }: { t: Tablero; ir?: (d:
   const pestanas = solo ? todas.filter(([k]) => solo.includes(k)) : todas
   return (
     <div style={{ display: 'grid', gap: 12 }}>
-      <nav aria-label="Tablero del gerente" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        {pestanas.map(([k, txt]) => <button key={k} className={pest === k ? 'btn btn-primary' : 'btn'} aria-current={pest === k ? 'page' : undefined} onClick={() => setPest(k)}>{txt}</button>)}
-      </nav>
+      {pestanas.length > 1 && (
+        <nav aria-label="Tablero del gerente" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {pestanas.map(([k, txt]) => <button key={k} className={pest === k ? 'btn btn-primary' : 'btn'} aria-current={pest === k ? 'page' : undefined} onClick={() => setPest(k)}>{txt}</button>)}
+        </nav>)}
       {datos.avisos.length > 0 && <Nota>{datos.avisos.join(' · ')}</Nota>}
       {pest === 'decisiones' && <Bandeja items={decisiones} irA={setPest} ir={ir} />}
       {pest === 'horas' && <Horas g={g} meses={meses} t={t} />}
