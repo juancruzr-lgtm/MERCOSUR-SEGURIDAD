@@ -45,6 +45,25 @@ const h0 = (c: number | null | undefined) => (c == null ? '—' : pesos0(c))
 const R = { textAlign: 'right' as const }
 const real = (v: number | null, fuente = ''): Valor | null => (v == null ? null : { v, nat: 'real', fuente })
 
+// Demora de carga: el panel pide estos datos AL MISMO TIEMPO que el tablero. Antes se pedían recién cuando
+// llegaba el tablero (el panel no monta el análisis sin tablero): una espera después de la otra.
+// La promesa queda sólo en memoria, se usa una sola vez y sólo si es reciente.
+const precargas = new Map<string, { pr: Promise<Datos>; en: number }>()
+const periodoGerente = (desde: string, hasta: string) => `${(desde.slice(0, 7) < INICIO.slice(0, 7) ? INICIO : desde).slice(0, 7)}|${hasta.slice(0, 7)}`
+export function precargarGerente(desde: string, hasta: string) {
+  const k = periodoGerente(desde, hasta)
+  const [d, h] = k.split('|')
+  const pr = api<Datos>(`gerente?desde=${d}&hasta=${h}`)
+  pr.catch(() => {}) // el error lo informa quien la use
+  precargas.set(k, { pr, en: Date.now() })
+}
+function tomarPrecarga(desde: string, hasta: string): Promise<Datos> | undefined {
+  const k = periodoGerente(desde, hasta)
+  const p = precargas.get(k)
+  precargas.delete(k)
+  return p && Date.now() - p.en < 60_000 ? p.pr : undefined
+}
+
 /** Datos y cálculo del tablero del gerente: se calcula UNA vez en el panel y lo comparten todas las pantallas. */
 export function useGerenteDatos(t: Tablero, activo = true) {
   const desde = t.desde < INICIO ? INICIO : t.desde
@@ -61,7 +80,9 @@ export function useGerenteDatos(t: Tablero, activo = true) {
     if (!activo) return
     let vivo = true
     setError(null)
-    api<Datos>(`gerente?desde=${desde.slice(0, 7)}&hasta=${t.hasta.slice(0, 7)}`).then((d) => { if (vivo) setCargado({ clave, d }) }).catch((e) => { if (vivo) setError(e.message) })
+    // Tras «recargar» (version > 0) siempre se vuelve a pedir: la precarga es sólo para la primera carga del período.
+    const pre = version === 0 ? tomarPrecarga(desde, t.hasta) : undefined
+    ;(pre ?? api<Datos>(`gerente?desde=${desde.slice(0, 7)}&hasta=${t.hasta.slice(0, 7)}`)).then((d) => { if (vivo) setCargado({ clave, d }) }).catch((e) => { if (vivo) setError(e.message) })
     return () => { vivo = false }
   }, [desde, t.hasta, version, activo])
   const recargar = () => setVersion((v) => v + 1)
