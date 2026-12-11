@@ -3,7 +3,7 @@
  * Mis finanzas — piezas comunes: acceso a /api/finanzas, tipos del tablero, formatos y sellos
  * de naturaleza. Nada se guarda en el navegador (ni localStorage ni sessionStorage).
  */
-import type { CSSProperties, ReactNode } from 'react'
+import { createContext, useCallback, useContext, useState, type CSSProperties, type ReactNode } from 'react'
 import { supabase } from '@/lib/supabase'
 import type { ClienteMes, FilaHistorico, MesFlujo, MesResultado, Naturaleza, Valor } from '@/lib/finanzas/tablero'
 import type { Base } from '@/lib/finanzas/costos'
@@ -63,6 +63,27 @@ export function periodoPorDefecto(hoy = new Date()) {
   const a = hoy.getFullYear(), m = hoy.getMonth() + 1
   const d = new Date(a, m - 12, 1)
   return { desde: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, hasta: `${a}-${String(m).padStart(2, '0')}` }
+}
+
+// ---------- mes analizado (compartido por todas las pantallas) ----------
+/**
+ * Mes elegido a mano en cualquier selector «Mes:» de Mis finanzas (AAAA-MM). Lo comparten todas las
+ * pantallas: cambiarlo en Gastos lo cambia en Resultado, Horas, Margen, etc. Vale null mientras nadie
+ * eligió: cada pantalla usa entonces su mes por defecto (el último terminado dentro de «Hasta»).
+ * El panel lo vuelve a null cuando cambia el período general.
+ */
+export const MesCtx = createContext<{ mes: string | null; setMes: (m: string) => void } | null>(null)
+/**
+ * Mes de una pantalla: el compartido si está entre sus opciones; si no, su mes por defecto.
+ * Las opciones pueden venir como AAAA-MM o AAAA-MM-DD: se comparan por AAAA-MM y se devuelve la opción tal cual.
+ */
+export function useMesCompartido(opciones: readonly string[], porDefecto: string): [string, (m: string) => void] {
+  const ctx = useContext(MesCtx)
+  const [local, setLocal] = useState<string | null>(null)
+  const elegido = ctx ? ctx.mes : local
+  const coincide = elegido ? opciones.find((o) => o.slice(0, 7) === elegido) : undefined
+  const set = useCallback((m: string) => (ctx ? ctx.setMes(m.slice(0, 7)) : setLocal(m.slice(0, 7))), [ctx])
+  return [coincide ?? porDefecto, set]
 }
 
 // ---------- naturaleza ----------

@@ -108,7 +108,7 @@ export function Grafico({ pregunta, subtitulo, tabla, leyenda, alto = 240, minAn
   }
   // Ancho máximo: en pantallas anchas el gráfico no se estira (la letra de las tablas no crece con él).
   return (
-    <div style={{ display: 'grid', gap: 6, minWidth: 0, maxWidth: 1000 }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 6, minWidth: 0, maxWidth: 1000 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <div><div style={{ fontWeight: 600 }}>{pregunta}</div>{subtitulo && <div style={{ fontSize: 12, opacity: 0.7 }}>{subtitulo}</div>}</div>
         <button className="btn" style={{ fontSize: 12 }} aria-pressed={verTabla} onClick={() => setVerTabla(!verTabla)}>{verTabla ? 'Ver gráfico' : 'Ver tabla'}</button>
@@ -132,7 +132,7 @@ export function Grafico({ pregunta, subtitulo, tabla, leyenda, alto = 240, minAn
           </table>
         </TablaScroll>
       ) : (
-        <div ref={ref} style={{ position: 'relative', overflowX: minAncho && minAncho > ancho ? 'auto' : 'visible' }}>
+        <div ref={ref} style={{ position: 'relative', minWidth: 0, overflowX: minAncho && minAncho > ancho ? 'auto' : 'visible' }}>
           <svg width={w} height={alto} viewBox={`0 0 ${w} ${alto}`} role="group" aria-label={pregunta} style={{ display: 'block', fontSize: F, fontFamily: 'inherit' }}>
             {children(w, alto, mostrar, id)}
           </svg>
@@ -156,6 +156,9 @@ export function Grafico({ pregunta, subtitulo, tabla, leyenda, alto = 240, minAn
     </div>
   )
 }
+
+/** Margen izquierdo que alcanza para el rótulo más largo del eje (antes fijo en 62 px: se cortaban los importes largos). */
+const izqEje = (ticks: number[], fmt: (v: number) => string) => Math.max(62, Math.ceil(Math.max(0, ...ticks.map((t) => fmt(t).length)) * F * 0.62) + 10)
 
 function EjeY({ ticks, y, x0, x1, fmt }: { ticks: number[]; y: (v: number) => number; x0: number; x1: number; fmt: (v: number) => string }) {
   return (
@@ -187,7 +190,7 @@ export function ColumnasConLinea({ pregunta, subtitulo, puntos, nombreColumna, n
   return (
     <Grafico pregunta={pregunta} subtitulo={subtitulo} tabla={tabla} leyenda={leyenda} alto={250} minAncho={puntos.length * 34 + 70}>
       {(w, h, mostrar, id) => {
-        const m = { l: 62, r: 10, t: 12, b: 38 }
+        const m = { l: izqEje(ticks, fmt), r: 10, t: 12, b: 38 }
         const y = escala(ticks[0], ticks[ticks.length - 1], h - m.b, m.t)
         const banda = (w - m.l - m.r) / Math.max(1, puntos.length)
         const bw = Math.min(24, banda * 0.6)
@@ -236,7 +239,7 @@ export function ColumnasAgrupadas({ pregunta, subtitulo, series, nombrePunto, gr
     <Grafico pregunta={pregunta} subtitulo={subtitulo} tabla={tabla} alto={250} minAncho={grupos.length * (series.length * 16 + 14) + 70}
       leyenda={[...series, ...(nombrePunto ? [{ nombre: nombrePunto, color: C.aqua, tipo: 'punto' as const }] : [])]}>
       {(w, h, mostrar, id) => {
-        const m = { l: 62, r: 10, t: 12, b: 24 }
+        const m = { l: izqEje(ticks, fmt), r: 10, t: 12, b: 24 }
         const y = escala(ticks[0], ticks[ticks.length - 1], h - m.b, m.t)
         const banda = (w - m.l - m.r) / Math.max(1, grupos.length)
         const bw = Math.min(24, (banda * 0.75) / series.length - 2)
@@ -353,7 +356,7 @@ export function Cascada({ pregunta, subtitulo, pasos, tabla, fmt = mpesos }: { p
     <Grafico pregunta={pregunta} subtitulo={subtitulo} tabla={tabla} alto={270} minAncho={pasos.length * 52 + 70}
       leyenda={[{ nombre: 'Ingresos', color: C.azul }, { nombre: 'Costo', color: C.naranja }, { nombre: 'Resultado', color: C.aqua }]}>
       {(w, h, mostrar, id) => {
-        const m = { l: 62, r: 10, t: 16, b: 40 }
+        const m = { l: izqEje(ticks, fmt), r: 10, t: 16, b: 40 }
         const y = escala(ticks[0], ticks[ticks.length - 1], h - m.b, m.t)
         const banda = (w - m.l - m.r) / Math.max(1, pasos.length)
         const bw = Math.min(24, banda * 0.6)
@@ -395,7 +398,7 @@ export function Lineas({ pregunta, subtitulo, x, series, tabla, fmt }: { pregunt
   return (
     <Grafico pregunta={pregunta} subtitulo={subtitulo} tabla={tabla} alto={240} minAncho={x.length * 30 + 70} leyenda={series.map((s) => ({ nombre: s.nombre, color: s.color, tipo: 'linea' as const }))}>
       {(w, h, mostrar) => {
-        const m = { l: 62, r: 14, t: 12, b: 24 }
+        const m = { l: izqEje(ticks, fmt), r: 14, t: 12, b: 24 }
         const y = escala(ticks[0], ticks[ticks.length - 1], h - m.b, m.t)
         const banda = (w - m.l - m.r) / Math.max(1, x.length)
         const cx = (i: number) => m.l + banda * i + banda / 2

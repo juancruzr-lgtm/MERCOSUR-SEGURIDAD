@@ -5,7 +5,7 @@
 // Nada se guarda en el navegador; la planilla de sueldos se lee acá mismo y al servidor viajan
 // sólo importes, usuario_id y (si falta el usuario) el CUIL para cruzarlo.
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Destino, type Tablero, type Valor } from './comun'
+import { C, Nota, Sello, TablaScroll, Tarjeta, api, useMesCompartido, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Destino, type Tablero, type Valor } from './comun'
 import type { MesFlujo } from '@/lib/finanzas/tablero'
 import Tarjetas from './Tarjetas'
 import Efectivo from './Efectivo'
@@ -15,6 +15,7 @@ import { aumentoAcordado, type TarifaCliente } from '@/lib/finanzas/composicion-
 import AuditoriaCosto, { type FocoAuditoria } from './AuditoriaCosto'
 import { BarrasH, Cascada, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH, type Paso } from './graficos'
 import type { GrupoEconomico } from '@/lib/finanzas/estructura-economica'
+import { leerClave, pasoEnHistorial } from '@/lib/finanzas/navegacion'
 import { equilibrioDelMes, totalesGrupo } from '@/lib/finanzas/gerente'
 import {
   RUBROS, SIN_ASIGNAR, TRAMOS, armarGerente, leerHojaCostos, hoyArgentina,
@@ -23,6 +24,8 @@ import {
 
 const INICIO = '2026-07-01'
 type Pestana = 'decisiones' | 'contribucion' | 'horas' | 'cobrado' | 'composicion' | 'margen' | 'gastos' | 'eventuales' | 'detalle' | 'tarjetas' | 'caja' | 'costos'
+const PESTANAS: Pestana[] = ['decisiones', 'contribucion', 'horas', 'cobrado', 'composicion', 'margen', 'gastos', 'eventuales', 'detalle', 'tarjetas', 'caja', 'costos']
+const subDeUrl = () => (typeof window === 'undefined' ? null : leerClave(window.location.search, 'sub', PESTANAS))
 interface Datos {
   desde: string; hasta: string; hoy: string; avisos: string[]; origenes: string[]; plazos: Record<string, number>
   socios: { id: string; nombre: string }[]; clientes: { id: string; nombre: string }[]
@@ -45,10 +48,24 @@ const h0 = (c: number | null | undefined) => (c == null ? '—' : pesos0(c))
 const R = { textAlign: 'right' as const }
 const real = (v: number | null, fuente = ''): Valor | null => (v == null ? null : { v, nat: 'real', fuente })
 
+// Demora de carga: el panel pide estos datos AL MISMO TIEMPO que el tablero (antes se pedían recién
+// cuando llegaba el tablero, una espera después de la otra). La promesa queda sólo en memoria y se usa una vez.
+const precargas = new Map<string, { pr: Promise<Datos>; en: number }>()
+const claveGerente = (desde: string, hasta: string) => `${(desde.slice(0, 7) < INICIO.slice(0, 7) ? INICIO : desde).slice(0, 7)}|${hasta.slice(0, 7)}`
+export function precargarGerente(desde: string, hasta: string) {
+  const clave = claveGerente(desde, hasta)
+  const [d, h] = clave.split('|')
+  const pr = api<Datos>(`gerente?desde=${d}&hasta=${h}`)
+  pr.catch(() => {}) // el error lo informa quien la use
+  precargas.set(clave, { pr, en: Date.now() })
+}
+
 /** Datos y cálculo del tablero del gerente: se calcula UNA vez en el panel y lo comparten todas las pantallas. */
-export function useGerenteDatos(t: Tablero, activo = true) {
-  const desde = t.desde < INICIO ? INICIO : t.desde
-  const [datos, setDatos] = useState<Datos | null>(null)
+export function useGerenteDatos(tActual: Tablero, activo = true) {
+  const desdeActual = tActual.desde < INICIO ? INICIO : tActual.desde
+  // Cada respuesta del servidor queda marcada con el período que se pidió.
+  const clave = claveGerente(desdeActual, tActual.hasta)
+  const [recibido, setRecibido] = useState<{ clave: string; datos: Datos } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [version, setVersion] = useState(0)
   const [valuarSinCosto, setValuar] = useState(false)
@@ -57,18 +74,37 @@ export function useGerenteDatos(t: Tablero, activo = true) {
     if (!activo) return
     let vivo = true
     setError(null)
-    api<Datos>(`gerente?desde=${desde.slice(0, 7)}&hasta=${t.hasta.slice(0, 7)}`).then((d) => { if (vivo) setDatos(d) }).catch((e) => { if (vivo) setError(e.message) })
+    const [d, h] = clave.split('|')
+    // Sólo si es reciente (la pedida junto con este tablero); si no, se vuelve a pedir.
+    const p = precargas.get(clave)
+    const pre = p && Date.now() - p.en < 60_000 ? p.pr : undefined
+    precargas.delete(clave)
+    ;(pre ?? api<Datos>(`gerente?desde=${d}&hasta=${h}`)).then((x) => { if (vivo) setRecibido({ clave, datos: x }) }).catch((e) => { if (vivo) setError(e.message) })
     return () => { vivo = false }
-  }, [desde, t.hasta, version, activo])
+  }, [clave, version, activo])
   const recargar = () => setVersion((v) => v + 1)
 
-  const meses = useMemo(() => t.meses.filter((m) => m >= desde), [t.meses, desde])
-  const g = useMemo(() => datos && armarGerente({
+  // Al cambiar el período, el tablero nuevo puede llegar antes que estos datos (o al revés). Mezclar el
+  // tablero de un período con los datos de otro calculaba meses sin costos (costo $0, 0 h y márgenes
+  // irreales). Se sigue mostrando el último par COHERENTE (tablero y datos del mismo período) hasta que
+  // llegue el nuevo, y se avisa con `actualizando`.
+  const [par, setPar] = useState<{ t: Tablero; datos: Datos } | null>(null)
+  const coherente = recibido != null && recibido.clave === clave
+  useEffect(() => {
+    if (coherente && (par?.t !== tActual || par?.datos !== recibido!.datos)) setPar({ t: tActual, datos: recibido!.datos })
+  }, [coherente, tActual, recibido, par])
+  const t = coherente ? tActual : par?.t ?? null
+  const datos = coherente ? recibido!.datos : par?.datos ?? null
+  const desde = t ? (t.desde < INICIO ? INICIO : t.desde) : desdeActual
+  const meses = useMemo(() => (t ? t.meses.filter((m) => m >= desde) : []), [t, desde])
+  const g = useMemo(() => (t && datos) ? armarGerente({
     ...datos, meses, mesEnCurso: `${datos.hoy.slice(0, 7)}-01`, valuarSinCosto, repartirNoTrabajadas,
     ingresos: t.clientes.map((c) => ({ mes: c.mes, cliente: c.cliente, ingresos: c.ingresos })),
     resultado: t.resultado, flujo: t.flujo,
-  }), [datos, meses, t, valuarSinCosto, repartirNoTrabajadas])
-  return { desde, meses, datos, g, error, recargar, valuarSinCosto, setValuar, repartirNoTrabajadas, setRepartir }
+  }) : null, [datos, meses, t, valuarSinCosto, repartirNoTrabajadas])
+  /** Tablero con el que se calculó `g` (puede ser el del período anterior mientras se actualiza). */
+  const tablero = t
+  return { desde, meses, datos, g, tablero, actualizando: !coherente && g != null, error, recargar, valuarSinCosto, setValuar, repartirNoTrabajadas, setRepartir }
 }
 export type GerenteCalc = ReturnType<typeof useGerenteDatos>
 export const GerenteCtx = createContext<GerenteCalc | null>(null)
@@ -84,10 +120,22 @@ export function useGerente(t: Tablero): GerenteCalc {
 const finDeMes = (mes: string) => { const [a, m] = mes.slice(0, 7).split('-').map(Number); return `${mes.slice(0, 7)}-${String(new Date(a, m, 0).getDate()).padStart(2, '0')}` }
 
 export type { Pestana }
-export default function Gerente({ t, ir, solo, inicial }: { t: Tablero; ir?: (d: Destino) => void; solo?: Pestana[]; inicial?: Pestana }) {
+export default function Gerente({ t, ir, solo, inicial, irFuera }: { t: Tablero; ir?: (d: Destino) => void; solo?: Pestana[]; inicial?: Pestana; irFuera?: (p: Pestana) => void }) {
   const { meses, datos, g, error, recargar, valuarSinCosto, setValuar, repartirNoTrabajadas, setRepartir } = useGerente(t)
-  const [pest0, setPest] = useState<Pestana>(inicial ?? solo?.[0] ?? 'margen')
+  const porDefecto: Pestana = inicial ?? solo?.[0] ?? 'margen'
+  const [pest0, setPest0] = useState<Pestana>(() => subDeUrl() ?? porDefecto)
   const pest: Pestana = solo && !solo.includes(pest0) ? solo[0] : pest0
+  // La sub-pestaña va a la URL (`sub`): «Atrás» vuelve a la sub-pestaña anterior.
+  const setPest = (p: Pestana) => {
+    // Una sub-pestaña que esta vista no muestra se abre en el tablero completo (p. ej. desde «Cierre del mes»).
+    if (solo && !solo.includes(p) && irFuera) return irFuera(p)
+    setPest0(p); pasoEnHistorial({ sub: p })
+  }
+  useEffect(() => {
+    const alMoverse = () => setPest0(subDeUrl() ?? porDefecto)
+    window.addEventListener('popstate', alMoverse)
+    return () => window.removeEventListener('popstate', alMoverse)
+  }, [porDefecto])
 
   if (t.hasta < INICIO) return <Tarjeta><Nota>El tablero del gerente arranca en julio de 2026: elegí un período que lo incluya.</Nota></Tarjeta>
   if (error) return <Tarjeta>{error}</Tarjeta>
@@ -126,9 +174,9 @@ function SelMes({ meses, mes, setMes }: { meses: string[]; mes: string; setMes: 
 // Mes por defecto: el último mes TERMINADO (decisión del titular); el mes en curso sólo si se elige.
 const ultimoTerminado = (meses: string[]) => { const actual = `${hoyArgentina().slice(0, 7)}-01`; return meses.filter((x) => x < actual).pop() ?? meses[meses.length - 1] ?? '' }
 const usarMes = (meses: string[], inicial?: string) => {
-  const def = inicial && inicial < `${hoyArgentina().slice(0, 7)}-01` ? inicial : ultimoTerminado(meses)
-  const [m, set] = useState(def)
-  return [meses.includes(m) ? m : ultimoTerminado(meses), set] as const
+  const def = inicial && inicial < `${hoyArgentina().slice(0, 7)}-01` && meses.includes(inicial) ? inicial : ultimoTerminado(meses)
+  // Mes compartido con las demás pantallas (ver useMesCompartido).
+  return useMesCompartido(meses, def)
 }
 
 // ---------------------------------------------------------------- 1. Horas

@@ -6,7 +6,7 @@
 // desde ahí se reclasifica (uno o varios) con regla permanente opcional.
 // Lo personal y los retiros se muestran por socio, sin evaluaciones.
 import { useEffect, useMemo, useState } from 'react'
-import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Tablero, type Valor } from './comun'
+import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, useMesCompartido, type Tablero, type Valor } from './comun'
 import { ColumnasAgrupadas, Lineas, Torta } from './graficos'
 import { Clasificador } from './Operacion'
 import { useGerente } from './Gerente'
@@ -43,8 +43,7 @@ export default function Gastos({ t }: { t: Tablero }) {
   const todos = useMemo(() => (datos ? Array.from(new Set(datos.lineas.map((l) => l.mes))).sort() : []), [datos])
   const meses = todos.filter((m) => m >= t.desde && m <= t.hasta)
   const enCurso = datos ? `${datos.hoy.slice(0, 7)}-01` : ''
-  const [mesSel, setMes] = useState('')
-  const mes = meses.includes(mesSel) ? mesSel : meses.filter((m) => m < enCurso).pop() ?? meses[meses.length - 1] ?? ''
+  const [mes, setMes] = useMesCompartido(meses, meses.filter((m) => m < enCurso).pop() ?? meses[meses.length - 1] ?? '')
   const res = useMemo(() => (datos ? resumenPorMes(datos.lineas, todos) : []), [datos, todos])
 
   if (error) return <Tarjeta>{error}</Tarjeta>
@@ -309,7 +308,7 @@ function CostoPeriodo({ ger, meses, t }: { ger: ReturnType<typeof useGerente>; m
         </table>
       </TablaScroll>
       {auditoria && aud && <AuditoriaCosto a={auditoria} foco={aud.foco} onCerrar={() => setAud(null)} />}
-      <Nota>La rentabilidad por cliente con este mismo costo está en Tablero del gerente › Margen por cliente.</Nota>
+      <Nota>La rentabilidad por cliente con este mismo costo está en Rentabilidad por cliente › Margen por cliente.</Nota>
     </Tarjeta>
   )
 }
