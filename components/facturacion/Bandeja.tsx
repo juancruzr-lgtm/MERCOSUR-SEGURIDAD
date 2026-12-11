@@ -39,7 +39,7 @@ import { plazoPagoDias, vtoPagoAlEmitir } from '@/lib/facturacion/vto-arca'
 import { claveObjetivo, usePropuestasHoras, type PedidoPropuesta } from './usePropuestasHoras'
 
 const ESTADOS_FILTRO: Array<[string, string]> = [
-  ['para_revisar', 'Para revisar'], ['sin_aceptar', 'Horas sin aceptar'],
+  ['para_revisar', 'Para revisar'], ['sin_aceptar', 'Horas sin aceptar'], ['sin_emitir', 'Sin emitir (falta facturar)'],
   ['pendiente_generar', 'Pendiente de generar'], ['en_preparacion', 'Borrador'], ['requiere_revision', 'Requiere revisión'],
   ['lista_aprobar', 'Lista para aprobar'], ['aprobada_emitir', 'Aprobada · pendiente de emisión'], ['emitida', 'Emitida'],
   ['esperando_requisitos', 'Bloqueada por información faltante'],
@@ -78,7 +78,7 @@ function Conciliacion({ c }: { c: any }) {
   )
 }
 
-export default function Bandeja({ mes, usuarios, config, periodo }: { mes: string; usuarios: Array<{ id: string; nombre: string }>; config: Config; periodo: Periodo }) {
+export default function Bandeja({ mes, usuarios, config, periodo, filtroInicial }: { mes: string; usuarios: Array<{ id: string; nombre: string }>; config: Config; periodo: Periodo; filtroInicial?: string }) {
   // Seguro de períodos: en el mes en curso o futuro se consulta, pero no se acepta, recalcula ni aprueba.
   const { operacion, recargarOperacion } = useOperacion(mes)
   const [esperando, setEsperando] = useState<string | null>(null)
@@ -97,7 +97,7 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
   // Horas a facturar según la planilla del cliente (por objetivo), mientras se editan.
   const [facturar, setFacturar] = useState<Record<string, { h: string; motivo: string }>>({})
   const [sel, setSel] = useState<string | null>(null)
-  const [filtro, setFiltro] = useState('')
+  const [filtro, setFiltro] = useState(filtroInicial ?? '')
   const { ocupado, correr, Mensaje } = useAccion()
 
   async function cargar() {
@@ -171,6 +171,7 @@ export default function Bandeja({ mes, usuarios, config, periodo }: { mes: strin
     if (!filtro) return true
     if (filtro === 'para_revisar') return (motivos.get(f.clave) ?? []).length > 0
     if (filtro === 'sin_aceptar') return filaPendiente(f)
+    if (filtro === 'sin_emitir') return f.prefactura?.estado !== 'emitida'
     return estadoVisible(f.prefactura).clave === filtro || f.prefactura?.estado === filtro
   })
   const actual = filas.find(f => f.prefactura?.id === sel)?.prefactura
