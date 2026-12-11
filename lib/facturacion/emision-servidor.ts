@@ -20,6 +20,7 @@ import type { ComprobanteWsfe, ResultadoCae, ResultadoConsulta } from '@/lib/afi
 import { validarComprobante, CONDICION_IVA_RECEPTOR } from '@/lib/afip/wsfe'
 import { vtoPagoAlEmitir } from './vto-arca'
 import { validarFechaEmision } from './emision-guardas'
+import { alicuotaDe } from './comprobantes'
 
 export const ENVIO_COLGADO_MS = 2 * 60 * 1000
 
@@ -56,14 +57,8 @@ export type ResultadoEmision =
   | { estado: 'en_curso'; motivo: string }
   | { estado: 'invalida'; errores: string[] }
 
-const PORCENTAJES = ['21', '10.5', '27']
-
-/** Alícuota única a partir de neto e IVA (las tarifas del contrato llevan una sola). */
-export function alicuotaDe(netoC: number, ivaC: number): string | null {
-  if (ivaC === 0) return '0'
-  for (const p of PORCENTAJES) if (Math.abs(Math.round(netoC * Number(p) / 100) - ivaC) <= 1) return p
-  return null
-}
+// Alícuota única de neto + IVA: vive en ./comprobantes (la usa también la pantalla de notas); se reexporta.
+export { alicuotaDe }
 
 export function comprobanteDesdeSolicitud(e: Emision, opts: { numero: number; hoy: string; condicionIva: string; cbuFce?: string | null; plazoDias?: number | string | null; fceTransferencia?: 'SCA' | 'ADC'; fechaEmision?: string | null }): ComprobanteWsfe {
   const s = e.solicitud ?? {}

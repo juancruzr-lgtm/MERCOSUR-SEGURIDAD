@@ -119,3 +119,33 @@ export function saldoComprobante(input: {
   const ap = (input.aplicaciones ?? []).filter(x => !x.revertido).reduce((a, b) => a + b.importe, 0)
   return input.total + nd - nc - ap
 }
+
+const PORCENTAJES_IVA = ['21', '10.5', '27']
+
+/** Alícuota única a partir de neto e IVA (las tarifas del contrato llevan una sola). null = no se puede deducir. */
+export function alicuotaDe(netoC: number, ivaC: number): string | null {
+  if (ivaC === 0) return '0'
+  for (const p of PORCENTAJES_IVA) if (Math.abs(Math.round(netoC * Number(p) / 100) - ivaC) <= 1) return p
+  return null
+}
+
+export type ImportesNota = { neto_c: number; iva_c: number; total_c: number; alicuota: string }
+
+/**
+ * Importes de una NC/ND con la MISMA alícuota que su factura. ARCA exige el IVA discriminado también en
+ * las notas B (aunque el PDF de una B muestre sólo el total): una NC B de $28.032.000 sobre una factura
+ * neto + 21 % es neto 23.166.942,15 + IVA 4.865.057,85, no neto 28.032.000 sin IVA.
+ * `conIva` = el importe cargado es el total (lo que se lee en una B); si no, es el neto.
+ * null = la factura no tiene una alícuota única deducible (se cargan neto e IVA a mano).
+ */
+export function importesNota(factura: { neto_c: number; iva_c: number }, importeC: number, conIva: boolean): ImportesNota | null {
+  const alicuota = alicuotaDe(Number(factura.neto_c), Number(factura.iva_c))
+  if (alicuota == null || !Number.isInteger(importeC) || importeC <= 0) return null
+  const f = Number(alicuota) / 100
+  if (conIva) {
+    const neto = Math.round(importeC / (1 + f))
+    return { neto_c: neto, iva_c: importeC - neto, total_c: importeC, alicuota }
+  }
+  const iva = Math.round(importeC * f)
+  return { neto_c: importeC, iva_c: iva, total_c: importeC + iva, alicuota }
+}

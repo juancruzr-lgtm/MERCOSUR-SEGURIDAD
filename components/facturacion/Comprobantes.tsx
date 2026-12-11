@@ -3,7 +3,7 @@
 // (en revisión hasta confirmarlos). Correcciones sólo con NC/ND vinculadas.
 import { useEffect, useState } from 'react'
 import { api, leer, rpc } from '@/lib/facturacion/datos'
-import { numeroVisible } from '@/lib/facturacion/comprobantes'
+import { alicuotaDe, importesNota, numeroVisible } from '@/lib/facturacion/comprobantes'
 import { S, centavosDe, fecha, pesos, useAccion } from './comun'
 import FacturasExternas from './FacturasExternas'
 
@@ -18,7 +18,9 @@ export default function Comprobantes({ usuarioId, soloLectura = false }: { usuar
   const [conciliacion, setConciliacion] = useState<any>(null)
   const [buscar, setBuscar] = useState('')
   const [asoc, setAsoc] = useState<{ id: string; cliente_id: string; asociado_id: string; motivo: string } | null>(null)
-  const [nc, setNc] = useState<{ id: string; tipo: string; neto: string; iva: string; motivo: string } | null>(null)
+  // Nota de crédito/débito: el IVA se discrimina con la alícuota de su factura (también en las B: ARCA lo exige).
+  // `importe` es el total (con IVA) o el neto según `conIva`; neto/iva manuales sólo si la factura no tiene alícuota única.
+  const [nc, setNc] = useState<{ id: string; tipo: string; importe: string; conIva: boolean; neto: string; iva: string; motivo: string; factura: { neto_c: number; iva_c: number; total_c: number } } | null>(null)
   // Corrección del texto del PDF (sin tocar importes ni cantidades): texto general + un texto por renglón.
   const [txt, setTxt] = useState<{ id: string; numero: string; texto: string; renglones: Array<{ concepto: string; detalle: string }>; motivo: string } | null>(null)
   const { ocupado, correr, Mensaje } = useAccion()
@@ -58,6 +60,10 @@ export default function Comprobantes({ usuarioId, soloLectura = false }: { usuar
   useEffect(() => { correr(cargar) }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const nombre = (id: string | null) => clientes.find(c => c.id === id)?.razon_social ?? null
+  const alicuotaFactura = nc ? alicuotaDe(nc.factura.neto_c, nc.factura.iva_c) : null
+  const importesNc: { neto_c: number; iva_c: number; total_c: number } | null = !nc ? null
+    : alicuotaFactura != null ? importesNota(nc.factura, centavosDe(nc.importe) ?? 0, nc.conIva)
+    : (() => { const n = centavosDe(nc.neto), i = centavosDe(nc.iva) ?? 0; return n && n > 0 ? { neto_c: n, iva_c: i, total_c: n + i } : null })()
   // Archivados = comprobantes viejos de ex clientes, fuera de seguimiento: ocultos salvo que se pidan.
   const [verArchivados, setVerArchivados] = useState(false)
   const archivados = comps.filter(c => c.archivado_at).length
@@ -155,7 +161,8 @@ export default function Comprobantes({ usuarioId, soloLectura = false }: { usuar
                   {c.cae && <button style={S.btn2} onClick={() => correr(async () => { const r = await api(`comprobante-pdf?id=${c.id}`, undefined, 'GET'); window.open(r.url, '_blank', 'noopener') })}>PDF</button>}
                   {c.cae && c.origen === 'emision_app' && <button style={S.btn2} disabled={ocupado} onClick={() => correr(() => abrirCorreccion(c))}>Corregir texto</button>}
                   {Number(c.texto_pdf_version ?? 0) > 0 && <div style={S.sub}>Texto corregido (v{c.texto_pdf_version})</div>}
-                  {!esNota && <button style={S.btn2} onClick={() => setNc({ id: c.id, tipo: String(c.tipo === 1 ? 3 : c.tipo === 6 ? 8 : 203), neto: '', iva: '', motivo: '' })}>NC/ND</button>}
+                  {!esNota && <button style={S.btn2} onClick={() => setNc({ id: c.id, tipo: String(c.tipo === 1 ? 3 : c.tipo === 6 ? 8 : 203), importe: '', conIva: c.tipo === 6, neto: '', iva: '', motivo: '',
+                    factura: { neto_c: Number(c.neto_c), iva_c: Number(c.iva_c), total_c: Number(c.total_c) } })}>NC/ND</button>}
                 </td>}
               </tr>
             )
@@ -230,14 +237,28 @@ export default function Comprobantes({ usuarioId, soloLectura = false }: { usuar
           <select style={S.input} value={nc.tipo} onChange={e => setNc({ ...nc, tipo: e.target.value })}>
             {[['3', 'NC A'], ['2', 'ND A'], ['8', 'NC B'], ['7', 'ND B'], ['203', 'NC FCE A'], ['202', 'ND FCE A']].map(([v, t]) => <option key={v} value={v}>{t}</option>)}
           </select>
-          <input style={{ ...S.input, width: 140 }} placeholder="Neto" value={nc.neto} onChange={e => setNc({ ...nc, neto: e.target.value })} />
-          <input style={{ ...S.input, width: 140 }} placeholder="IVA" value={nc.iva} onChange={e => setNc({ ...nc, iva: e.target.value })} />
+          {alicuotaFactura != null ? <>
+            <input style={{ ...S.input, width: 160 }} placeholder={nc.conIva ? 'Importe con IVA' : 'Neto (sin IVA)'} value={nc.importe} onChange={e => setNc({ ...nc, importe: e.target.value })} />
+            <select style={S.input} value={nc.conIva ? 'con' : 'sin'} onChange={e => setNc({ ...nc, conIva: e.target.value === 'con' })}>
+              <option value="con">con IVA (total)</option><option value="sin">sin IVA (neto)</option>
+            </select>
+          </> : <>
+            <input style={{ ...S.input, width: 140 }} placeholder="Neto" value={nc.neto} onChange={e => setNc({ ...nc, neto: e.target.value })} />
+            <input style={{ ...S.input, width: 140 }} placeholder="IVA" value={nc.iva} onChange={e => setNc({ ...nc, iva: e.target.value })} />
+          </>}
           <input style={S.input} placeholder="Motivo (obligatorio)" value={nc.motivo} onChange={e => setNc({ ...nc, motivo: e.target.value })} />
-          <button style={S.btn} onClick={() => correr(async () => {
-            await rpc('fact_nota_solicitar', { p_comprobante_id: nc.id, p_tipo: Number(nc.tipo), p_neto_c: centavosDe(nc.neto), p_iva_c: centavosDe(nc.iva) ?? 0, p_motivo: nc.motivo, p_ambiente: 'produccion' })
+          <button style={S.btn} disabled={ocupado || !importesNc} onClick={() => correr(async () => {
+            if (!importesNc) throw new Error('Cargá el importe')
+            await rpc('fact_nota_solicitar', { p_comprobante_id: nc.id, p_tipo: Number(nc.tipo), p_neto_c: importesNc.neto_c, p_iva_c: importesNc.iva_c, p_motivo: nc.motivo, p_ambiente: 'produccion' })
             setNc(null); await cargar()
           }, 'Nota solicitada: queda pendiente de aprobación antes de emitir')}>Solicitar</button>
           <button style={S.btn2} onClick={() => setNc(null)}>Cancelar</button>
+        </div>
+        <div style={S.sub}>
+          {alicuotaFactura != null
+            ? `La factura es neto ${pesos(nc.factura.neto_c)} + IVA ${alicuotaFactura} % ${pesos(nc.factura.iva_c)} = ${pesos(nc.factura.total_c)}. La nota lleva la misma alícuota, también si es B (ARCA exige el IVA discriminado).`
+            : 'La factura no tiene una alícuota única: cargá neto e IVA a mano.'}
+          {importesNc && <> Nota: neto {pesos(importesNc.neto_c)} + IVA {pesos(importesNc.iva_c)} = <b>{pesos(importesNc.total_c)}</b>.</>}
         </div>
       </div>}
     </div>
