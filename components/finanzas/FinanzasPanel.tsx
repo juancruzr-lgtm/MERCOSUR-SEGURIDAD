@@ -63,8 +63,11 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
   const [destino, setDestino] = useState<Destino | null>(null)
   const [version, setVersion] = useState(0)
 
-  const recargar = useCallback(() => { api('estado').then(setEstado).catch((e) => setError(e.message)); setVersion((v) => v + 1) }, [])
-  useEffect(recargar, [recargar])
+  const cargarEstado = useCallback(() => { api('estado').then(setEstado).catch((e) => setError(e.message)) }, [])
+  const recargar = useCallback(() => { cargarEstado(); setVersion((v) => v + 1) }, [cargarEstado])
+  // Al abrir sólo se pide el estado: antes se llamaba a «recargar», que subía la versión y volvía a pedir
+  // el tablero y el gerente (dos veces cada uno, compitiendo entre sí en el servidor).
+  useEffect(cargarEstado, [cargarEstado])
   useEffect(() => {
     if (periodo.desde > periodo.hasta) return
     let vivo = true
