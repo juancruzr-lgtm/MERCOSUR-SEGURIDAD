@@ -73,7 +73,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
   // La vista nueva agrega un paso al historial; el cambio de mes sólo actualiza la dirección.
   useEffect(() => { aUrl(seccion, mes, empujar.current); empujar.current = false }, [seccion, mes])
   useEffect(() => {
-    const atras = () => { const u = deUrl(); if (!new URLSearchParams(window.location.search).get('page')?.startsWith('finanzas')) return; setDestino(null); setSeccion(u.vista ?? 'resumen'); setMes(u.mes) }
+    const atras = () => { const u = deUrl(); if (!new URLSearchParams(window.location.search).get('page')?.startsWith('finanzas')) return; setDestino(null); setSeccion(u.vista ?? 'resumen'); if (u.mes) setMes(u.mes) }
     window.addEventListener('popstate', atras)
     return () => window.removeEventListener('popstate', atras)
   }, [])
