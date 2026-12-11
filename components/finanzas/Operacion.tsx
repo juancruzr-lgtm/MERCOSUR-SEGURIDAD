@@ -144,7 +144,7 @@ export function Importar({ cuentas, onListo }: { cuentas: Cuenta[]; onListo: () 
           const fd = new FormData()
           fd.set('tipo', tipo); fd.set('cuenta_id', c?.id ?? ''); fd.set('archivo', archivo)
           if (/\.pdf$/i.test(archivo.name)) fd.set('texto', await textoDePdf(archivo))
-          r = await api(tipo === 'libro_iva' ? 'impuestos' : 'importar', { method: 'POST', body: fd }); alguno = true
+          r = await api(tipo === 'libro_iva' || tipo === 'ddjj' ? 'impuestos' : 'importar', { method: 'POST', body: fd }); alguno = true
         } catch (e: any) { r = { error: e.message, errores: e.detalle?.errores } }
       }
       setRes((x) => [...x, { nombre: archivo.name, cuenta: c?.alias, r }])
@@ -156,9 +156,9 @@ export function Importar({ cuentas, onListo }: { cuentas: Cuenta[]; onListo: () 
   return (
     <div className="card" style={{ padding: 12, display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <select value={tipo} onChange={(e) => setTipo(e.target.value)}><option value="extracto">Extracto (PDF o CSV)</option><option value="echeqs_recibidos">eCheqs recibidos</option><option value="echeqs_emitidos">eCheqs emitidos</option><option value="libro_iva">Libro IVA Digital (.zip de ARCA)</option></select>
+        <select value={tipo} onChange={(e) => setTipo(e.target.value)}><option value="extracto">Extracto (PDF o CSV)</option><option value="echeqs_recibidos">eCheqs recibidos</option><option value="echeqs_emitidos">eCheqs emitidos</option><option value="libro_iva">Libro IVA Digital (.zip de ARCA)</option><option value="ddjj">Declaración jurada de IVA (PDF de ARCA)</option></select>
         {tipo === 'extracto' && <select value={cuenta} onChange={(e) => setCuenta(e.target.value)}><option value="auto">Cuenta: automática por archivo</option>{cuentas.map((c) => <option key={c.id} value={c.id}>{c.alias}</option>)}</select>}
-        <input type="file" multiple accept={tipo === 'libro_iva' ? '.zip' : '.pdf,.csv,.txt'} onChange={(e) => { setArchivos(Array.from(e.target.files ?? [])); setRes([]) }} />
+        <input type="file" multiple accept={tipo === 'libro_iva' ? '.zip' : tipo === 'ddjj' ? '.pdf' : '.pdf,.csv,.txt'} onChange={(e) => { setArchivos(Array.from(e.target.files ?? [])); setRes([]) }} />
         <button className="btn btn-primary" disabled={!archivos.length || Boolean(ocupado)} onClick={subir}>
           {ocupado ? `Importando ${res.length + 1} de ${archivos.length}…` : archivos.length > 1 ? `Importar ${archivos.length} archivos` : 'Importar'}</button>
       </div>
@@ -171,7 +171,7 @@ export function Importar({ cuentas, onListo }: { cuentas: Cuenta[]; onListo: () 
             <tbody>{res.map(({ nombre, cuenta: al, r }, i) => (
               <tr key={i}>
                 <td>{nombre}</td><td>{al ?? '—'}</td>
-                {r.error || r.duplicado ? <td colSpan={5} /> : r.periodo != null
+                {r.error || r.duplicado || r.ddjj ? <td colSpan={5} /> : r.periodo != null
                   ? <><td style={{ textAlign: 'right' }}>{r.comprobantes}</td><td colSpan={4} /></>
                   : r.cheques != null
                   ? <><td style={{ textAlign: 'right' }}>{r.cheques}</td><td colSpan={4} /></>
@@ -180,6 +180,7 @@ export function Importar({ cuentas, onListo }: { cuentas: Cuenta[]; onListo: () 
                 <td style={r.error ? { color: 'var(--danger, #f87171)' } : undefined}>
                   {r.error ? <>{r.error}{r.errores?.length ? <ul style={{ margin: '2px 0 0 16px' }}>{r.errores.slice(0, 5).map((e: string, k: number) => <li key={k}>{e}</li>)}</ul> : null}</>
                     : r.duplicado ? r.mensaje
+                    : r.ddjj ? `OK · DDJJ de IVA ${r.periodo.slice(5, 7)}/${r.periodo.slice(0, 4)} (${r.secuencia ? `rectificativa ${r.secuencia}` : 'original'})${r.ya_cargada ? ' · ya estaba cargada' : ''} · cierra al centavo${r.coincide_libro === true ? ' · débito y crédito iguales al Libro IVA' : r.coincide_libro === false ? ' · débito o crédito distintos del Libro IVA (se informa en Impuestos)' : ' · sin Libro IVA del mes para cotejar'}`
                     : r.periodo != null ? `OK · Libro IVA ${r.periodo.slice(5, 7)}/${r.periodo.slice(0, 4)} (secuencia ${r.secuencia}) · cuadra con el XML · ventas vinculadas a Facturación: ${r.ventas_vinculadas}${r.diferencias_facturacion ? ` · ${r.diferencias_facturacion} con diferencias (se informan en Impuestos)` : ''}`
                     : r.cheques != null ? `OK · cruzados con movimientos: ${r.cruzados}`
                     : `OK · pareos ${r.pares ?? 0} · clasificados solos ${r.metricas?.automatizacion?.n ?? '—'} %${r.dias_distintos?.length ? ` · días con más movimientos en la base: ${r.dias_distintos.map((d: any) => d.dia).join(', ')}` : ''}${r.avisos?.length ? ` · ${r.avisos.join(' · ')}` : ''}`}
