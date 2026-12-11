@@ -103,7 +103,7 @@ export default function Gerente({ t, ir, solo, inicial }: { t: Tablero; ir?: (d:
       </nav>
       {datos.avisos.length > 0 && <Nota>{datos.avisos.join(' · ')}</Nota>}
       {pest === 'decisiones' && <Bandeja items={decisiones} irA={setPest} ir={ir} />}
-      {pest === 'horas' && <Horas g={g} meses={meses} />}
+      {pest === 'horas' && <Horas g={g} meses={meses} t={t} />}
       {pest === 'cobrado' && <Cobrado g={g} />}
       {pest === 'composicion' && <Composicion g={g} />}
       {pest === 'contribucion' && <Contribucion calculos={g.calculos} plazos={g.plazos} antiguedad={g.antiguedad} hoy={datos.hoy} />}
@@ -132,19 +132,33 @@ const usarMes = (meses: string[], inicial?: string) => {
 }
 
 // ---------------------------------------------------------------- 1. Horas
-function Horas({ g, meses }: { g: G; meses: string[] }) {
+function Horas({ g, meses, t }: { g: G; meses: string[]; t: Tablero }) {
   const clientes = Array.from(new Set(g.horas.map((h) => h.cliente)))
   const tot = (m: string) => g.horas.filter((h) => h.mes === m).reduce((a, h) => a + h.horas, 0)
-  const fact = (m: string) => { const xs = g.horas.filter((h) => h.mes === m && h.facturadas != null); return xs.length ? xs.reduce((a, h) => a + (h.facturadas ?? 0), 0) : null }
+  // Horas facturadas: las aprobadas en Facturación (contratos por hora) y, en los clientes que se facturan
+  // por abono o por remito (sin aprobación de horas), las horas prestadas que cubre esa factura.
+  const fact = (m: string) => {
+    const cal = g.calculos.find((c) => c.costo.mes === m)
+    let tot = 0, hay = false
+    for (const h of g.horas.filter((x) => x.mes === m)) {
+      if (h.facturadas != null) { tot += h.facturadas; hay = true; continue }
+      const cl = cal?.clientes.find((c) => c.cliente === h.cliente)
+      if (cl && (cl.modalidad === 'abono' || cl.modalidad === 'remito') && cl.ingresos > 0) { tot += h.horas; hay = true }
+    }
+    return hay ? tot : null
+  }
   const progr = (m: string) => g.horas.some((h) => h.mes === m && h.programadas)
   const porCli = (c: string, m: string) => g.horas.find((h) => h.cliente === c && h.mes === m)?.horas ?? 0
   clientes.sort((a, b) => meses.reduce((s, m) => s + porCli(b, m), 0) - meses.reduce((s, m) => s + porCli(a, m), 0))
   return (
     <div style={{ display: 'grid', gap: 12 }}>
-      <Tarjeta><EvolucionHora calculos={g.calculos} horasFacturadas={fact} /></Tarjeta>
+      <Tarjeta><EvolucionHora calculos={g.calculos} horasFacturadas={fact} facturado={(m) => {
+        const xs = t.clientes.filter((c) => c.mes === m && c.facturado)
+        return xs.length ? xs.reduce((a, c) => ({ sinIva: a.sinIva + c.facturado!.sinIva, conIva: a.conIva + c.facturado!.conIva, remitos: a.remitos + c.facturado!.remitos }), { sinIva: 0, conIva: 0, remitos: 0 }) : null
+      }} /></Tarjeta>
       <Tarjeta>
-        <ColumnasConLinea pregunta="¿Cuántas horas se venden por mes? (incluye el mes en curso programado)" nombreColumna="Horas prestadas (turnos)" nombreLinea="Horas facturadas (aprobadas)" fmt={(v) => num(v)}
-          subtitulo="Horas de los turnos, sin reemplazados, anulados ni cancelados. El mes en curso son horas programadas (borde punteado)."
+        <ColumnasConLinea pregunta="¿Cuántas horas se venden por mes? (incluye el mes en curso programado)" nombreColumna="Horas prestadas (turnos)" nombreLinea="Horas facturadas" fmt={(v) => num(v)}
+          subtitulo="Horas de los turnos, sin reemplazados, anulados ni cancelados. El mes en curso son horas programadas (borde punteado). Facturadas = horas aprobadas en Facturación (contratos por hora) + horas prestadas a clientes que se facturan por abono o remito."
           puntos={meses.map((m) => ({ etiqueta: mesCorto(m), valor: real(tot(m), 'turnos'), linea: fact(m), parcial: progr(m),
             tip: { titulo: mesLargo(m), filas: [{ etiqueta: progr(m) ? 'programadas' : 'prestadas', valor: horasTxt(tot(m)) }, { etiqueta: 'facturadas', valor: horasTxt(fact(m)) }] } }))}
           tabla={{ columnas: ['Mes', 'Horas (turnos)', 'Facturadas'], filas: meses.map((m) => [mesLargo(m) + (progr(m) ? ' (programadas)' : ''), horasTxt(tot(m)), horasTxt(fact(m))]) }} />
