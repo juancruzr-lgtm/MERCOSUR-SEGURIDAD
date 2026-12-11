@@ -12,7 +12,7 @@ import { comportamientoCostos, coberturaEstructura } from '@/lib/finanzas/contri
 import { equilibrioDelMes, type CalculoMes } from '@/lib/finanzas/gerente'
 import type { Destino } from './comun'
 import { api } from './comun'
-import { partidasFamilia, totales, type BancoFam, type EfectivoFam, type GrupoFam, type SueldoFam, type TarjetaFam } from '@/lib/finanzas/familia'
+import { SIN_GRUPO, partidasFamilia, totales, type BancoFam, type EfectivoFam, type GrupoFam, type SueldoFam, type TarjetaFam } from '@/lib/finanzas/familia'
 
 function Indicador({ titulo, valor, nat, pie, parcial, onClick, activo }: { titulo: string; valor: string; nat?: Naturaleza; pie?: ReactNode; parcial?: boolean; onClick?: () => void; activo?: boolean }) {
   return (
@@ -312,18 +312,16 @@ function ResultadoFinal({ m }: { m: ModeloMes }) {
   const t = totales(partidas)
   const sinClasificar = pendientes.reduce((a, p) => a + p.importe_c, 0)
   const final = m.resultado - t.familiar
-  const filas: [string, number, boolean?][] = [
-    ['Resultado de la empresa', m.resultado, true],
-    ['− Gastos personales pagados por la empresa', -t.gastos],
-    ['− Retiros y transferencias a socios', -t.retiros],
-    ['− Retiros en efectivo', -t.efectivo],
-    ['− Consumos personales de tarjeta', -t.tarjeta],
-  ]
+  const grupos = [...d.grupos, { id: SIN_GRUPO, nombre: 'Familia, sin asignar' }]
+  const porGrupo = grupos.map((g) => ({ g, t: totales(partidas.filter((p) => p.grupo === g.id)) })).filter((x) => x.t.familiar)
   return (
     <div className="card" style={{ padding: 10, display: 'grid', gap: 6 }}>
       <b>¿Cuánto queda después de los gastos de la familia? · {mesLargo(m.mes)}</b>
       <table className="table" style={{ fontSize: 13, maxWidth: 620 }}><tbody>
-        {filas.filter(([, v, fuerte]) => fuerte || v).map(([a, v, fuerte]) => <tr key={a} style={{ fontWeight: fuerte ? 600 : 400 }}><td>{a}</td><td style={RR}>{mpesos(v)}</td></tr>)}
+        <tr style={{ fontWeight: 600 }}><td>Resultado de la empresa</td><td style={RR}>{mpesos(m.resultado)}</td></tr>
+        {porGrupo.map(({ g, t: x }) => (
+          <tr key={g.id}><td>− {g.nombre}: gastos personales {mpesos(x.gastos + x.tarjeta)} (banco {mpesos(x.gastos)} · su tarjeta {mpesos(x.tarjeta)}){x.retiros + x.efectivo ? ` · retiros ${mpesos(x.retiros + x.efectivo)}` : ''}</td><td style={RR}>{mpesos(-x.familiar)}</td></tr>
+        ))}
         <tr style={{ fontWeight: 700, fontSize: 15 }}><td>= Resultado final (después de los gastos de la familia)</td><td style={{ ...RR, color: final < 0 ? C.rojo : C.aqua }}>{mpesos(final)}</td></tr>
       </tbody></table>
       <Nota>Los sueldos de los socios no se restan porque ya son costo de la empresa. El resultado de la empresa es {m.nat === 'real' && !m.ingresosEstimados && !m.costoPendiente ? 'definitivo' : 'provisional'} (rango {mpesos(m.rango.min)} a {mpesos(m.rango.max)}).{sinClasificar ? ` Hay ${mpesos(sinClasificar)} de tarjeta sin clasificar: hoy cuentan como costo de la empresa; si son personales, el resultado de la empresa sube y lo de la familia baja en lo mismo, y el resultado final no cambia.` : ''} El detalle está en Economía familiar.</Nota>
