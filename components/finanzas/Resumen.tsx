@@ -122,7 +122,7 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
         <Indicador titulo="Resultado acumulado" valor={mpesos(conRes.length ? acumRes : null)} nat={natAcum} pie={`${conRes.length} mes(es) con resultado`} />
         <Indicador titulo="Margen del período" valor={pct(margenAcum)} nat={calculados.length ? natCompuesta(calculados.map((r) => resultadoValor(r)!)) : 'falta'}
           pie={`Resultado ÷ ingresos de ${calculados.length} mes(es) calculados`} />
-        <Indicador titulo="Pendientes de la bandeja" valor={`${bandeja}`} pie={`Importe neto en el período: ${pesos(pendImporte)}`} />
+        <Indicador onClick={ir ? () => ir({ seccion: 'cierre' }) : undefined} titulo="Pendientes de la bandeja" valor={`${bandeja}`} pie={<>Importe neto en el período: {pesos(pendImporte)} · ver el cierre del mes</>} />
         <Indicador onClick={resp.length ? () => setVerResp(!verResp) : undefined} activo={verResp} titulo={`Respaldo financiero${mesResp ? ` · ${mesLargo(mesResp)}` : ''}`} valor={mpesos(resp.length ? resp.reduce((a, r) => a + Number(r.valor_c), 0) : null)} nat={natResp}
           pie={resp.length ? resp.map((r) => `${r.concepto}: ${mpesos(Number(r.valor_c))}`).join(' · ') : 'Sin datos de respaldo en el período'} />
       </div>
