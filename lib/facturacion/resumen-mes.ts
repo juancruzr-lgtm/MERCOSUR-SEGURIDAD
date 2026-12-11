@@ -3,7 +3,9 @@
  * lo que falta facturar (por objetivo y con su motivo) e importes sin IVA y con IVA.
  *
  * Sólo lee. Criterios:
- * - Horas trabajadas = turnos del mes sin reemplazados, anulados ni cancelados.
+ * - Período: mes calendario, salvo los objetivos de contratos con corte (regla_periodo = 'corte'), que
+ *   usan el período de su prefactura (por ejemplo, del 26 del mes anterior al 25). Ver recortarAlPeriodo.
+ * - Horas trabajadas = turnos del período sin reemplazados, anulados ni cancelados.
  * - Horas facturadas = horas aprobadas incluidas en una prefactura emitida. En los objetivos que se
  *   facturan sin aprobación de horas (abono), cuentan las horas trabajadas si hay una prefactura
  *   emitida del objetivo, o del cliente sin objetivo ni horas.
@@ -79,4 +81,22 @@ export function resumenMes(turnos: TurnoRes[], aprob: AprobacionRes[], prefs: Pr
     netoEmitido: suma(emitidas, (p) => p.neto_c), totalEmitido: suma(emitidas, (p) => p.total_c), emitidas: emitidas.length,
     netoPendiente: suma(noEmitidas, (p) => p.neto_c), totalPendiente: suma(noEmitidas, (p) => p.total_c), noEmitidas: noEmitidas.length,
   }
+}
+
+/** Período de facturación de un objetivo: [desde, hastaExcl), fechas AAAA-MM-DD. */
+export interface PeriodoObj { desde: string; hastaExcl: string }
+
+/**
+ * Deja sólo lo que cae en el período de cada objetivo: el de su contrato con corte si lo tiene,
+ * si no el mes calendario. `fecha` es la del turno o el inicio de la aprobación de horas.
+ */
+export function recortarAlPeriodo<T extends { objetivo_id: string | null }>(xs: T[], fecha: (x: T) => string, mes: string, periodos: Map<string, PeriodoObj>): T[] {
+  const desdeMes = `${mes}-01`
+  const d = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 1))
+  const hastaMes = d.toISOString().slice(0, 10)
+  return xs.filter((x) => {
+    const p = x.objetivo_id ? periodos.get(x.objetivo_id) : undefined
+    const f = fecha(x).slice(0, 10)
+    return p ? f >= p.desde && f < p.hastaExcl : f >= desdeMes && f < hastaMes
+  })
 }
