@@ -1,8 +1,7 @@
 'use client'
 // Mis finanzas — Clientes: ingresos, horas, precio por hora y margen ESTIMADO con el costo
 // medio por hora del mes; barras divergentes de margen y concentración de los ingresos.
-import { useState } from 'react'
-import { C, Nota, Sello, TablaScroll, Tarjeta, horasTxt, mesLargo, pct, pesos, pesos0, type Tablero, type Valor } from './comun'
+import { C, Nota, Sello, TablaScroll, Tarjeta, horasTxt, mesLargo, pct, pesos, pesos0, type Tablero, type Valor, useMesGlobal } from './comun'
 import { BarrasH, type FilaH } from './graficos'
 
 const ROT_EST = 'estimado con el costo medio por hora'
@@ -11,7 +10,7 @@ export default function Clientes({ t }: { t: Tablero }) {
   const mesesCon = Array.from(new Set(t.clientes.map((c) => c.mes))).sort()
   // Por defecto, el último mes terminado que calcula el modelo económico (no el mes en curso).
   const ultimoModelo = [...t.resultado].reverse().find((r) => r.modelo && mesesCon.includes(r.mes))?.mes
-  const [mes, setMes] = useState(ultimoModelo ?? mesesCon[mesesCon.length - 1] ?? '')
+  const [mes, setMes] = useMesGlobal(mesesCon, ultimoModelo ?? mesesCon[mesesCon.length - 1] ?? '')
   if (!mesesCon.length) return <Tarjeta><Nota>No hay comprobantes ni remitos de clientes en el período.</Nota></Tarjeta>
   const m = mesesCon.includes(mes) ? mes : mesesCon[mesesCon.length - 1]
   const cs = t.clientes.filter((c) => c.mes === m)

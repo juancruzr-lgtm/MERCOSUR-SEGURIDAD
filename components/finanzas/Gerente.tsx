@@ -5,7 +5,7 @@
 // Nada se guarda en el navegador; la planilla de sueldos se lee acá mismo y al servidor viajan
 // sólo importes, usuario_id y (si falta el usuario) el CUIL para cruzarlo.
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Destino, type Tablero, type Valor } from './comun'
+import { C, Nota, Sello, TablaScroll, Tarjeta, api, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Destino, type Tablero, type Valor, useMesGlobal } from './comun'
 import type { MesFlujo } from '@/lib/finanzas/tablero'
 import Tarjetas from './Tarjetas'
 import Efectivo from './Efectivo'
@@ -48,16 +48,20 @@ const real = (v: number | null, fuente = ''): Valor | null => (v == null ? null 
 /** Datos y cálculo del tablero del gerente: se calcula UNA vez en el panel y lo comparten todas las pantallas. */
 export function useGerenteDatos(t: Tablero, activo = true) {
   const desde = t.desde < INICIO ? INICIO : t.desde
-  const [datos, setDatos] = useState<Datos | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // Datos y período al que pertenecen: nunca se mezclan datos de un período con el tablero de otro
+  // (eso mostraba costos en cero mientras cargaba el período nuevo).
   const [version, setVersion] = useState(0)
+  const [cargado, setCargado] = useState<{ clave: string; d: Datos } | null>(null)
+  const clave = `${desde.slice(0, 7)}|${t.hasta.slice(0, 7)}|${version}`
+  const datos = cargado?.clave === clave ? cargado.d : null
+  const [error, setError] = useState<string | null>(null)
   const [valuarSinCosto, setValuar] = useState(false)
   const [repartirNoTrabajadas, setRepartir] = useState(false)
   useEffect(() => {
     if (!activo) return
     let vivo = true
     setError(null)
-    api<Datos>(`gerente?desde=${desde.slice(0, 7)}&hasta=${t.hasta.slice(0, 7)}`).then((d) => { if (vivo) setDatos(d) }).catch((e) => { if (vivo) setError(e.message) })
+    api<Datos>(`gerente?desde=${desde.slice(0, 7)}&hasta=${t.hasta.slice(0, 7)}`).then((d) => { if (vivo) setCargado({ clave, d }) }).catch((e) => { if (vivo) setError(e.message) })
     return () => { vivo = false }
   }, [desde, t.hasta, version, activo])
   const recargar = () => setVersion((v) => v + 1)
@@ -126,9 +130,8 @@ function SelMes({ meses, mes, setMes }: { meses: string[]; mes: string; setMes: 
 // Mes por defecto: el último mes TERMINADO (decisión del titular); el mes en curso sólo si se elige.
 const ultimoTerminado = (meses: string[]) => { const actual = `${hoyArgentina().slice(0, 7)}-01`; return meses.filter((x) => x < actual).pop() ?? meses[meses.length - 1] ?? '' }
 const usarMes = (meses: string[], inicial?: string) => {
-  const def = inicial && inicial < `${hoyArgentina().slice(0, 7)}-01` ? inicial : ultimoTerminado(meses)
-  const [m, set] = useState(def)
-  return [meses.includes(m) ? m : ultimoTerminado(meses), set] as const
+  const def = inicial && inicial < `${hoyArgentina().slice(0, 7)}-01` && meses.includes(inicial) ? inicial : ultimoTerminado(meses)
+  return useMesGlobal(meses, def)
 }
 
 // ---------------------------------------------------------------- 1. Horas

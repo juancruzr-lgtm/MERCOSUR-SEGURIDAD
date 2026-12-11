@@ -1,8 +1,7 @@
 'use client'
 // Mis finanzas — Resultado y costos: cascada del mes elegido (cada componente con su
 // naturaleza y su fuente) y la serie precio por hora vs costo por hora (equilibrio).
-import { useState } from 'react'
-import { C, COMPONENTES, Nota, Sello, TablaScroll, Tarjeta, ValorTxt, horasTxt, mesCorto, mesLargo, natCompuesta, pct, pesos, pesos0, resultadoValor, type Destino, type Tablero, type Valor } from './comun'
+import { C, COMPONENTES, Nota, Sello, TablaScroll, Tarjeta, ValorTxt, horasTxt, mesCorto, mesLargo, natCompuesta, pct, pesos, pesos0, resultadoValor, type Destino, type Tablero, type Valor, useMesGlobal } from './comun'
 import { Cascada, Lineas, type Paso } from './graficos'
 import { GRUPOS_COSTO, type ModeloMes } from '@/lib/finanzas/modelo'
 
@@ -10,7 +9,7 @@ import { GRUPOS_COSTO, type ModeloMes } from '@/lib/finanzas/modelo'
 export default function Resultado({ t, ir }: { t: Tablero; ir: (d: Destino) => void }) {
   // Mes por defecto: el último terminado que calcula el modelo económico (el mes en curso no se muestra como resultado).
   const porDefecto = [...t.resultado].reverse().find((r) => r.modelo)?.mes ?? [...t.resultado].reverse().find((r) => resultadoValor(r) != null || r.ingresos.v != null)?.mes ?? t.meses[t.meses.length - 1]
-  const [mes, setMes] = useState(porDefecto)
+  const [mes, setMes] = useMesGlobal(t.resultado.map((x) => x.mes), porDefecto)
   const r = t.resultado.find((x) => x.mes === mes) ?? t.resultado[t.resultado.length - 1]
   if (!r) return <Tarjeta><Nota>Sin meses en el período.</Nota></Tarjeta>
   const rv = resultadoValor(r)
