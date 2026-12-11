@@ -11,7 +11,7 @@ import { GRUPOS, type GrupoEconomico } from '@/lib/finanzas/estructura-economica
 import { comportamientoCostos, coberturaEstructura } from '@/lib/finanzas/contribucion'
 import { equilibrioDelMes, type CalculoMes } from '@/lib/finanzas/gerente'
 import type { Destino } from './comun'
-import { api } from './comun'
+import { MesCtx, api } from './comun'
 import { SIN_GRUPO, partidasFamilia, totales, type BancoFam, type EfectivoFam, type GrupoFam, type SueldoFam, type TarjetaFam } from '@/lib/finanzas/familia'
 
 function Indicador({ titulo, valor, nat, pie, parcial, onClick, activo }: { titulo: string; valor: string; nat?: Naturaleza; pie?: ReactNode; parcial?: boolean; onClick?: () => void; activo?: boolean }) {
@@ -39,7 +39,8 @@ export default function Resumen({ t, bandeja, ir }: { t: Tablero; bandeja: numbe
 
   const conRes = t.resultado.map((r) => ({ r, v: resultadoValor(r) })).filter((x): x is { r: MesResultado; v: Valor & { informado: boolean } } => x.v != null)
   // Mes de referencia: el último terminado que calcula el modelo económico (el mes en curso nunca se muestra como resultado).
-  const ultR = [...conRes].reverse().find((x) => x.r.modelo) ?? conRes[conRes.length - 1]
+  const mesElegido = useContext(MesCtx)?.mes
+  const ultR = conRes.find((x) => x.r.mes === mesElegido) ?? [...conRes].reverse().find((x) => x.r.modelo) ?? conRes[conRes.length - 1]
   const calculados = t.resultado.filter((r) => r.resultado != null && r.ingresos.v)
   const acumRes = conRes.reduce((a, x) => a + (x.v.v ?? 0), 0)
   const natAcum = conRes.length ? natCompuesta(conRes.map((x) => x.v)) : 'falta'

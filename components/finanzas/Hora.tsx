@@ -5,7 +5,7 @@
 // como porcentaje del precio. Los subtotales (directo, operativo completo, costo total, contribución)
 // se muestran en la tabla pero nunca se apilan en la barra (no se suman dos veces).
 import { useState, type ReactNode } from 'react'
-import { C, Nota, Sello, TablaScroll, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Destino } from './comun'
+import { C, Nota, Sello, TablaScroll, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, type Destino, useMesGlobal } from './comun'
 import { ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta } from './graficos'
 import { RUBROS, equilibrioDelMes, totalesGrupo, type CalculoMes, type CostoPersona, type MargenCliente, type Rubro } from '@/lib/finanzas/gerente'
 import { CONCEPTOS, EMPRESA, sujetoDe, valor, type Clave, type Sujeto } from '@/lib/finanzas/composicion-hora'
@@ -172,7 +172,7 @@ export function ComposicionPrecio({ c, cliente, setCliente, datos, ir }: { c: Ca
 export function EvolucionHora({ calculos, horasFacturadas, facturado }: { calculos: CalculoMes[]; horasFacturadas: (mes: string) => number | null; facturado?: (mes: string) => { sinIva: number; conIva: number; remitos: number } | null }) {
   const reales = calculos.filter((c) => c.costo.horas > 0)
   const meses = reales.map((c) => c.costo.mes)
-  const [sel, setSel] = useState(() => { const act = new Date().toISOString().slice(0, 7); return [...meses].reverse().find((m) => m.slice(0, 7) < act) ?? meses[meses.length - 1] })
+  const [sel, setSel] = useMesGlobal(meses, (() => { const act = new Date().toISOString().slice(0, 7); return [...meses].reverse().find((m) => m.slice(0, 7) < act) ?? meses[meses.length - 1] })())
   const [cliente, setCliente] = useState(EMPRESA)
   if (!reales.length) return <Nota>Sin meses con horas en el período.</Nota>
   const mod = reales.map((c) => modeloDelMes(c))

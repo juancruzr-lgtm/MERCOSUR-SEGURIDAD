@@ -3,7 +3,7 @@
 // del tablero del gerente (mismos costos, sin duplicaciones). Todo lo simulado es proyección: no
 // modifica datos reales, tarifas, contratos ni liquidaciones.
 import { useMemo, useState } from 'react'
-import { C, Nota, Sello, TablaScroll, Tarjeta, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0 } from './comun'
+import { C, Nota, Sello, TablaScroll, Tarjeta, horasTxt, mesCorto, mesLargo, mpesos, pct, pesos0, useMesGlobal } from './comun'
 import { BarrasH, Cascada, ColumnasAgrupadas, ColumnasConLinea, Lineas, type FilaH, type Paso } from './graficos'
 import type { CalculoMes } from '@/lib/finanzas/gerente'
 import { coberturaEstructura, comportamientoCostos, contribucionCliente, equilibrioEmpresa, estructuraFija, historiaFijoVariable, simularNuevo, simularPerdida } from '@/lib/finanzas/contribucion'
@@ -16,7 +16,7 @@ const EVIT = { si: 'Sí', con_demora: 'Con demora', por_escalones: 'Por escalone
 
 export default function Contribucion({ calculos, plazos, antiguedad, hoy }: { calculos: CalculoMes[]; plazos: Record<string, number>; antiguedad: Record<string, string>; hoy: string }) {
   const reales = calculos.filter((c) => c.costo.nat === 'real' && c.costo.grupos.length)
-  const [mes, setMes] = useState(reales[reales.length - 1]?.costo.mes ?? '')
+  const [mes, setMes] = useMesGlobal(reales.map((x) => x.costo.mes), reales[reales.length - 1]?.costo.mes ?? '')
   const c = reales.find((x) => x.costo.mes === mes) ?? reales[reales.length - 1]
   if (!c) return <Tarjeta><Nota>No hay meses terminados con costos por persona: no se puede calcular la contribución.</Nota></Tarjeta>
   return (

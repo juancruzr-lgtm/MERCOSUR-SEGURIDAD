@@ -3,7 +3,7 @@
  * Mis finanzas — piezas comunes: acceso a /api/finanzas, tipos del tablero, formatos y sellos
  * de naturaleza. Nada se guarda en el navegador (ni localStorage ni sessionStorage).
  */
-import type { CSSProperties, ReactNode } from 'react'
+import { createContext, useContext, useState, type CSSProperties, type ReactNode } from 'react'
 import { supabase } from '@/lib/supabase'
 import type { ClienteMes, FilaHistorico, MesFlujo, MesResultado, Naturaleza, Valor } from '@/lib/finanzas/tablero'
 import type { Base } from '@/lib/finanzas/costos'
@@ -137,3 +137,17 @@ export function Leyenda() {
 export const Tarjeta = ({ children, style }: { children: ReactNode; style?: CSSProperties }) => <div className="card" style={{ padding: 12, display: 'grid', gap: 10, minWidth: 0, ...style }}>{children}</div>
 export const Nota = ({ children }: { children: ReactNode }) => <div style={{ fontSize: 12, opacity: 0.7 }}>{children}</div>
 export const TablaScroll = ({ children }: { children: ReactNode }) => <div style={{ overflowX: 'auto', maxWidth: '100%' }}>{children}</div>
+
+// ---------------------------------------------------------------- mes analizado (uno para todo el panel)
+/** Mes elegido para todo Mis finanzas ('' = cada pantalla usa su mes por defecto: el último terminado). */
+export const MesCtx = createContext<{ mes: string; setMes: (m: string) => void } | null>(null)
+/**
+ * Mes de una pantalla sincronizado con el resto: si el mes elegido arriba está entre los de la pantalla
+ * se usa ése; si no, el de la pantalla por defecto. Elegir un mes acá lo cambia en todas.
+ */
+export function useMesGlobal(meses: string[], porDefecto: string): [string, (m: string) => void] {
+  const g = useContext(MesCtx)
+  const [local, setLocal] = useState('')
+  const pedido = g ? g.mes : local
+  return [pedido && meses.includes(pedido) ? pedido : porDefecto, g ? g.setMes : setLocal]
+}
