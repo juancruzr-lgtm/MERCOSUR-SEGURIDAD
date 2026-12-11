@@ -39,7 +39,9 @@ export async function GET(req: NextRequest) {
     ])
     const emisionDesde = new Date(Date.parse(desde) - 62 * 864e5).toISOString().slice(0, 10)
     const emisionHasta = new Date(Date.parse(finHasta) + 62 * 864e5).toISOString().slice(0, 10)
-    const [comps, cargos, aprob, horasHist, periodos] = await Promise.all([
+    // Demora de carga: estas lecturas no dependen entre sí; antes la cobertura de extractos y los gastos
+    // personales se pedían después, una por vez. Mismas consultas y mismos datos, en paralelo.
+    const [comps, cargos, aprob, horasHist, periodos, imps, pers] = await Promise.all([
       // Los comprobantes archivados (fuera del seguimiento de cobranzas) siguen siendo ingresos del período.
       opcional('la facturación', () => fetchPaginado<any>((a, b) => db.from('fact_comprobantes')
         .select('tipo, neto_c, total_c, servicio_desde, servicio_hasta, fecha_emision, prefactura_id, fact_clientes(razon_social), receptor_nombre')
@@ -53,6 +55,11 @@ export async function GET(req: NextRequest) {
         .gte('mes', desde.slice(0, 7)).lte('mes', hasta.slice(0, 7)).order('mes').range(a, b))),
       opcional('la liquidación', () => fetchPaginado<any>((a, b) => db.from('liquidacion_periodo').select('id, mes, estado, anulado_at, updated_at, liquidacion_resultado_visual(id, vigente, version)')
         .gte('mes', desde.slice(0, 7)).lte('mes', hasta.slice(0, 10)).order('mes').range(a, b))),
+      // Cobertura de los extractos (fechas que abarca cada archivo importado, por banco).
+      fetchPaginado<any>((a, b) => db.from('fin_importaciones').select('cuenta_id, desde, hasta').eq('tipo', 'extracto').not('desde', 'is', null).order('id').range(a, b)),
+      // Gastos personales de la familia: detalle por mes (van fuera del operativo, a la vista).
+      opcional('el detalle de gastos personales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('fecha, detalle, importe_c')
+        .eq('tratamiento', 'personal').neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b))),
     ])
     // Una sola liquidación por mes: la del período no anulado (un período anulado conserva su
     // resultado «vigente» como historial, pero no es el resultado del mes).
@@ -63,12 +70,7 @@ export async function GET(req: NextRequest) {
       return { mes: v.mes, neto_c: s('neto'), imponible_c: s('imponible'), no_imponible_c: s('no_imponible') }
     })))
     const cli = (x: any) => x?.razon_social ?? 'Sin cliente'
-    // Cobertura de los extractos (fechas que abarca cada archivo importado, por banco).
-    const imps = await fetchPaginado<any>((a, b) => db.from('fin_importaciones').select('cuenta_id, desde, hasta').eq('tipo', 'extracto').not('desde', 'is', null).order('id').range(a, b))
     const cobertura = imps.map((x: any) => ({ banco: String(banco.get(x.cuenta_id) ?? ''), desde: x.desde, hasta: x.hasta })).filter((x) => x.banco)
-    // Gastos personales de la familia: detalle por mes (van fuera del operativo, a la vista).
-    const pers = await opcional('el detalle de gastos personales', () => fetchPaginado<any>((a, b) => db.from('fin_movimientos').select('fecha, detalle, importe_c')
-      .eq('tratamiento', 'personal').neq('estado', 'bandeja').gte('fecha', desde).lt('fecha', finHasta).order('id').range(a, b)))
     // Período documentado en la prefactura (facturas emitidas desde la app o vinculadas): mes del
     // anticipo si la factura es anticipada; si no, el mes de la prefactura. Sólo si no hay período
     // de servicio en el comprobante; la última opción sigue siendo «mes anterior a la emisión».

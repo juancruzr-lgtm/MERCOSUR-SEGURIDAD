@@ -18,7 +18,7 @@ import Flujo from './Flujo'
 import Resultado from './Resultado'
 import Clientes from './Clientes'
 import Simulador from './Simulador'
-import Gerente, { Cierre, GerenteCtx, useGerenteDatos, type Pestana } from './Gerente'
+import Gerente, { Cierre, GerenteCtx, precargarGerente, useGerenteDatos, type Pestana } from './Gerente'
 import { unificarResultado } from '@/lib/finanzas/modelo'
 import Gastos from './Gastos'
 import Familia from './Familia'
@@ -69,6 +69,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
     if (periodo.desde > periodo.hasta) return
     let vivo = true
     setCargando(true); setErrTablero(null)
+    precargarGerente(periodo.desde, periodo.hasta)
     cargarTablero(periodo.desde, periodo.hasta).then((t) => { if (vivo) setTablero(t) }).catch((e) => { if (vivo) setErrTablero(e.message) }).finally(() => { if (vivo) setCargando(false) })
     return () => { vivo = false }
   }, [periodo.desde, periodo.hasta, version])
