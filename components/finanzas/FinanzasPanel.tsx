@@ -26,6 +26,7 @@ import { AltaCuenta, Importar, Lista, Parametros, Reglas } from './Operacion'
 import { mesesEntre } from '@/lib/finanzas/tablero'
 import { COMPARACIONES } from '@/lib/finanzas/indicadores'
 import { ProveedorPanel } from './PanelLateral'
+import CostoHoraCliente from './CostoHoraCliente'
 
 export type Seccion = 'cierre' | 'resumen' | 'horas' | 'rentabilidad' | 'gerente' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
 const ANALISIS: Seccion[] = ['cierre', 'resumen', 'horas', 'rentabilidad', 'gerente', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador']
@@ -221,7 +222,7 @@ function Analisis({ t: tNuevo, seccion, bandeja, ir, irPendientes, pestana, titu
       <div ref={pagina} style={{ display: 'grid', gap: 12, minWidth: 0 }}>
       {seccion === 'resumen' && <Resumen t={tu} bandeja={bandeja} ir={ir} />}
       {seccion === 'horas' && <Gerente t={t} ir={ir} solo={['horas', 'composicion']} />}
-      {seccion === 'rentabilidad' && <><Gerente t={t} ir={ir} solo={['margen', 'contribucion']} /><Clientes t={tu} /></>}
+      {seccion === 'rentabilidad' && <><CostoHoraCliente t={t} ir={ir} /><Gerente t={t} ir={ir} solo={['margen', 'contribucion']} /><Clientes t={tu} /></>}
       {seccion === 'cierre' && <Cierre t={t} ir={ir} movSinClasificar={bandeja} irPendientes={irPendientes} />}
       {seccion === 'gerente' && <Gerente key={pestana ?? 'g'} t={t} ir={ir} inicial={pestana} />}
       {seccion === 'familia' && <Familia t={t} />}
