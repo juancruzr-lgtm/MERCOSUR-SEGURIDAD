@@ -308,7 +308,7 @@ function CostoPeriodo({ ger, meses, t }: { ger: ReturnType<typeof useGerente>; m
         </table>
       </TablaScroll>
       {auditoria && aud && <AuditoriaCosto a={auditoria} foco={aud.foco} onCerrar={() => setAud(null)} />}
-      <Nota>La rentabilidad por cliente con este mismo costo está en Tablero del gerente › Margen por cliente.</Nota>
+      <Nota>La rentabilidad por cliente con este mismo costo está en Rentabilidad por cliente › Margen por cliente.</Nota>
     </Tarjeta>
   )
 }

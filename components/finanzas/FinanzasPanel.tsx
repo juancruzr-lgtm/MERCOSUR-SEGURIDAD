@@ -110,6 +110,8 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
         + '.fin-panel .btn:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}'
         + '.fin-panel input[type=file]::file-selector-button{margin-right:8px}'
         // Legibilidad: tablas y notas con letra de 14 px como mínimo (los tamaños chicos en línea se agrandan).
+        // Sin desborde hacia los costados: una tabla o gráfico ancho se desplaza dentro de su tarjeta, no la página entera.
+        + '.fin-panel .card{min-width:0;max-width:100%;overflow-x:auto}'
         + '.fin-panel{font-size:15px}.fin-panel table{font-size:14px!important}.fin-panel th,.fin-panel td{padding:5px 8px}'
         + '.fin-panel [style*="font-size: 10px"],.fin-panel [style*="font-size: 11px"],.fin-panel [style*="font-size: 12px"]{font-size:13.5px!important}'}</style>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>

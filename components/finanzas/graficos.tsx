@@ -274,7 +274,8 @@ export function ColumnasAgrupadas({ pregunta, subtitulo, series, nombrePunto, gr
 export type FilaH = { etiqueta: string; valor: Valor; color?: string; marcaTexto?: string; tip: Tip }
 // Parte una etiqueta en hasta dos líneas que entren en el ancho (≈6,2 px por carácter); sólo corta si ni así entra.
 function partirEtiqueta(s: string, ancho: number): string[] {
-  const max = Math.max(4, Math.floor(ancho / 6.2))
+  // ~7,6 px por letra con la letra de 15 px del panel (con 6,2 los nombres largos se cortaban por la izquierda).
+  const max = Math.max(4, Math.floor(ancho / 7.6))
   if (s.length <= max) return [s]
   const ps = s.split(' ')
   let a = ''
@@ -284,13 +285,13 @@ function partirEtiqueta(s: string, ancho: number): string[] {
   return [a, b.length > max ? b.slice(0, max - 1) + '…' : b]
 }
 
-export function BarrasH({ pregunta, subtitulo, filas, tabla, fmt = mpesos, referencias, alturaFila: alturaPedida = 26, anchoEtiqueta = 150 }: {
+export function BarrasH({ pregunta, subtitulo, filas, tabla, fmt = mpesos, referencias, alturaFila: alturaPedida = 26, anchoEtiqueta = 210 }: {
   pregunta: string; subtitulo?: ReactNode; filas: FilaH[]; tabla: Tabla; fmt?: (v: number) => string
   referencias?: { valor: number; etiqueta: string; proyectado?: boolean }[]; alturaFila?: number; anchoEtiqueta?: number
 }) {
   const colores = Array.from(new Set(filas.map((f) => f.color ?? C.azul)))
   // Si algún nombre necesita dos líneas, las filas se agrandan para que ningún cliente quede cortado.
-  const alturaFila = filas.some((f) => f.etiqueta.length * 6.2 > anchoEtiqueta) ? Math.max(alturaPedida, 34) : alturaPedida
+  const alturaFila = filas.some((f) => f.etiqueta.length * 7.6 > anchoEtiqueta) ? Math.max(alturaPedida, 34) : alturaPedida
   const vals = [...filas.map((f) => f.valor.v), ...(referencias ?? []).map((r) => r.valor)].filter(finito)
   const ticks = ticksLindos(Math.min(0, ...vals), Math.max(0, ...vals), 3)
   const alto = filas.length * alturaFila + 30 + (referencias?.length ? 14 : 0)
