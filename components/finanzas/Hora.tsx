@@ -169,7 +169,7 @@ export function ComposicionPrecio({ c, cliente, setCliente, datos, ir }: { c: Ca
 
 // ---------------------------------------------------------------- Evolución mensual unificada
 /** Horas, precio y costos por hora mes a mes con un mes elegido compartido y la explicación de la variación. */
-export function EvolucionHora({ calculos, horasFacturadas }: { calculos: CalculoMes[]; horasFacturadas: (mes: string) => number | null }) {
+export function EvolucionHora({ calculos, horasFacturadas, facturado }: { calculos: CalculoMes[]; horasFacturadas: (mes: string) => number | null; facturado?: (mes: string) => { sinIva: number; conIva: number; remitos: number } | null }) {
   const reales = calculos.filter((c) => c.costo.horas > 0)
   const meses = reales.map((c) => c.costo.mes)
   const [sel, setSel] = useState(() => { const act = new Date().toISOString().slice(0, 7); return [...meses].reverse().find((m) => m.slice(0, 7) < act) ?? meses[meses.length - 1] })
@@ -211,7 +211,9 @@ export function EvolucionHora({ calculos, horasFacturadas }: { calculos: Calculo
         {meses.map((mm) => <button key={mm} className={mm === sel ? 'btn btn-primary' : 'btn'} onClick={() => setSel(mm)}>{mesCorto(mm)}</button>)}
       </div>
       <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', fontSize: 12 }}>
-        {[['Horas trabajadas (turnos)', horasTxt(m.horas)], ['Horas facturadas', horasTxt(horasFacturadas(m.mes))], ['Facturación', mpesos(m.ingresos)], ['Precio promedio', `${h0(m.porHora.precio)}/h`],
+        {[['Horas trabajadas (turnos)', horasTxt(m.horas)], ['Horas facturadas', horasTxt(horasFacturadas(m.mes))],
+          ...(() => { const f = facturado?.(m.mes); return f ? [['Facturado sin IVA', mpesos(f.sinIva + f.remitos)], ['Facturado con IVA', mpesos(f.conIva + Math.round(f.remitos * 1.21))]] : [] })(),
+          ['Ingresos del mes (con lo que falta facturar)', mpesos(m.ingresos)], ['Precio promedio', `${h0(m.porHora.precio)}/h`],
           ['Costo total', `${h0(m.porHora.total)}/h`], ['Margen', `${h0(m.porHora.margen)}/h`], ['Resultado', mpesos(m.resultado)]].map(([t, val]) => (
           <div key={t} className="card" style={{ padding: 8 }}><div style={{ opacity: 0.75 }}>{t} · {mesCorto(m.mes)}</div><b style={{ fontSize: 16 }}>{val}</b></div>))}
       </div>

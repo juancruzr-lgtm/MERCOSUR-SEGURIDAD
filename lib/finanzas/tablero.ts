@@ -217,17 +217,27 @@ export function resultadoDelMes(mes: string, e: Entrada, flujo: MesFlujo, tasaCa
   }
 }
 
-export interface ClienteMes { mes: string; cliente: string; ingresos: number; horas: number | null; precioHora: number | null; margenEstimado: number | null; bajoEquilibrio: boolean | null }
+export interface ClienteMes {
+  mes: string; cliente: string; ingresos: number; horas: number | null; precioHora: number | null; margenEstimado: number | null; bajoEquilibrio: boolean | null
+  /** Lo facturado del período: comprobantes sin IVA y con IVA (NC restan) y remitos sin factura (sin IVA). */
+  facturado?: { sinIva: number; conIva: number; remitos: number }
+}
 
 export function clientesDelMes(mes: string, e: Entrada, costoHora: number | null): ClienteMes[] {
   const porCli = new Map<string, number>()
-  for (const c of e.comprobantes.filter((x) => x.mes === mes)) porCli.set(c.cliente, (porCli.get(c.cliente) ?? 0) + netoComprobante(c))
-  for (const r of e.remitos.filter((x) => x.mes === mes)) porCli.set(r.cliente, (porCli.get(r.cliente) ?? 0) + r.importe_c)
+  const fac = new Map<string, { sinIva: number; conIva: number; remitos: number }>()
+  const f = (c: string) => { let x = fac.get(c); if (!x) fac.set(c, (x = { sinIva: 0, conIva: 0, remitos: 0 })); return x }
+  for (const c of e.comprobantes.filter((x) => x.mes === mes)) {
+    const n = netoComprobante(c)
+    porCli.set(c.cliente, (porCli.get(c.cliente) ?? 0) + n)
+    const x = f(c.cliente); x.sinIva += n; x.conIva += (n < 0 ? -1 : 1) * Math.abs(c.total_c)
+  }
+  for (const r of e.remitos.filter((x) => x.mes === mes)) { porCli.set(r.cliente, (porCli.get(r.cliente) ?? 0) + r.importe_c); f(r.cliente).remitos += r.importe_c }
   return Array.from(porCli, ([cliente, ingresos]) => {
     const h = e.horasCliente.filter((x) => x.mes === mes && x.cliente === cliente).reduce((a, x) => a + x.horas, 0) || null
     const precioHora = h ? ingresos / h : null
     const margenEstimado = precioHora && costoHora ? (precioHora - costoHora) / precioHora : null
-    return { mes, cliente, ingresos, horas: h, precioHora, margenEstimado, bajoEquilibrio: margenEstimado == null ? null : margenEstimado < 0 }
+    return { mes, cliente, ingresos, horas: h, precioHora, margenEstimado, bajoEquilibrio: margenEstimado == null ? null : margenEstimado < 0, facturado: fac.get(cliente) }
   }).sort((a, b) => b.ingresos - a.ingresos)
 }
 
