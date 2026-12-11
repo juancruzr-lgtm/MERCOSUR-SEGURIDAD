@@ -23,6 +23,7 @@ export type Destino =
   | { seccion: 'movimientos'; desde: string; hasta: string; tratamiento?: string; categoria?: string }
   | { seccion: 'parametros'; mes: string; clave: string }
   | { seccion: 'cierre' }
+  | { seccion: 'horas' | 'rentabilidad' | 'gastos' | 'resultado' | 'flujo' | 'familia' | 'simulador' }
   | { seccion: 'gerente'; pestana: string }
 
 export async function api<T = any>(ruta: string, init: RequestInit = {}): Promise<T> {
@@ -142,7 +143,7 @@ export const TablaScroll = ({ children }: { children: ReactNode }) => <div style
 
 // ---------------------------------------------------------------- mes analizado (uno para todo el panel)
 /** Mes elegido para todo Mis finanzas ('' = cada pantalla usa su mes por defecto: el último terminado). */
-export const MesCtx = createContext<{ mes: string; setMes: (m: string) => void } | null>(null)
+export const MesCtx = createContext<{ mes: string; setMes: (m: string) => void; comp?: string; setComp?: (c: string) => void } | null>(null)
 /**
  * Mes de una pantalla sincronizado con el resto: si el mes elegido arriba está entre los de la pantalla
  * se usa ése; si no, el de la pantalla por defecto. Elegir un mes acá lo cambia en todas.
