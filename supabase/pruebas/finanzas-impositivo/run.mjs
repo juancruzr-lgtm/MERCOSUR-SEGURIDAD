@@ -42,8 +42,8 @@ insert into fin_movimientos (id, cuenta_id, fecha, importe_c) values
 insert into fact_comprobantes (id, ambiente, tipo, punto_venta, numero, neto_c, iva_c, total_c) values
   ('00000000-0000-0000-0000-00000000f001', 'produccion', 1, 1, 10, 100000, 21000, 121000),
   ('00000000-0000-0000-0000-00000000f002', 'produccion', 6, 1, 20, 50000, 10500, 60500);
-insert into fact_retenciones (id, impuesto, importe_c) values
-  ('00000000-0000-0000-0000-00000000a001', 'iva', 5000), ('00000000-0000-0000-0000-00000000a002', 'ganancias', 3000);
+insert into fact_retenciones (id, impuesto, fecha, importe_c) values
+  ('00000000-0000-0000-0000-00000000a001', 'iva', '2026-07-10', 5000), ('00000000-0000-0000-0000-00000000a002', 'ganancias', '2026-07-10', 3000);
 `)
 await db.exec(readFileSync(`${REPO}/supabase/migrations/${MIG}.sql`, 'utf8'))
 ok('la migración se aplica', true)
@@ -61,7 +61,7 @@ const filas = [
   { libro: 'compras', n: 2, clave: '3|2|8|h1', fecha: '2026-07-05', tipo: 3, punto_venta: 2, numero: 8, cuit_hmac: 'h1', neto_c: -5000, iva_c: -1050, credito_computable_c: -1050, total_c: -6050 },
 ]
 const libro = (sec, deb = 30450, cred = 12600) => ({ periodo: '2026-07-01', secuencia: sec, debito_fiscal_c: deb, credito_fiscal_c: cred, compras_no_fiscal_c: 0, totales: {} })
-const nuevaImp = (tipo, sha, formato = 'zip') => como(TIT, () => uno(`insert into fin_importaciones (tipo, formato, sha256) values ($1, $2, $3) returning id`, [tipo, formato, sha])).then((r) => r.id)
+const nuevaImp = (tipo, sha, formato = 'zip', controles = {}) => como(TIT, () => uno(`insert into fin_importaciones (tipo, formato, sha256, controles) values ($1, $2, $3, $4) returning id`, [tipo, formato, sha, JSON.stringify(controles)])).then((r) => r.id)
 const guardar = (imp, l, f = filas) => como(TIT, () => uno(`select fin_iva_libro_guardar($1, $2, $3) r`, [imp, JSON.stringify(l), JSON.stringify(f)])).then((x) => x.r)
 
 const i1 = await nuevaImp('libro_iva', 'sha-1')
@@ -96,10 +96,10 @@ ok('el titular no escribe directo (sólo por RPC)', await falla(() => como(TIT, 
 // ── Declaración jurada ──────────────────────────────────────────────────────
 const d1 = await nuevaImp('ddjj', 'sha-d1', 'pdf')
 const ddjj = (sec) => ({ impuesto: 'iva', formulario: '2002', periodo: '2026-07-01', secuencia: sec, presentada_el: '2026-08-18' })
-const conceptos = [{ concepto: 'debito_fiscal', importe_c: 30450 }, { concepto: 'credito_fiscal', importe_c: 12600 }, { concepto: 'saldo_ld_utilizado', importe_c: 2000 }, { concepto: 'saldo_a_pagar', importe_c: 10000 }]
+const conceptos = [{ concepto: 'debito_fiscal', importe_c: 30450 }, { concepto: 'credito_fiscal', importe_c: 12600 }, { concepto: 'saldo_ld_utilizado', importe_c: 2000 }, { concepto: 'saldo_a_pagar', importe_c: 60000 }, { concepto: 'retenciones', importe_c: 5000 }]
 const guardarD = (imp, d, c = conceptos) => como(TIT, () => uno(`select fin_impuesto_declaracion_guardar($1, $2, $3) r`, [imp, JSON.stringify(d), JSON.stringify(c)])).then((x) => x.r)
 const dj = await guardarD(d1, ddjj(0))
-ok('DDJJ original guardada; conceptos reales', (await uno(`select count(*)::int n from fin_impuesto_conceptos where declaracion_id = $1 and naturaleza = 'real'`, [dj.declaracion_id])).n === 4)
+ok('DDJJ original guardada; conceptos reales', (await uno(`select count(*)::int n from fin_impuesto_conceptos where declaracion_id = $1 and naturaleza = 'real'`, [dj.declaracion_id])).n === conceptos.length)
 ok('idempotente por archivo', (await guardarD(d1, ddjj(0))).ya_cargada === true)
 ok('rectificativa con secuencia no mayor: rechazada', await falla(async () => guardarD(await nuevaImp('ddjj', 'sha-d2', 'pdf'), ddjj(0)), /secuencia mayor/))
 ok('un concepto repetido en la misma DDJJ se rechaza', await falla(async () => guardarD(await nuevaImp('ddjj', 'sha-d3', 'pdf'), ddjj(1), [...conceptos, conceptos[0]]), /duplicate key|unique/))
@@ -119,10 +119,14 @@ await canc({ clave: clave(), medio: 'dinero', movimiento_id: MOV, importe_c: 400
 ok('un VEP se reparte entre impuestos hasta su importe; ni un centavo más',
   await falla(() => canc({ clave: clave(), medio: 'dinero', movimiento_id: MOV, importe_c: 1 }), /supera el débito/))
 ok('un crédito bancario no cancela impuestos', await falla(() => canc({ clave: clave(), medio: 'dinero', movimiento_id: CRED, importe_c: 1 }), /Sólo un débito/))
-ok('conciliado sin evidencia del impuesto: rechazado', await falla(() => canc({ clave: clave(), medio: 'dinero', movimiento_id: '00000000-0000-0000-0000-00000000e003', importe_c: 1, estado: 'conciliado' }), /check constraint/))
+ok('conciliado sin evidencia del impuesto: rechazado', await falla(() => canc({ clave: clave(), medio: 'dinero', movimiento_id: '00000000-0000-0000-0000-00000000e003', importe_c: 1, estado: 'conciliado' }), /check constraint|se concilia con el VEP/))
 ok('saldo de libre disponibilidad sin respaldo: rechazado', await falla(() => canc({ clave: clave(), medio: 'saldo_libre_disponibilidad', importe_c: 2000 }), /check constraint/))
 const cSld = await canc({ clave: clave(), medio: 'saldo_libre_disponibilidad', importe_c: 2000, declaracion_id: dj1.declaracion_id, estado: 'conciliado' })
 ok('cancelación sin movimiento bancario, respaldada por la DDJJ', !!cSld)
+ok('saldo de libre disponibilidad por encima de lo que aplica la DDJJ: rechazado', await falla(() => canc({ clave: clave(), medio: 'saldo_libre_disponibilidad', importe_c: 1, declaracion_id: dj1.declaracion_id, estado: 'conciliado' }), /supera lo que informa la declaración/))
+const dAgo = await guardarD(await nuevaImp('ddjj', 'sha-d5', 'pdf'), { ...ddjj(0), periodo: '2026-08-01' })
+ok('el respaldo debe ser del mismo período', await falla(() => canc({ clave: clave(), medio: 'saldo_libre_disponibilidad', importe_c: 1, declaracion_id: dAgo.declaracion_id }), /no de iva 07\/2026/))
+ok('retención computada antes de sufrirla: rechazada', await falla(() => canc({ clave: clave(), medio: 'retencion', retencion_id: '00000000-0000-0000-0000-00000000a001', importe_c: 1, periodo: '2026-06-01' }), /anterior a la fecha/))
 const constancia = await nuevaImp('respaldo_fiscal', 'sha-r1', 'pdf')
 ok('compensación respaldada por un documento', !!(await canc({ clave: clave(), medio: 'compensacion', importe_c: 500, importacion_id: constancia })))
 const RET = '00000000-0000-0000-0000-00000000a001'
@@ -131,6 +135,7 @@ ok('no se aplica más de lo retenido', await falla(() => canc({ clave: clave(), 
 const cRet = await canc({ clave: clave(), medio: 'retencion', retencion_id: RET, importe_c: 5000, estado: 'conciliado' })
 ok('una retención no se aplica dos veces', await falla(() => canc({ clave: clave(), medio: 'retencion', retencion_id: RET, importe_c: 1 }), /duplicate key|unique/))
 const perc = (await uno(`select id from fin_iva_comprobantes where libro_id = $1 and perc_iva_c > 0`, [r2.libro_id])).id
+ok('percepción computada antes de su período: rechazada', await falla(() => canc({ clave: clave(), medio: 'percepcion', percepcion_id: perc, importe_c: 1, periodo: '2026-06-01' }), /anterior al de su comprobante/))
 ok('no se aplica más de lo percibido', await falla(() => canc({ clave: clave(), medio: 'percepcion', percepcion_id: perc, importe_c: 1001 }), /más de lo percibido/))
 await canc({ clave: clave(), medio: 'percepcion', percepcion_id: perc, importe_c: 1000 })
 ok('una percepción no se aplica dos veces', await falla(() => canc({ clave: clave(), medio: 'percepcion', percepcion_id: perc, importe_c: 1 }), /duplicate key|unique/))
@@ -141,12 +146,26 @@ await como(TIT, () => sql(`select fin_impuesto_cancelacion_anular($1, 'aplicada 
 ok('anulada: se conserva con su motivo', (await uno(`select anulado_motivo from fin_impuesto_cancelaciones where id = $1`, [cRet])).anulado_motivo === 'aplicada al período equivocado')
 ok('anulada, la retención queda libre para aplicarse bien', !!(await canc({ clave: clave(), medio: 'retencion', retencion_id: RET, importe_c: 5000, periodo: '2026-08-01' })))
 ok('una anulada no vuelve', await falla(() => como(TIT, () => sql(`select fin_impuesto_cancelacion_conciliar($1, null, $2, null)`, [cRet, dj1.declaracion_id])), /no encontrado/))
-const vep = await nuevaImp('respaldo_fiscal', 'sha-r2', 'pdf')
+const vep = await nuevaImp('respaldo_fiscal', 'sha-r2', 'pdf', { items: [{ impuesto: 'iva', periodo: '2026-07-01', importe_c: 60000 }, { impuesto: 'suss', periodo: '2026-07-01', importe_c: 40000 }] })
+const vepSuss = await nuevaImp('respaldo_fiscal', 'sha-r3', 'pdf', { items: [{ impuesto: 'suss', periodo: '2026-07-01', importe_c: 40000 }] })
+ok('un VEP que no detalla IVA del período no concilia un pago de IVA', await falla(() => como(TIT, () => sql(`select fin_impuesto_cancelacion_conciliar($1, $2, null, null)`, [cA, vepSuss])), /no detalla un pago de iva/))
+ok('un pago en dinero no se concilia sólo con la declaración', await falla(() => como(TIT, () => sql(`select fin_impuesto_cancelacion_conciliar($1, null, $2, null)`, [cA, dj1.declaracion_id])), /se concilia con el VEP/))
 await como(TIT, () => sql(`select fin_impuesto_cancelacion_conciliar($1, $2, null, 'VEP del período')`, [cA, vep]))
 ok('conciliar con el VEP pasa a conciliado', (await uno(`select estado from fin_impuesto_cancelaciones where id = $1`, [cA])).estado === 'conciliado')
+ok('lo conciliado contra un VEP no supera lo que detalla para ese impuesto y período', await falla(() => canc({ clave: clave(), medio: 'dinero', movimiento_id: '00000000-0000-0000-0000-00000000e003', importe_c: 1, importacion_id: vep, estado: 'conciliado' }), /supera lo que el documento detalla/))
+ok('una conciliada no vuelve a pendiente', await falla(() => sql(`update fin_impuesto_cancelaciones set estado = 'pendiente' where id = $1`, [cA]), /no vuelve a pendiente/))
 ok('otro usuario no registra cancelaciones', await falla(() => como(OTRO, () => sql(`select fin_impuesto_cancelacion_registrar('{}')`)), /no encontrado/))
 
 // ── Rollback y reaplicación ─────────────────────────────────────────────────
+const huellas = async () => (await sql(`select (select count(*) from fin_iva_comprobantes)::int c, (select count(*) from fin_impuesto_cancelaciones)::int k, (select count(*) from fin_impuesto_cancelaciones where anulado_at is not null)::int a, (select count(*) from fin_impuesto_conceptos)::int q`))[0]
+const antes = await huellas()
+ok('rollback con datos y sin respaldo: se niega', await falla(() => db.exec(readFileSync(`${REPO}/supabase/rollback/${MIG}_rollback.sql`, 'utf8')), /no hay respaldo/))
+await db.exec('rollback')
+ok('… y no borró nada', (await huellas()).c === antes.c)
+await db.exec(readFileSync(`${REPO}/supabase/rollback/${MIG}_respaldo.sql`, 'utf8'))
+ok('respaldo hecho, sin permisos para la API', await falla(() => como(TIT, () => sql(`select * from fin_respaldo.impositivo_cancelaciones`)), /permission denied/))
+ok('un segundo respaldo no pisa el anterior', await falla(() => db.exec(readFileSync(`${REPO}/supabase/rollback/${MIG}_respaldo.sql`, 'utf8')), /Ya hay un respaldo/))
+await db.exec('rollback')
 await db.exec(readFileSync(`${REPO}/supabase/rollback/${MIG}_rollback.sql`, 'utf8'))
 const quedan = await sql(`select table_name from information_schema.tables where table_schema = 'public' and (table_name like 'fin_iva%' or table_name like 'fin_impuesto%')`)
 ok('rollback: no quedan tablas ni vistas nuevas', quedan.length === 0 || quedan.map((x) => x.table_name).join(','))
@@ -155,6 +174,9 @@ ok('rollback: movimientos, facturación y retenciones intactos',
   (await uno(`select (select count(*) from fin_movimientos)::int m, (select count(*) from fact_comprobantes)::int f, (select count(*) from fact_retenciones)::int r`)).m === 3)
 await db.exec(readFileSync(`${REPO}/supabase/migrations/${MIG}.sql`, 'utf8'))
 ok('la migración se puede volver a aplicar después del rollback', true)
+await db.exec(readFileSync(`${REPO}/supabase/rollback/${MIG}_restaurar.sql`, 'utf8'))
+const despues = await huellas()
+ok('restauración: mismas filas y huellas que el respaldo (incluidas las anuladas)', JSON.stringify(despues) === JSON.stringify(antes) || JSON.stringify({ antes, despues }))
 
 for (const [e, nombre, extra] of resultados) console.log(`${e} ${nombre}${extra ? ' → ' + extra : ''}`)
 const fallas = resultados.filter((r) => r[0] === 'FALLA').length

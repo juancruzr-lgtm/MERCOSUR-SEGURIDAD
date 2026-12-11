@@ -200,10 +200,16 @@ end $do$;
 --   · una anulada no vuelve;
 --   · no se borran;
 --   · lo imputado a un débito no supera su importe;
---   · una retención o percepción no se aplica por más de lo que vale, ni a otro impuesto.
+--   · una retención o percepción no se aplica por más de lo que vale, ni a otro impuesto, ni antes
+--     de su período;
+--   · el respaldo (declaración o documento) es del MISMO impuesto y período;
+--   · «conciliado» exige evidencia según el medio (dinero: VEP o comprobante que detalla impuesto y
+--     período; saldo de libre disponibilidad: la declaración que lo aplica) y nunca supera lo que
+--     informa la DDJJ vigente ni lo que detalla el documento.
 create or replace function public.fin_impuesto_cancelacion_controlar() returns trigger
 language plpgsql set search_path = public, pg_catalog as $fn$
-declare v_mov bigint; v_usado bigint; v_ret record; v_perc record;
+declare
+  v_mov bigint; v_usado bigint; v_ret record; v_perc record; v_dec record; v_imp record; v_tope bigint; v_grupo text; v_vig uuid;
 begin
   if tg_op = 'DELETE' then raise exception 'Las cancelaciones no se borran: se anulan'; end if;
   if tg_op = 'UPDATE' then
@@ -212,8 +218,13 @@ begin
        is distinct from (old.clave, old.impuesto, old.periodo, old.concepto, old.medio, old.fecha, old.importe_c, old.movimiento_id, old.retencion_id, old.percepcion_id, old.creado_por, old.created_at) then
       raise exception 'Una cancelación no se edita: anulala y registrá otra';
     end if;
+    if old.estado = 'conciliado' and new.estado = 'pendiente' then raise exception 'Una cancelación conciliada no vuelve a pendiente: anulala y registrá otra'; end if;
     if new.anulado_at is not null then return new; end if;   -- anular no necesita más controles
   end if;
+  -- Restauración de un respaldo: una fila ya anulada se vuelve a insertar tal cual, sin recontar.
+  if tg_op = 'INSERT' and new.anulado_at is not null then return new; end if;
+
+  -- Origen del importe ------------------------------------------------------------------------
   if new.movimiento_id is not null then
     select importe_c into v_mov from public.fin_movimientos where id = new.movimiento_id for update;   -- serializa imputaciones concurrentes
     if v_mov is null then raise exception 'Movimiento inexistente'; end if;
@@ -225,16 +236,75 @@ begin
     end if;
   end if;
   if new.retencion_id is not null then
-    select impuesto, importe_c, anulado_at into v_ret from public.fact_retenciones where id = new.retencion_id;
+    select impuesto, importe_c, fecha, anulado_at into v_ret from public.fact_retenciones where id = new.retencion_id;
     if not found or v_ret.anulado_at is not null then raise exception 'Retención inexistente o anulada'; end if;
     if v_ret.impuesto <> new.impuesto then raise exception 'La retención es de % y la cancelación de %', v_ret.impuesto, new.impuesto; end if;
     if new.importe_c > v_ret.importe_c then raise exception 'Se aplica más de lo retenido'; end if;
+    if v_ret.fecha is not null and new.periodo < date_trunc('month', v_ret.fecha)::date then
+      raise exception 'Una retención no se computa en un período anterior a la fecha en que se sufrió';
+    end if;
   end if;
   if new.percepcion_id is not null then
-    select libro, perc_iva_c into v_perc from public.fin_iva_comprobantes where id = new.percepcion_id;
+    select c.libro, c.perc_iva_c, l.periodo into v_perc from public.fin_iva_comprobantes c join public.fin_iva_libros l on l.id = c.libro_id where c.id = new.percepcion_id;
     if not found or v_perc.libro <> 'compras' then raise exception 'La percepción debe ser un comprobante de compras'; end if;
     if new.impuesto <> 'iva' then raise exception 'Por ahora sólo se registran percepciones de IVA'; end if;
     if new.importe_c > v_perc.perc_iva_c then raise exception 'Se aplica más de lo percibido'; end if;
+    if new.periodo < v_perc.periodo then raise exception 'Una percepción no se computa en un período anterior al de su comprobante'; end if;
+  end if;
+
+  -- Respaldo: siempre del MISMO impuesto y período ----------------------------------------------
+  if new.declaracion_id is not null then
+    select impuesto, periodo, importacion_id into v_dec from public.fin_impuesto_declaraciones where id = new.declaracion_id;
+    if not found then raise exception 'Declaración inexistente'; end if;
+    if v_dec.impuesto <> new.impuesto or v_dec.periodo <> new.periodo then
+      raise exception 'La declaración respaldatoria es de % %, no de % %', v_dec.impuesto, to_char(v_dec.periodo, 'MM/YYYY'), new.impuesto, to_char(new.periodo, 'MM/YYYY');
+    end if;
+  end if;
+  if new.importacion_id is not null then
+    select tipo, controles into v_imp from public.fin_importaciones where id = new.importacion_id;
+    if not found or v_imp.tipo not in ('respaldo_fiscal', 'ddjj') then raise exception 'El respaldo debe ser un documento fiscal (VEP, constancia o declaración)'; end if;
+    if v_imp.tipo = 'ddjj' then
+      if not exists (select 1 from public.fin_impuesto_declaraciones d where d.importacion_id = new.importacion_id and d.impuesto = new.impuesto and d.periodo = new.periodo) then
+        raise exception 'La declaración respaldatoria no es de ese impuesto y período';
+      end if;
+    elsif new.estado = 'conciliado' then
+      -- El documento debe detallar el impuesto y el período ({items: [{impuesto, periodo, importe_c}]}),
+      -- y lo conciliado contra él no puede superar lo que dice para ese impuesto y período.
+      select coalesce(sum((i->>'importe_c')::bigint), 0) into v_tope
+        from jsonb_array_elements(coalesce(v_imp.controles->'items', '[]'::jsonb)) i
+       where i->>'impuesto' = new.impuesto and (i->>'periodo')::date = new.periodo;
+      if v_tope = 0 then raise exception 'El documento no detalla un pago de % del período %', new.impuesto, to_char(new.periodo, 'MM/YYYY'); end if;
+      select coalesce(sum(importe_c), 0) into v_usado from public.fin_impuesto_cancelaciones
+       where importacion_id = new.importacion_id and impuesto = new.impuesto and periodo = new.periodo and estado = 'conciliado' and anulado_at is null and id <> new.id;
+      if v_usado + new.importe_c > v_tope then
+        raise exception 'Lo conciliado (%) supera lo que el documento detalla para ese impuesto y período (%)', v_usado + new.importe_c, v_tope;
+      end if;
+    end if;
+  end if;
+
+  -- Conciliado = evidencia suficiente según el medio, y nunca más de lo que dice la DDJJ vigente --
+  if new.estado = 'conciliado' then
+    if new.medio = 'dinero' and not exists (select 1 from public.fin_importaciones where id = new.importacion_id and tipo = 'respaldo_fiscal') then
+      raise exception 'Un pago en dinero se concilia con el VEP o comprobante que detalla impuesto y período';
+    end if;
+    if new.medio = 'saldo_libre_disponibilidad' and new.declaracion_id is null then
+      raise exception 'El uso de saldo de libre disponibilidad se concilia con la declaración que lo aplica';
+    end if;
+    v_grupo := case new.medio when 'retencion' then 'retenciones' when 'percepcion' then 'percepciones'
+      when 'saldo_libre_disponibilidad' then 'saldo_ld_utilizado' when 'pago_a_cuenta' then 'pagos_a_cuenta'
+      else case when new.concepto = 'saldo_declaracion' then 'saldo_a_pagar' end end;
+    select id into v_vig from public.fin_impuesto_declaraciones where impuesto = new.impuesto and periodo = new.periodo order by secuencia desc limit 1;
+    if v_grupo is not null and v_vig is not null then
+      select coalesce(sum(importe_c), 0) into v_tope from public.fin_impuesto_conceptos where declaracion_id = v_vig and concepto = v_grupo;
+      select coalesce(sum(c.importe_c), 0) into v_usado from public.fin_impuesto_cancelaciones c
+       where c.impuesto = new.impuesto and c.periodo = new.periodo and c.estado = 'conciliado' and c.anulado_at is null and c.id <> new.id
+         and (case c.medio when 'retencion' then 'retenciones' when 'percepcion' then 'percepciones'
+              when 'saldo_libre_disponibilidad' then 'saldo_ld_utilizado' when 'pago_a_cuenta' then 'pagos_a_cuenta'
+              else case when c.concepto = 'saldo_declaracion' then 'saldo_a_pagar' end end) = v_grupo;
+      if v_usado + new.importe_c > v_tope then
+        raise exception 'Lo conciliado como % (%) supera lo que informa la declaración vigente (%)', v_grupo, v_usado + new.importe_c, v_tope;
+      end if;
+    end if;
   end if;
   return new;
 end $fn$;

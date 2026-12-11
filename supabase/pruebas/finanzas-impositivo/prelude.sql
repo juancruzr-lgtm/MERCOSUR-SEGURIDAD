@@ -53,4 +53,4 @@ create table public.fin_movimientos (id uuid primary key default gen_random_uuid
 
 create table public.fact_comprobantes (id uuid primary key default gen_random_uuid(), ambiente text not null, tipo int not null, punto_venta int not null,
   numero bigint not null, neto_c bigint not null, iva_c bigint not null, total_c bigint not null);
-create table public.fact_retenciones (id uuid primary key default gen_random_uuid(), impuesto text not null, importe_c bigint not null, anulado_at timestamptz);
+create table public.fact_retenciones (id uuid primary key default gen_random_uuid(), impuesto text not null, fecha date, importe_c bigint not null, anulado_at timestamptz);
