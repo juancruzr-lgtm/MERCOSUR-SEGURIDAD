@@ -109,7 +109,7 @@ export function useGerente(t: Tablero): GerenteCalc {
 const finDeMes = (mes: string) => { const [a, m] = mes.slice(0, 7).split('-').map(Number); return `${mes.slice(0, 7)}-${String(new Date(a, m, 0).getDate()).padStart(2, '0')}` }
 
 export type { Pestana }
-export default function Gerente({ t, ir, solo, inicial }: { t: Tablero; ir?: (d: Destino) => void; solo?: Pestana[]; inicial?: Pestana }) {
+export default function Gerente({ t, ir, solo, inicial, sinFlujo }: { t: Tablero; ir?: (d: Destino) => void; solo?: Pestana[]; inicial?: Pestana; sinFlujo?: boolean }) {
   const { meses, datos, g, error, recargar, valuarSinCosto, setValuar, repartirNoTrabajadas, setRepartir } = useGerente(t)
   const [pest0, setPest] = useState<Pestana>(inicial ?? solo?.[0] ?? 'margen')
   const pest: Pestana = solo && !solo.includes(pest0) ? solo[0] : pest0
@@ -138,7 +138,7 @@ export default function Gerente({ t, ir, solo, inicial }: { t: Tablero; ir?: (d:
       {pest === 'eventuales' && <Eventuales g={g} datos={datos} onCambio={recargar} />}
       {pest === 'detalle' && <DetalleGastos meses={meses} />}
       {pest === 'tarjetas' && <Tarjetas />}
-      {pest === 'caja' && <Caja t={t} meses={meses} g={g} datos={datos} onCambio={recargar} />}
+      {pest === 'caja' && <Caja t={t} meses={meses} g={g} datos={datos} onCambio={recargar} sinFlujo={sinFlujo} />}
       {pest === 'costos' && <Costos datos={datos} onListo={recargar} />}
     </div>
   )
@@ -713,7 +713,8 @@ function Correccion({ k }: { k: CalculoMes['costo'] }) {
 }
 
 // ---------------------------------------------------------------- 6. Caja
-function Caja({ t, meses, g, datos, onCambio }: { t: Tablero; meses: string[]; g: G; datos: Datos; onCambio: () => void }) {
+/** sinFlujo: en Caja y respaldo el gráfico del flujo operativo ya está arriba; acá sólo queda el respaldo. */
+function Caja({ t, meses, g, datos, onCambio, sinFlujo }: { t: Tablero; meses: string[]; g: G; datos: Datos; onCambio: () => void; sinFlujo?: boolean }) {
   const flujo = t.flujo.filter((f) => meses.includes(f.mes))
   const socios = Array.from(new Set(g.socios.map((s) => s.socio))).sort((a, b) => (a === SIN_ASIGNAR ? 1 : b === SIN_ASIGNAR ? -1 : a.localeCompare(b)))
   const val = (mes: string, s: string) => g.socios.find((x) => x.mes === mes && x.socio === s)
@@ -728,14 +729,14 @@ function Caja({ t, meses, g, datos, onCambio }: { t: Tablero; meses: string[]; g
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <Efectivo socios={datos.socios} />
-      <Tarjeta>
+      {sinFlujo ? (respaldo.length > 0 && <Tarjeta><Nota>Respaldo ({mesLargo(respaldo[0].mes)}): {respaldo.map((r) => `${r.concepto} ${mpesos(r.valor_c)}`).join(' · ')}. Total {mpesos(respaldo.reduce((a, r) => a + r.valor_c, 0))}.</Nota></Tarjeta>) : <Tarjeta>
         <ColumnasConLinea pregunta="¿Cuánta caja genera la operación?" nombreColumna="Flujo operativo" fmt={mpesos}
           subtitulo="Cobros − pagos operativos de los extractos. Sin inversiones, traspasos, retiros ni gastos personales. Borde punteado = mes parcial."
           puntos={flujo.map((f) => ({ etiqueta: mesCorto(f.mes), valor: f.fuente === 'sin_datos' ? null : { v: f.flujoOperativo, nat: f.fuente === 'extractos' ? 'real' : 'estimado', fuente: f.fuente }, parcial: f.fuente === 'extractos_parcial',
             tip: { titulo: mesLargo(f.mes), filas: [{ etiqueta: 'cobros', valor: mpesos(f.cobros) }, { etiqueta: 'pagos operativos', valor: mpesos(f.pagosOperativos) }, { etiqueta: 'flujo operativo', valor: mpesos(f.flujoOperativo) }] } }))}
           tabla={{ columnas: ['Mes', 'Cobros', 'Pagos operativos', 'Flujo operativo', 'Retiros de socios', 'Gastos personales'], filas: flujo.map((f) => [mesLargo(f.mes), mpesos(f.cobros), mpesos(f.pagosOperativos), mpesos(f.flujoOperativo), mpesos(f.socios), mpesos(f.personales)]) }} />
         {respaldo.length > 0 && <Nota>Respaldo ({mesLargo(respaldo[0].mes)}): {respaldo.map((r) => `${r.concepto} ${mpesos(r.valor_c)}`).join(' · ')}. Total {mpesos(respaldo.reduce((a, r) => a + r.valor_c, 0))}.</Nota>}
-      </Tarjeta>
+      </Tarjeta>}
       <Tarjeta>
         <b>Retiros y gastos personales por socio (fuera del flujo operativo)</b>
         <TablaScroll>
