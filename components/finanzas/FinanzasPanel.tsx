@@ -29,9 +29,14 @@ import { ProveedorPanel } from './PanelLateral'
 import CostoHoraCliente from './CostoHoraCliente'
 import Impuestos from './Impuestos'
 
-export type Seccion = 'cierre' | 'resumen' | 'horas' | 'rentabilidad' | 'gerente' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'impuestos' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
-const ANALISIS: Seccion[] = ['cierre', 'resumen', 'horas', 'rentabilidad', 'gerente', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador', 'impuestos']
+export type Seccion = 'cierre' | 'resumen' | 'horas' | 'rentabilidad' | 'familia' | 'gastos' | 'flujo' | 'resultado' | 'clientes' | 'simulador' | 'impuestos' | 'bandeja' | 'movimientos' | 'importar' | 'reglas' | 'parametros'
+const ANALISIS: Seccion[] = ['cierre', 'resumen', 'horas', 'rentabilidad', 'familia', 'gastos', 'flujo', 'resultado', 'clientes', 'simulador', 'impuestos']
 const TODAS: Seccion[] = [...ANALISIS, 'bandeja', 'movimientos', 'importar', 'reglas', 'parametros']
+/** Sección donde quedó cada pestaña del ex Tablero del gerente (los enlaces internos siguen nombrando la pestaña). */
+const SECCION_DE: Record<Pestana, Seccion> = {
+  decisiones: 'cierre', horas: 'horas', composicion: 'horas', cobrado: 'flujo', caja: 'flujo', contribucion: 'rentabilidad', margen: 'rentabilidad',
+  gastos: 'gastos', detalle: 'gastos', tarjetas: 'gastos', eventuales: 'resultado', costos: 'importar',
+}
 /** Vista y mes en la dirección de la página (`&vista=…&mes=…`): «Atrás» vuelve a la vista anterior y el enlace se puede guardar. */
 const deUrl = () => {
   if (typeof window === 'undefined') return { vista: null as Seccion | null, mes: '' }
@@ -86,7 +91,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
     window.addEventListener('popstate', atras)
     return () => window.removeEventListener('popstate', atras)
   }, [])
-  const ir = (d: Destino) => { empujar.current = true; setDestino(d); setSeccion(d.seccion) }
+  const ir = (d: Destino) => { empujar.current = true; setDestino(d); setSeccion(d.seccion === 'gerente' ? SECCION_DE[d.pestana as Pestana] ?? 'resumen' : d.seccion) }
   const elegir = (s: Seccion) => { empujar.current = true; setDestino(null); setSeccion(s) }
 
   if (error) return <div className="card" style={{ padding: 16 }}>{error}</div>
@@ -95,7 +100,7 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
   // Análisis (mismo modelo económico) y, aparte, la carga y clasificación de datos.
   const menu: [Seccion, string][] = [
     ['resumen', 'Resumen económico'], ['resultado', 'Resultado y costos'], ['horas', 'Horas, precios y costos'], ['rentabilidad', 'Rentabilidad por cliente'], ['gastos', 'Gastos y estructura'],
-    ['familia', 'Economía familiar'], ['flujo', 'Caja y respaldo'], ['impuestos', 'Impuestos'], ['simulador', 'Simulaciones'], ['gerente', 'Tablero del gerente'],
+    ['familia', 'Economía familiar'], ['flujo', 'Caja y respaldo'], ['impuestos', 'Impuestos'], ['simulador', 'Simulaciones'],
   ]
   const accesos: [Seccion, string, boolean][] = [
     ['cierre', `✅ Cierre del mes${estado.bandeja ? ` (${estado.bandeja} sin clasificar)` : ''}`, seccion === 'cierre' || seccion === 'bandeja'],
@@ -170,13 +175,13 @@ export default function FinanzasPanel({ seccionInicial = 'resumen' }: { seccionI
       {/* El análisis queda montado aunque se pase a Movimientos o Importar: al volver no se recalcula todo. */}
       {analisis && errTablero && <div className="card" style={{ padding: 12 }}>{errTablero}</div>}
       {analisis && !errTablero && !tablero && <div className="card" style={{ padding: 12 }}>Cargando…</div>}
-      {!errTablero && tablero && (<div style={{ display: analisis ? 'grid' : 'none', gap: 12, opacity: cargando ? 0.6 : 1, transition: 'opacity .2s' }}>
-            {tablero.avisos.length > 0 && <div style={{ fontSize: 12, opacity: 0.75 }}>{tablero.avisos.join(' · ')}</div>}
+      {seccion === 'importar' && <Importar cuentas={estado.cuentas} onListo={recargar} />}
+      {!errTablero && tablero && (<div style={{ display: analisis || seccion === 'importar' ? 'grid' : 'none', gap: 12, opacity: cargando ? 0.6 : 1, transition: 'opacity .2s' }}>
+            {analisis && tablero.avisos.length > 0 && <div style={{ fontSize: 12, opacity: 0.75 }}>{tablero.avisos.join(' · ')}</div>}
             <Analisis t={tablero} seccion={seccion} bandeja={estado.bandeja} ir={ir} irPendientes={() => elegir('bandeja')} pestana={destino?.seccion === 'gerente' ? destino.pestana as Pestana : undefined} titulo={[...menu, ...menuDatos].find(([k]) => k === seccion)?.[1] ?? seccion} />
           </div>)}
       {seccion === 'bandeja' && <Lista estadoFiltro="bandeja" alias={alias} onCambio={recargar} />}
       {seccion === 'movimientos' && <Lista key={drill ? JSON.stringify(drill) : 'libre'} alias={alias} onCambio={recargar} inicial={drill ?? undefined} />}
-      {seccion === 'importar' && <Importar cuentas={estado.cuentas} onListo={recargar} />}
       {seccion === 'reglas' && <Reglas />}
       </MesCtx.Provider>
       {seccion === 'parametros' && <Parametros key={precarga ? `${precarga.mes}-${precarga.clave}` : 'libre'} meses={mesesEntre(`${periodo.desde}-01`, `${periodo.hasta}-01`)} precarga={precarga} onGuardado={recargar} />}
@@ -216,20 +221,20 @@ function Analisis({ t: tNuevo, seccion, bandeja, ir, irPendientes, pestana, titu
     <GerenteCtx.Provider value={ger}>
       <ProveedorPanel clave={seccion}>
       {recalculando && <div className="card" style={{ padding: 10, fontWeight: 600, color: '#fbbf24' }}>⏳ Recalculando el modelo económico: hasta que termine ves el cálculo anterior completo.</div>}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end' }}>
+      {seccion !== 'importar' && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end' }}>
         <button className="btn" disabled={bajando} onClick={() => bajar(false)} title="Cada tabla de esta página en una hoja, con los números como números">⬇ Excel de esta página</button>
         <button className="btn" disabled={bajando} onClick={() => bajar(true)} title="Resultado por mes, costos por concepto con su respaldo, clientes por mes, aumentos acordados y pendientes, con importes exactos">⬇ Excel general de Mis finanzas</button>
-      </div>
+      </div>}
       <div ref={pagina} style={{ display: 'grid', gap: 12, minWidth: 0 }}>
       {seccion === 'resumen' && <Resumen t={tu} bandeja={bandeja} ir={ir} />}
-      {seccion === 'horas' && <Gerente t={t} ir={ir} solo={['horas', 'composicion']} />}
-      {seccion === 'rentabilidad' && <><CostoHoraCliente t={t} ir={ir} /><Gerente t={t} ir={ir} solo={['margen', 'contribucion']} /><Clientes t={tu} /></>}
+      {seccion === 'horas' && <Gerente key={pestana} t={t} ir={ir} solo={['horas', 'composicion']} inicial={pestana} />}
+      {seccion === 'rentabilidad' && <><CostoHoraCliente t={t} ir={ir} /><Gerente key={pestana} t={t} ir={ir} solo={['margen', 'contribucion']} inicial={pestana} /><Clientes t={tu} /></>}
       {seccion === 'cierre' && <Cierre t={t} ir={ir} movSinClasificar={bandeja} irPendientes={irPendientes} />}
-      {seccion === 'gerente' && <Gerente key={pestana ?? 'g'} t={t} ir={ir} inicial={pestana} />}
       {seccion === 'familia' && <Familia t={t} />}
-      {seccion === 'gastos' && <Gastos t={t} />}
+      {seccion === 'gastos' && <><Gastos t={t} /><Gerente key={pestana} t={t} ir={ir} solo={['gastos', 'detalle', 'tarjetas']} inicial={pestana} /></>}
+      {seccion === 'importar' && <Gerente t={t} ir={ir} solo={['costos']} />}
       {seccion === 'flujo' && <><Flujo t={t} ir={ir} /><Gerente t={t} ir={ir} solo={['cobrado']} /><Gerente t={t} ir={ir} solo={['caja']} sinFlujo /></>}
-      {seccion === 'resultado' && <Resultado t={tu} ir={ir} />}
+      {seccion === 'resultado' && <><Resultado t={tu} ir={ir} /><Gerente t={t} ir={ir} solo={['eventuales']} /></>}
       {seccion === 'clientes' && <Clientes t={tu} />}
       {seccion === 'simulador' && <Simulador t={t} />}
       {seccion === 'impuestos' && <Impuestos />}

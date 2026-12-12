@@ -13,7 +13,7 @@ import Contribucion from './Contribucion'
 import { ComposicionPrecio, EvolucionHora, EMPRESA } from './Hora'
 import { aumentoAcordado, type TarifaCliente } from '@/lib/finanzas/composicion-hora'
 import AuditoriaCosto, { type FocoAuditoria } from './AuditoriaCosto'
-import { BarrasH, Cascada, ColumnasAgrupadas, ColumnasConLinea, Lineas, Torta, type FilaH, type Paso } from './graficos'
+import { BarrasH, Cascada, ColumnasAgrupadas, ColumnasConLinea, Torta, type FilaH, type Paso } from './graficos'
 import type { GrupoEconomico } from '@/lib/finanzas/estructura-economica'
 import { equilibrioDelMes, totalesGrupo } from '@/lib/finanzas/gerente'
 import {
@@ -558,7 +558,6 @@ function Gastos({ g, flujo }: { g: G; flujo: MesFlujo[] }) {
   if (!c) return <Tarjeta><Nota>Sin meses cerrados en el período.</Nota></Tarjeta>
   const k = c.costo
   const aud = foco ? auditoria(g, c, flujo) : null
-  const lineas = (x: CalculoMes) => ({ precio: x.costo.horas ? x.costo.ingresos / x.costo.horas : null, costo: x.costo.horas ? x.costo.costo / x.costo.horas : null })
   return (
     <div style={{ display: 'grid', gap: 12 }}>
       <Tarjeta>
@@ -579,14 +578,8 @@ function Gastos({ g, flujo }: { g: G; flujo: MesFlujo[] }) {
         </TablaScroll>
         {aud && foco && <AuditoriaCosto a={aud} foco={foco} onCerrar={() => setFoco(null)} />}
         <Correccion k={k} />
+        <Nota>El precio por hora contra el costo por hora, mes a mes, está en Resultado y costos.</Nota>
         {k.estructuraDetalle.length > 0 && <Nota>Estructura del mes en los extractos: {k.estructuraDetalle.map((d) => `${d.categoria.toLowerCase()} ${mpesos(d.total)}`).join(' · ')}.</Nota>}
-      </Tarjeta>
-      <Tarjeta>
-        <Lineas pregunta="¿Precio por hora contra costo por hora, mes a mes?" x={g.calculos.map((x) => mesCorto(x.costo.mes))} fmt={pesos0}
-          subtitulo="Con las horas prestadas de los turnos. Línea cortada = mes estimado."
-          series={[{ nombre: 'Precio por hora', color: C.azul, valores: g.calculos.map((x) => { const l = lineas(x); return l.precio == null ? null : { v: l.precio, nat: 'real', fuente: 'ingresos ÷ horas' } }) },
-            { nombre: 'Costo por hora', color: C.naranja, valores: g.calculos.map((x) => { const l = lineas(x); return l.costo == null ? null : { v: l.costo, nat: x.costo.nat, fuente: x.costo.fuente } }) }]}
-          tabla={{ columnas: ['Mes', 'Horas', 'Precio/h', 'Costo/h', 'Margen/h'], filas: g.calculos.map((x) => { const l = lineas(x); return [mesLargo(x.costo.mes), num(x.costo.horas), h0(l.precio), h0(l.costo), l.precio != null && l.costo != null ? pesos0(l.precio - l.costo) : '—'] }) }} />
       </Tarjeta>
     </div>
   )
