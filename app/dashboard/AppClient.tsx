@@ -178,7 +178,7 @@ import ExcepcionAsistenciaPaso from '@/components/asistencia/ExcepcionAsistencia
 import { esConfirmacionSinEvidencia } from '@/lib/excepcion-asistencia'
 import { COLUMNAS_USUARIO, cargarCuentasBancarias, cargarDatosPersonales, conDatosPersonales } from '@/lib/usuarios-columnas'
 import { fusionarFila, fusionarLista, cambiosDeFormulario } from '@/lib/usuarios-edicion'
-import { rehabilitarAcceso } from '@/lib/baja-laboral'
+import { rehabilitarAcceso, reactivarVigilador } from '@/lib/baja-laboral'
 import { leerSeccionDeUrl } from '@/lib/navegacion-seccion-url'
 import SeccionEnUrl from '@/components/navegacion/SeccionEnUrl'
 
@@ -1924,12 +1924,25 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
     setAccionLoading(`estado-${g.id}`)
     setMensaje(null)
 
-    // Ruta OPERATIVA: el supervisor sólo da de BAJA vigiladores, por la RPC
-    // segura (valida alcance). La reactivación la hace Administración.
+    // Ruta OPERATIVA: el supervisor da de baja y reactiva vigiladores por RPC
+    // segura (valida alcance y audita).
     if (puedeOperativo && !puedePleno) {
       const esVig = ['guardia', 'vigilador'].includes(g.rol || 'guardia')
-      if (!esVig) { setMensaje({ tipo:'error', texto:'Sólo podés dar de baja vigiladores.' }); setAccionLoading(null); return }
-      if (nuevoEstado === 'activo') { setMensaje({ tipo:'error', texto:'La reactivación de un vigilador la hace Administración.' }); setAccionLoading(null); return }
+      if (!esVig) { setMensaje({ tipo:'error', texto:'Sólo podés gestionar vigiladores.' }); setAccionLoading(null); return }
+      if (nuevoEstado === 'activo') {
+        const motivo = typeof window !== 'undefined'
+          ? window.prompt(`Reactivar a ${g.apellido}, ${g.nombre}. Indicá el motivo (reingreso, baja por error…). Si tiene una baja confirmada se rehabilita su acceso; la baja queda en el historial.`, 'Reingreso')
+          : null
+        if (!motivo || motivo.trim().length < 3) { setMensaje({ tipo:'error', texto:'Hace falta un motivo (mín. 3 caracteres) para reactivar.' }); setAccionLoading(null); return }
+        const r = await reactivarVigilador(g.id, motivo.trim())
+        if (r.error) setMensaje({ tipo:'error', texto: r.error })
+        else {
+          setGuardias((prev: any[]) => prev.map(x => x.id === g.id ? { ...x, estado: 'activo', acceso_bloqueado: false } : x))
+          setMensaje({ tipo:'ok', texto: r.data?.acceso_rehabilitado ? 'Vigilador reactivado (acceso rehabilitado).' : 'Vigilador reactivado.' })
+        }
+        setAccionLoading(null)
+        return
+      }
       try {
         const { data: sol, error: eSol } = await supabase
           .from('solicitudes_admin')
@@ -2535,7 +2548,7 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
                       {bajasPorEmpleado.get(g.id) === 'confirmada' ? 'Ver baja' : bajasPorEmpleado.get(g.id) === 'borrador' ? 'Continuar baja' : 'Registrar baja'}
                     </button>
                     )}
-                    {((puedePleno && g.estado !== 'activo') || (!puedePleno && puedeOperativo && ['guardia','vigilador'].includes(g.rol || 'guardia') && g.estado === 'activo')) && (
+                    {((puedePleno && g.estado !== 'activo') || (!puedePleno && puedeOperativo && ['guardia','vigilador'].includes(g.rol || 'guardia'))) && (
                     <button
                       style={{ ...S.btn, ...S.btnSecondary, padding:'6px 10px', fontSize:12 }}
                       onClick={() => activarInactivar(g)}

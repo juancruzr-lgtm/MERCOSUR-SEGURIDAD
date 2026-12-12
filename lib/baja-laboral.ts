@@ -182,6 +182,11 @@ export async function rehabilitarAcceso(empleadoId: string, motivo: string) {
   return postJson<{ ok: boolean }>('/api/bajas/acceso', { empleado_id: empleadoId, accion: 'rehabilitar', motivo })
 }
 
+/** Reingreso o baja por error: supervisor (por alcance) o Administración/Gerencia. */
+export async function reactivarVigilador(empleadoId: string, motivo: string) {
+  return postJson<{ ok: boolean; acceso_rehabilitado: boolean }>('/api/bajas/acceso', { empleado_id: empleadoId, accion: 'reactivar_vigilador', motivo })
+}
+
 export async function historialDeBaja(bajaId: string) {
   const { data } = await supabase.from('baja_laboral_historial').select('id, accion, datos, por, at').eq('baja_id', bajaId).order('id', { ascending: false })
   return (data ?? []) as { id: number; accion: string; datos: any; por: string | null; at: string }[]
