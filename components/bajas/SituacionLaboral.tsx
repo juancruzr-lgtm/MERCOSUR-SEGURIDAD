@@ -18,10 +18,10 @@ const ESTADO_LIQ: Record<string, string> = {
 }
 const fecha = (iso?: string | null) => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '—')
 
-export default function SituacionLaboral({ empleadoId, estado, puedeGerencia, abrirAlCargar = false, origen = 'legajo' }: {
+export default function SituacionLaboral({ empleadoId, estado, puedeGestionar, abrirAlCargar = false, origen = 'legajo' }: {
   empleadoId: string
   estado: string | null
-  puedeGerencia: boolean
+  puedeGestionar: boolean
   abrirAlCargar?: boolean
   origen?: 'legajo' | 'arca'
 }) {
@@ -71,7 +71,7 @@ export default function SituacionLaboral({ empleadoId, estado, puedeGerencia, ab
       {abierto && (
         <div role="dialog" aria-modal="true" style={{ position: 'fixed', inset: 0, background: 'rgba(2,6,23,.75)', zIndex: 60, overflowY: 'auto', padding: '16px 12px' }}>
           <div style={{ maxWidth: 860, margin: '0 auto', background: '#0f1629', border: '1px solid #1e293b', borderRadius: 12, padding: 14 }}>
-            <RegistrarBaja empleadoId={empleadoId} origen={origen} puedeGerencia={puedeGerencia} onCerrar={() => setAbierto(false)} onCambio={() => void cargar()} />
+            <RegistrarBaja empleadoId={empleadoId} origen={origen} puedeGestionar={puedeGestionar} onCerrar={() => setAbierto(false)} onCambio={() => void cargar()} />
           </div>
         </div>
       )}

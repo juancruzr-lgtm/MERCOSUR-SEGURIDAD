@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
-import { alcanceDe, esGerenciaReal, tieneCapacidad } from '@/lib/capacidades'
+import { alcanceDe, tieneCapacidad } from '@/lib/capacidades'
 import { useParams, useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { registroTieneEntradaConfirmada } from '@/lib/turnos'
@@ -471,7 +471,7 @@ export default function LegajoPage() {
           <SituacionLaboral
             empleadoId={empleadoId}
             estado={empleado.estado ?? null}
-            puedeGerencia={esGerenciaReal({ puesto_organizacional: puestoUsuario, rol: rolUsuario } as any)}
+            puedeGestionar={gestionaDatosSensibles({ puesto_organizacional: puestoUsuario })}
             abrirAlCargar={searchParams.get('baja') === '1'}
             origen={searchParams.get('origen') === 'arca' ? 'arca' : 'legajo'}
           />
