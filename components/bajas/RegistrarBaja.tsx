@@ -56,10 +56,10 @@ async function identificacion(empleadoId: string): Promise<IdentificacionEmplead
   return { id: x.id, nombre: `${x.apellido ?? ''}, ${x.nombre ?? ''}`, dni: doc?.dni ?? null, cuil: doc?.cuil ?? null, legajo: x.legajo_visual ?? x.legajo ?? null, fechaIngreso: (l as any)?.fecha_ingreso ?? null, estado: x.estado ?? null }
 }
 
-export default function RegistrarBaja({ empleadoId, origen, puedeGerencia = false, onCerrar, onCambio }: {
+export default function RegistrarBaja({ empleadoId, origen, puedeGestionar = false, onCerrar, onCambio }: {
   empleadoId: string
   origen: 'guardias' | 'legajo' | 'arca'
-  puedeGerencia?: boolean
+  puedeGestionar?: boolean
   onCerrar?: () => void
   onCambio?: () => void
 }) {
@@ -427,9 +427,9 @@ export default function RegistrarBaja({ empleadoId, origen, puedeGerencia = fals
             <input style={input} placeholder="Motivo de la rectificación" value={rect.motivo} onChange={e => setRect({ ...rect, motivo: e.target.value })} />
             <button type="button" style={boton()} disabled={!!ocupado || rect.motivo.trim().length < 3} onClick={() => void correr('rect', async () => { const e = await rectificarBaja(baja.id, { fecha_baja: rect.fecha_baja, causa: rect.causa }, rect.motivo); await cargar(baja.id); onCambio?.(); return e }, 'Baja rectificada; la liquidación final se recalcula.')}>Rectificar</button>
           </div>
-          {puedeGerencia && (
+          {puedeGestionar && (
             <div style={{ marginTop: 12, paddingTop: 10, borderTop: `1px solid ${C.borde}` }}>
-              <div style={{ fontSize: 13 }}>Gerencia</div>
+              <div style={{ fontSize: 13 }}>Administración / Gerencia</div>
               <input style={{ ...input, marginTop: 6 }} placeholder="Motivo (obligatorio)" value={motivoAccion} onChange={e => setMotivoAccion(e.target.value)} />
               <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
                 <button type="button" style={boton('#fca5a5')} disabled={!!ocupado || motivoAccion.trim().length < 3} onClick={() => void correr('anular', async () => { const e = await anularBaja(baja.id, motivoAccion); await cargar(); onCambio?.(); return e }, 'Baja anulada (el acceso sigue bloqueado hasta rehabilitarlo).')}>Anular baja</button>
@@ -439,7 +439,7 @@ export default function RegistrarBaja({ empleadoId, origen, puedeGerencia = fals
           )}
         </div>
       )}
-      {!baja && acceso?.bloqueado && puedeGerencia && (
+      {!baja && acceso?.bloqueado && puedeGestionar && (
         <div style={card}>
           <div style={{ fontSize: 13 }}>El acceso sigue bloqueado por una baja anulada.</div>
           <input style={{ ...input, marginTop: 6 }} placeholder="Motivo (obligatorio)" value={motivoAccion} onChange={e => setMotivoAccion(e.target.value)} />

@@ -2577,7 +2577,7 @@ function Guardias({ guardias, setGuardias, filtroActivo, limpiarFiltro, esAdmin,
             <RegistrarBaja
               empleadoId={bajaDe}
               origen="guardias"
-              puedeGerencia={esGerenciaReal(user)}
+              puedeGestionar={gestionaDatosSensibles(user)}
               onCerrar={() => setBajaDe(null)}
               onCambio={async () => {
                 // Sólo la fila de la persona (estado/situación laboral); igual que Activar/Inactivar.
