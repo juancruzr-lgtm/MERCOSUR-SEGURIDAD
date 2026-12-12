@@ -7,6 +7,9 @@
  *   POST { empleado_id, accion: 'rehabilitar', motivo }               (sólo Gerencia)
  *     RPC acceso_rehabilitar (motivo, historial) y quita el ban en Auth. No
  *     reactiva la situación laboral: eso es otro paso.
+ *   POST { empleado_id, accion: 'reactivar_vigilador', motivo }       (Supervisor por alcance / Administración / Gerencia)
+ *     RPC reactivar_vigilador (reingreso o baja por error): reactiva y, si había
+ *     baja confirmada, rehabilita el acceso; acá se quita el ban en Auth.
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { SIN_CACHE, clientesDelPedido } from '@/app/api/documentacion/_clientes'
@@ -53,6 +56,18 @@ export async function POST(req: NextRequest) {
       await c.admin.rpc('baja_registrar_bloqueo_auth', { p_empleado_id: empleadoId, p_bloqueado: false })
     }
     return responder({ ok: true })
+  }
+
+  if (body?.accion === 'reactivar_vigilador') {
+    const { data, error } = await c.usuario.rpc('reactivar_vigilador', { p_usuario_id: empleadoId, p_motivo: body.motivo ?? '' })
+    if (error) return responder({ error: error.message }, error.code === '42501' ? 403 : 400)
+    const r = data as { auth_user_id?: string | null; acceso_rehabilitado?: boolean } | null
+    if (r?.acceso_rehabilitado && r.auth_user_id) {
+      const { error: e } = await desbloquearAccesoAuth(c.admin, r.auth_user_id)
+      if (e) return responder({ error: `Se reactivó en la base pero no se quitó el bloqueo en Auth: ${e.message}` }, 502)
+      await c.admin.rpc('baja_registrar_bloqueo_auth', { p_empleado_id: empleadoId, p_bloqueado: false })
+    }
+    return responder({ ok: true, acceso_rehabilitado: Boolean(r?.acceso_rehabilitado) })
   }
 
   return responder({ error: 'Acción inválida' }, 400)

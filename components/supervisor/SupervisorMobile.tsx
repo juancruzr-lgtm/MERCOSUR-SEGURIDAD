@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { reactivarVigilador } from '@/lib/baja-laboral'
 import { fetchEnLotesResult, fetchPaginadoResult } from '@/lib/fetch-paginado'
 import NuevaPassword from '@/components/auth/NuevaPassword'
 import { alcanceDe, puedeAdministrarRondas } from '@/lib/capacidades'
@@ -1670,6 +1671,23 @@ export default function SupervisorMobile({ user }: any) {
     }
   }
 
+  const reactivarGuardia = async (guardia: Usuario) => {
+    const motivo = typeof window !== 'undefined'
+      ? window.prompt(`Reactivar a ${guardia.apellido}, ${guardia.nombre}. Motivo (reingreso, baja por error…):`, 'Reingreso')
+      : null
+    if (!motivo || motivo.trim().length < 3) { setError('Hace falta un motivo (mín. 3 caracteres) para reactivar.'); return }
+    setAsignando(`guardia-${guardia.id}`)
+    setError('')
+    const r = await reactivarVigilador(guardia.id, motivo.trim())
+    if (r.error) setError(r.error)
+    else {
+      setGuardias(prev => prev.map(g => g.id === guardia.id ? { ...g, estado: 'activo' } : g))
+      setMensaje(`${guardia.apellido}, ${guardia.nombre} reactivado${r.data?.acceso_rehabilitado ? ' (acceso rehabilitado)' : ''}.`)
+      setGuardiaEditando(null)
+    }
+    setAsignando(null)
+  }
+
   const solicitarBajaGuardia = async (guardia: Usuario) => {
     setAsignando(`baja-guardia-${guardia.id}`)
     setError('')
@@ -1830,6 +1848,10 @@ export default function SupervisorMobile({ user }: any) {
 
     if (formGuardia.estado === 'inactivo' && guardiaEditando.estado !== 'inactivo') {
       await solicitarBajaGuardia(guardiaEditando)
+      return
+    }
+    if (formGuardia.estado === 'activo' && guardiaEditando.estado === 'inactivo') {
+      await reactivarGuardia(guardiaEditando)
       return
     }
 
